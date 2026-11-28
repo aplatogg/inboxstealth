@@ -2281,11 +2281,13 @@ async function saveMatrixEdit(){
   }
 }
 
-function openTtlDialog(address){
+let _ttlOnDone = null;
+function openTtlDialog(address, onDone){
   const dlg = $("ttlDlg"); if (!dlg) return;
   const role = state.me ? state.me.role : "member";
   const fixed = role === "member" ? 604800 : 0;
   const maxDays = TTL_MAX_DAYS[role] || 365;
+  _ttlOnDone = typeof onDone === "function" ? onDone : null;
   $("ttlAddr").textContent = address;
   dlg.dataset.addr = address;
   $("ttlPickWrap").hidden = !!fixed;
@@ -2341,13 +2343,16 @@ async function openUserInbox(user){
     }
     $("uiRows").innerHTML = rows.map((a) => {
       const left = a.expires_at - Date.now();
-      return '<div class="drow" style="grid-template-columns:minmax(0,1fr) 90px 120px auto">'
-        + '<span class="name">' + esc(a.address) + '</span>'
+      const isPinned = !!a.pinned;
+      return '<div class="ui-row">'
+        + '<span class="name" title="' + escAttr(a.address) + '">' + esc(a.address) + '</span>'
         + '<span class="status">' + a.messages + ' pesan</span>'
-        + '<span class="def">' + (a.pinned ? "permanen" : (left > 0 ? fmtLeft(left) : "kedaluwarsa")) + '</span>'
-        + '<span class="act" style="display:flex;gap:6px;justify-content:flex-end">'
-        + '<button class="btn btn-sm" data-peek-box="' + escAttr(a.address) + '" data-exp="' + a.expires_at + '" data-pinned="' + (a.pinned ? 1 : 0) + '">Buka</button>'
-        + '<button class="btn btn-sm" data-pdel="' + escAttr(a.address) + '">Hapus</button>'
+        + '<span class="def">' + (isPinned ? "permanen" : (left > 0 ? "sisa " + fmtLeft(left) : "kedaluwarsa")) + '</span>'
+        + '<span class="act">'
+        + '<button class="btn btn-sm" data-peek-box="' + escAttr(a.address) + '" data-exp="' + a.expires_at + '" data-pinned="' + (isPinned ? 1 : 0) + '">Buka</button>'
+        + '<button class="btn btn-sm" data-pext="' + escAttr(a.address) + '">Perpanjang</button>'
+        + '<button class="btn btn-sm" data-ppin="' + escAttr(a.address) + '" data-pinned="' + (isPinned ? 1 : 0) + '">' + (isPinned ? "Lepas Pin" : "Permanen") + '</button>'
+        + '<button class="btn btn-sm danger" data-pdel="' + escAttr(a.address) + '">Hapus</button>'
         + '</span></div>';
     }).join("");
 
@@ -2361,6 +2366,29 @@ async function openUserInbox(user){
         dlg.close();
         location.hash = "#/inbox";
         render(); loadInbox(); connectSSE();
+      }));
+
+    $("uiRows").querySelectorAll("[data-pext]").forEach((b) =>
+      b.addEventListener("click", () => openTtlDialog(b.dataset.pext, () => pull())));
+
+    $("uiRows").querySelectorAll("[data-ppin]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        const addr = b.dataset.ppin;
+        const next = b.dataset.pinned !== "1";
+        try {
+          await api("/api/inbox/" + encodeURIComponent(addr), {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ pinned: next })
+          });
+          if (state.address === addr) {
+            state.pinned = next;
+            store.pinned = next;
+            tick(); renderTitle();
+          }
+          toast(next ? "Alamat disimpan permanen" : "Penyimpanan permanen dilepas");
+          await pull();
+        } catch (e){ toast("Gagal: " + e.message, true); }
       }));
 
     $("uiRows").querySelectorAll("[data-pdel]").forEach((b) =>
@@ -3207,7 +3235,7 @@ function bindAppShellEvents(){
 
   on("newTop", "click", openNewDialog);
   on("logClose", "click", () => { const d = $("logDlg"); if (d) d.close(); });
-  on("ttlCancel", "click", () => { const d = $("ttlDlg"); if (d) d.close(); });
+  on("ttlCancel", "click", () => { _ttlOnDone = null; const d = $("ttlDlg"); if (d) d.close(); });
   on("ttlApply", "click", async () => {
     const d = $("ttlDlg"); if (!d) return;
     const address = d.dataset.addr;
@@ -3219,10 +3247,13 @@ function bindAppShellEvents(){
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body)
       });
+      const cb = _ttlOnDone;
+      _ttlOnDone = null;
       d.close();
       toast("Masa aktif diperpanjang: sisa " + fmtLeft(j.expires_at - Date.now()));
       if (state.address === address) { state.expires = j.expires_at; store.expires = j.expires_at; render(); }
       loadAddresses();
+      if (cb) await cb();
     } catch (e){ toast("Gagal: " + e.message, true); }
   });
   on("acctTheme", "click", () => {
@@ -3299,6 +3330,7 @@ function bindAppShellEvents(){
   on("createBtn", "click", () => createInbox($("localInput").value, null, ($("setupTtlWrap") && !$("setupTtlWrap").hidden) ? $("setupTtl").value : null));
   on("localInput", "keydown", (e) => { if (e.key === "Enter") createInbox($("localInput").value, null, ($("setupTtlWrap") && !$("setupTtlWrap").hidden) ? $("setupTtl").value : null); });
   on("copyBtn", "click", copyAddress);
+  on("extendBtn", "click", () => { if (state.address) openTtlDialog(state.address); });
   on("copyTop", "click", copyAddress);
   on("refreshBtn", "click", () => {
     if (state.view === "all") { loadAllInbox(); loadAddresses(); return; }

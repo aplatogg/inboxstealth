@@ -107,6 +107,7 @@ export const APP_SHELL_HTML = `
         </div>
         <div class="addr-actions">
           <span class="ttl" id="ttlInline">—</span>
+          <button class="btn" id="extendBtn" title="Perpanjang masa aktif alamat">Perpanjang</button>
           <button class="btn" id="copyBtn">Salin</button>
           <button class="btn" id="noteBtn" title="Catatan / label alamat">Label</button>
           <button class="btn" id="openMatrixBtn" title="Buka &amp; kelola alamat ini di Account Matrix">⚡ Matrix</button>
@@ -563,7 +564,7 @@ export const APP_SHELL_HTML = `
   </form>
 </dialog>
 
-<dialog class="dlg" id="userInboxDlg" style="width:min(680px,94vw)">
+<dialog class="dlg" id="userInboxDlg" style="width:min(780px,96vw)">
   <h2 id="uiTitle">Inbox pengguna</h2>
   <p class="sub" id="uiSub">—</p>
   <div class="dtable" id="uiRows"></div>

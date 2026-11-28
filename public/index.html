@@ -438,6 +438,11 @@
   .drow2:last-child{border-bottom:0}
   .drow2 .name{flex:1;min-width:0;font-family:var(--mono);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .drow2 .act{margin-left:auto;flex:0 0 auto}
+  .ui-row{display:grid;grid-template-columns:minmax(0,1fr) 76px 108px auto;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--rule);font-size:13px}
+  .ui-row:last-child{border-bottom:0}
+  .ui-row .name{font-family:var(--mono);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ui-row .status,.ui-row .def{color:var(--muted);font-size:12px;white-space:nowrap}
+  .ui-row .act{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
 
   /* tabel kelola domain (owner/admin) */
   .arow{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--rule);font-size:13px}
@@ -604,6 +609,11 @@
     .drow .def{grid-column:1;grid-row:3;font-size:11.5px}
     .drow2{flex-wrap:wrap;gap:4px 12px}
     .drow2 .name{flex:1 1 100%}
+    .ui-row{grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;padding:12px 0}
+    .ui-row .name{grid-column:1 / -1}
+    .ui-row .status{grid-column:1}
+    .ui-row .def{grid-column:2;justify-self:end}
+    .ui-row .act{grid-column:1 / -1;justify-content:flex-start;margin-top:4px}
     .arow{grid-template-columns:1fr auto;gap:6px 12px;padding:12px 0}
     .arow .name{grid-column:1;grid-row:1}
     .arow .acts{grid-column:2;grid-row:1;align-self:start}
