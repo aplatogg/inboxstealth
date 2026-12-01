@@ -5,8 +5,11 @@ import path from "node:path";
 import worker, {
   isValidCsrfRequest,
   isSafeWebhookUrl,
+  isSafePublicIpv6,
   resolveAndValidateWebhookHost,
   safeAttachmentMime,
+  cspForHtml,
+  hitRate,
   hitLogin,
   failLogin,
   clearLogin,
@@ -34,6 +37,17 @@ function createMockEnv() {
           return this;
         },
         async first() {
+          if (sql.includes("INSERT INTO rate_limits") && sql.includes("RETURNING")) {
+            const [key, t, windowMs] = this._args;
+            const prev = rateLimits.get(key);
+            if (!prev || t - prev.window_start > windowMs) {
+              const row = { count: 1, window_start: t };
+              rateLimits.set(key, row);
+              return { ...row };
+            }
+            prev.count += 1;
+            return { ...prev };
+          }
           if (sql.includes("FROM login_attempts WHERE rl_key")) {
             return loginAttempts.get(this._args[0]) || null;
           }
@@ -242,22 +256,28 @@ describe("3. Webhook SSRF Filter (isSafeWebhookUrl)", () => {
   });
 
   it("blocks DNS rebinding domains that resolve to private/loopback IPs via DoH", async () => {
-    const mockRebindFetch = async () => new Response(JSON.stringify({
-      Status: 0,
-      Answer: [{ type: 1, data: "127.0.0.1" }],
-    }), { status: 200 });
-    const mockMetaFetch = async () => new Response(JSON.stringify({
-      Status: 0,
-      Answer: [{ type: 1, data: "169.254.169.254" }],
-    }), { status: 200 });
-    const mockPublicFetch = async () => new Response(JSON.stringify({
-      Status: 0,
-      Answer: [{ type: 1, data: "93.184.216.34" }],
-    }), { status: 200 });
+    const dohFetch = (aRecords, aaaaRecords = []) => async (url) => {
+      const isAAAA = String(url).includes("type=AAAA");
+      const list = isAAAA
+        ? aaaaRecords.map((d) => ({ type: 28, data: d }))
+        : aRecords.map((d) => ({ type: 1, data: d }));
+      return new Response(JSON.stringify({ Status: 0, Answer: list }), { status: 200 });
+    };
 
-    expect(await resolveAndValidateWebhookHost("https://rebind.attacker.com/hook", "menyurat.me", mockRebindFetch)).toBe(false);
-    expect(await resolveAndValidateWebhookHost("https://meta.attacker.com/hook", "menyurat.me", mockMetaFetch)).toBe(false);
-    expect(await resolveAndValidateWebhookHost("https://webhook.example.com/hook", "menyurat.me", mockPublicFetch)).toBe(true);
+    expect(await resolveAndValidateWebhookHost("https://rebind.attacker.com/hook", "menyurat.me", dohFetch(["127.0.0.1"]))).toBe(false);
+    expect(await resolveAndValidateWebhookHost("https://meta.attacker.com/hook", "menyurat.me", dohFetch(["169.254.169.254"]))).toBe(false);
+    expect(await resolveAndValidateWebhookHost("https://webhook.example.com/hook", "menyurat.me", dohFetch(["93.184.216.34"]))).toBe(true);
+
+    // Dual-stack: public A + private AAAA must be blocked
+    expect(await resolveAndValidateWebhookHost("https://dual.attacker.com/hook", "menyurat.me", dohFetch(["93.184.216.34"], ["::1"]))).toBe(false);
+    expect(await resolveAndValidateWebhookHost("https://dual2.attacker.com/hook", "menyurat.me", dohFetch(["93.184.216.34"], ["fe80::1"]))).toBe(false);
+    expect(await resolveAndValidateWebhookHost("https://dual3.attacker.com/hook", "menyurat.me", dohFetch(["93.184.216.34"], ["::ffff:127.0.0.1"]))).toBe(false);
+
+    // IPv6-only private vs IPv6-only public
+    expect(await resolveAndValidateWebhookHost("https://v6priv.attacker.com/hook", "menyurat.me", dohFetch([], ["fc00::1"]))).toBe(false);
+    expect(await resolveAndValidateWebhookHost("https://v6pub.example.com/hook", "menyurat.me", dohFetch([], ["2606:2800:220:1:248:1893:25c8:1946"]))).toBe(true);
+    expect(isSafePublicIpv6("2606:2800:220:1:248:1893:25c8:1946")).toBe(true);
+    expect(isSafePublicIpv6("fd12:3456:789a::1")).toBe(false);
   });
 });
 
@@ -390,5 +410,43 @@ describe("5. Guest Landing HTML Isolation ([P1])", () => {
     expect(indexHtml).toContain('href="/privacy"');
     expect(indexHtml).toContain('href="/terms"');
     expect(indexHtml).toContain('id="mobileLoginJump"');
+  });
+});
+
+describe("6. Hardening Regressions (Atomic hitRate, CSP Hash Key, Schema Completeness)", () => {
+  it("enforces atomic hitRate up to limit and blocks on limit + 1", async () => {
+    const env = createMockEnv();
+    const key = "create|user-1";
+    expect((await hitRate(env, key, 3, 60_000)).ok).toBe(true);
+    expect((await hitRate(env, key, 3, 60_000)).ok).toBe(true);
+    expect((await hitRate(env, key, 3, 60_000)).ok).toBe(true);
+    const blocked = await hitRate(env, key, 3, 60_000);
+    expect(blocked.ok).toBe(false);
+    expect(blocked.retry).toBeGreaterThan(0);
+  });
+
+  it("does not collide CSP cache entries for HTML pages with identical length and boundary chars", async () => {
+    const htmlA = "<html><script>console.log('aaaa')</script></html>";
+    const htmlB = "<html><script>console.log('bbbb')</script></html>";
+    expect(htmlA.length).toBe(htmlB.length);
+    const cspA = await cspForHtml(htmlA);
+    const cspB = await cspForHtml(htmlB);
+    expect(cspA).not.toBe(cspB);
+  });
+
+  it("keeps schema.sql complete for fresh deployments", () => {
+    const schema = fs.readFileSync(path.resolve("schema.sql"), "utf8");
+    for (const token of [
+      "pinned",
+      "is_premium",
+      "totp_secret",
+      "totp_enabled",
+      "recovery_codes",
+      "login_tickets",
+      "webhooks",
+      "announcements",
+    ]) {
+      expect(schema).toContain(token);
+    }
   });
 });

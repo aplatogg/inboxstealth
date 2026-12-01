@@ -220,7 +220,8 @@ export async function paramsFor(request, url) {
   return p;
 }
 
-const CSP_INLINE_CACHE = { key: null, value: null };
+const CSP_INLINE_CACHE = new Map();
+const CSP_CACHE_MAX = 32;
 const CSP_BASE = "default-src 'self'; script-src 'self' %HASHES% https://challenges.cloudflare.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https://challenges.cloudflare.com https://cloudflareinsights.com; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests";
 
 function b64(buf) {
@@ -231,8 +232,8 @@ function b64(buf) {
 }
 
 export async function cspForHtml(html) {
-  const key = String(html.length) + ":" + (html.charCodeAt(0) || 0) + ":" + (html.charCodeAt(html.length - 1) || 0);
-  if (CSP_INLINE_CACHE.key === key && CSP_INLINE_CACHE.value) return CSP_INLINE_CACHE.value;
+  const key = await sha256Hex(html);
+  if (CSP_INLINE_CACHE.has(key)) return CSP_INLINE_CACHE.get(key);
   const hashes = [];
   const re = /<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi;
   let m;
@@ -244,8 +245,10 @@ export async function cspForHtml(html) {
     hashes.push("'sha256-" + b64(digest) + "'");
   }
   const csp = CSP_BASE.replace("%HASHES%", hashes.join(" "));
-  CSP_INLINE_CACHE.key = key;
-  CSP_INLINE_CACHE.value = csp;
+  if (CSP_INLINE_CACHE.size >= CSP_CACHE_MAX) {
+    CSP_INLINE_CACHE.delete(CSP_INLINE_CACHE.keys().next().value);
+  }
+  CSP_INLINE_CACHE.set(key, csp);
   return csp;
 }
 
@@ -311,21 +314,20 @@ export async function verifyTurnstile(env, request, token) {
   }
 }
 
-/* ---------------- rate limit generik ---------------- */
+/* ---------------- rate limit generik (atomik) ---------------- */
 export async function hitRate(env, key, limit, windowMs) {
   const t = now();
-  const row = await env.DB.prepare(`SELECT count, window_start FROM rate_limits WHERE rl_key = ?1`).bind(key).first();
-  if (!row || t - row.window_start > windowMs) {
-    await env.DB.prepare(
-      `INSERT INTO rate_limits (rl_key, count, window_start) VALUES (?1, 1, ?2)
-       ON CONFLICT(rl_key) DO UPDATE SET count = 1, window_start = ?2`
-    ).bind(key, t).run();
-    return { ok: true };
-  }
-  if (row.count >= limit) {
+  const row = await env.DB.prepare(
+    `INSERT INTO rate_limits (rl_key, count, window_start)
+     VALUES (?1, 1, ?2)
+     ON CONFLICT(rl_key) DO UPDATE SET
+       count = CASE WHEN ?2 - rate_limits.window_start > ?3 THEN 1 ELSE rate_limits.count + 1 END,
+       window_start = CASE WHEN ?2 - rate_limits.window_start > ?3 THEN ?2 ELSE rate_limits.window_start END
+     RETURNING count, window_start`
+  ).bind(key, t, windowMs).first();
+  if (row && row.count > limit) {
     return { ok: false, retry: Math.max(1, Math.ceil((row.window_start + windowMs - t) / 1000)) };
   }
-  await env.DB.prepare(`UPDATE rate_limits SET count = count + 1 WHERE rl_key = ?1`).bind(key).run();
   return { ok: true };
 }
 

@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS domains (
   domain      TEXT PRIMARY KEY,     -- contoh: kotakposku.com
   is_active   INTEGER NOT NULL DEFAULT 1,  -- 1 aktif, 0 nonaktif
   is_default  INTEGER NOT NULL DEFAULT 0,  -- domain default kalau user gak pilih
+  is_premium  INTEGER NOT NULL DEFAULT 0,  -- 1 khusus VIP/Admin/Owner
   label       TEXT,                 -- nama tampilan opsional
   created_at  INTEGER NOT NULL
 );
@@ -19,6 +20,7 @@ CREATE TABLE IF NOT EXISTS inboxes (
   expires_at  INTEGER NOT NULL,
   last_seen   INTEGER NOT NULL,
   user_id     TEXT,
+  pinned      INTEGER NOT NULL DEFAULT 0,
   note        TEXT
 );
 
@@ -52,15 +54,17 @@ CREATE INDEX IF NOT EXISTS idx_inboxes_domain
 
 -- ---------- auth ----------
 CREATE TABLE IF NOT EXISTS users (
-  id          TEXT PRIMARY KEY,
-  email       TEXT NOT NULL UNIQUE,
-  name        TEXT,
-  pass_hash   TEXT NOT NULL,
-  role        TEXT NOT NULL DEFAULT 'member',    -- owner | admin | member
-  status      TEXT NOT NULL DEFAULT 'pending',   -- pending | approved | rejected | suspended
-  created_at  INTEGER NOT NULL,
-  approved_at INTEGER,
-  approved_by TEXT
+  id           TEXT PRIMARY KEY,
+  email        TEXT NOT NULL UNIQUE,
+  name         TEXT,
+  pass_hash    TEXT NOT NULL,
+  role         TEXT NOT NULL DEFAULT 'member',    -- owner | admin | member
+  status       TEXT NOT NULL DEFAULT 'pending',   -- pending | approved | rejected | suspended
+  created_at   INTEGER NOT NULL,
+  approved_at  INTEGER,
+  approved_by  TEXT,
+  totp_secret  TEXT,
+  totp_enabled INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -179,4 +183,45 @@ CREATE TABLE IF NOT EXISTS matrix_accounts (
 );
 CREATE INDEX IF NOT EXISTS idx_matrix_user ON matrix_accounts(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_matrix_address ON matrix_accounts(address);
+
+-- ---------- 2FA recovery codes & login tickets ----------
+CREATE TABLE IF NOT EXISTS recovery_codes (
+  id        TEXT PRIMARY KEY,
+  user_id   TEXT NOT NULL,
+  code_hash TEXT NOT NULL,
+  used_at   INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_rec_user ON recovery_codes(user_id);
+
+CREATE TABLE IF NOT EXISTS login_tickets (
+  token_hash TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  used_at    INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_ticket_exp ON login_tickets(expires_at);
+
+-- ---------- webhooks & announcements ----------
+CREATE TABLE IF NOT EXISTS webhooks (
+  id          TEXT PRIMARY KEY,
+  address     TEXT NOT NULL,
+  url         TEXT NOT NULL,
+  secret      TEXT,
+  active      INTEGER NOT NULL DEFAULT 1,
+  last_status INTEGER,
+  last_at     INTEGER,
+  created_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_webhooks_address ON webhooks(address);
+
+CREATE TABLE IF NOT EXISTS announcements (
+  id         TEXT PRIMARY KEY,
+  message    TEXT NOT NULL,
+  level      TEXT NOT NULL DEFAULT 'info',
+  active     INTEGER NOT NULL DEFAULT 1,
+  created_by TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_announcements_active ON announcements(active, created_at);
 

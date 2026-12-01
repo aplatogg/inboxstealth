@@ -34,7 +34,88 @@ export function isSafeWebhookUrl(u, selfHost = "") {
   return true;
 }
 
-// Verifikasi DNS via Cloudflare DoH untuk mencegah DNS Rebinding ke IP privat/loopback/metadata
+// Parse and validate that an IPv6 literal is globally routable (reject unspecified, loopback, ULA, link-local, multicast, IPv4-mapped/compatible, NAT64, docs, Teredo, 6to4).
+export function isSafePublicIpv6(ip) {
+  let s = String(ip || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+  const zoneIdx = s.indexOf("%");
+  if (zoneIdx !== -1) s = s.slice(0, zoneIdx);
+  if (!s || !s.includes(":")) return false;
+
+  // Handle embedded dotted-quad IPv4 suffix (e.g. ::ffff:127.0.0.1)
+  const lastColon = s.lastIndexOf(":");
+  const tail = s.slice(lastColon + 1);
+  let tailGroups = null;
+  if (tail.includes(".")) {
+    const parts = tail.split(".");
+    if (parts.length !== 4) return false;
+    const nums = parts.map((p) => (/^(0|[1-9]\d*)$/.test(p) ? Number(p) : -1));
+    if (nums.some((n) => n < 0 || n > 255)) return false;
+    tailGroups = [(nums[0] << 8) | nums[1], (nums[2] << 8) | nums[3]];
+    s = s.slice(0, lastColon);
+    if (s.endsWith(":")) s += ":";
+    // If prefix was just "::" (e.g. "::127.0.0.1"), s is now "::"
+    if (s === "") return false;
+  }
+
+  const halves = s.split("::");
+  if (halves.length > 2) return false;
+
+  const parseGroups = (part) => {
+    if (!part) return [];
+    const items = part.split(":");
+    const out = [];
+    for (const g of items) {
+      if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
+      out.push(parseInt(g, 16));
+    }
+    return out;
+  };
+
+  const left = parseGroups(halves[0]);
+  if (!left) return false;
+  const right = halves.length === 2 ? parseGroups(halves[1]) : [];
+  if (!right) return false;
+
+  const targetLen = tailGroups ? 6 : 8;
+  let groups;
+  if (halves.length === 2) {
+    const missing = targetLen - (left.length + right.length);
+    if (missing < 1) return false;
+    groups = [...left, ...new Array(missing).fill(0), ...right];
+  } else {
+    if (left.length !== targetLen) return false;
+    groups = left;
+  }
+  if (tailGroups) groups = [...groups, ...tailGroups];
+  if (groups.length !== 8) return false;
+
+  const allZeroPrefix = (n) => {
+    for (let i = 0; i < n; i++) if (groups[i] !== 0) return false;
+    return true;
+  };
+
+  // ::/128 (unspecified) and ::1/128 (loopback)
+  if (allZeroPrefix(7) && (groups[7] === 0 || groups[7] === 1)) return false;
+  // ::/96 (IPv4-compatible) and ::ffff:0:0/96 (IPv4-mapped)
+  if (allZeroPrefix(5) && (groups[5] === 0 || groups[5] === 0xffff)) return false;
+  // 100::/64 (discard-only)
+  if (groups[0] === 0x0100 && groups[1] === 0 && groups[2] === 0 && groups[3] === 0) return false;
+  // 64:ff9b::/96 and 64:ff9b:1::/48 (NAT64)
+  if (groups[0] === 0x0064 && groups[1] === 0xff9b && ((groups[2] === 0 && groups[3] === 0 && groups[4] === 0 && groups[5] === 0) || groups[2] === 1)) return false;
+  // 2001::/32 (Teredo) and 2001:db8::/32 (documentation)
+  if (groups[0] === 0x2001 && (groups[1] === 0x0000 || groups[1] === 0x0db8)) return false;
+  // 2002::/16 (6to4)
+  if (groups[0] === 0x2002) return false;
+  // fc00::/7 (unique local), fe80::/10 (link-local), fec0::/10 (site-local), ff00::/8 (multicast)
+  if ((groups[0] & 0xfe00) === 0xfc00) return false;
+  if ((groups[0] & 0xffc0) === 0xfe80) return false;
+  if ((groups[0] & 0xffc0) === 0xfec0) return false;
+  if ((groups[0] & 0xff00) === 0xff00) return false;
+
+  return true;
+}
+
+// Verifikasi DNS (A & AAAA) via Cloudflare DoH untuk mencegah DNS Rebinding ke IP privat/loopback/metadata
 export async function resolveAndValidateWebhookHost(u, selfHost = "", fetchFn = fetch) {
   if (!isSafeWebhookUrl(u, selfHost)) return false;
   const h = new URL(u).hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
@@ -42,22 +123,36 @@ export async function resolveAndValidateWebhookHost(u, selfHost = "", fetchFn = 
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 2500);
   try {
-    const dohUrl = `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(h)}&type=A`;
-    const res = await fetchFn(dohUrl, {
-      headers: { accept: "application/dns-json" },
-      signal: ctrl.signal,
-    });
-    if (!res.ok) return false;
-    const data = await res.json().catch(() => null);
-    if (!data || data.Status !== 0 || !Array.isArray(data.Answer)) return false;
-    const ipRecords = data.Answer.filter((a) => a && a.type === 1 && typeof a.data === "string");
-    if (!ipRecords.length) return false;
-    for (const rec of ipRecords) {
-      if (!isSafeWebhookUrl(`https://${rec.data.trim()}/`, selfHost)) {
-        return false;
-      }
+    const queryDoh = async (rrType) => {
+      const dohUrl = `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(h)}&type=${rrType}`;
+      const res = await fetchFn(dohUrl, {
+        headers: { accept: "application/dns-json" },
+        signal: ctrl.signal,
+      });
+      if (!res.ok) return { ok: false, records: [] };
+      const data = await res.json().catch(() => null);
+      if (!data || data.Status !== 0 || !Array.isArray(data.Answer)) return { ok: false, records: [] };
+      return { ok: true, records: data.Answer };
+    };
+
+    const [resA, resAAAA] = await Promise.all([
+      queryDoh("A").catch(() => ({ ok: false, records: [] })),
+      queryDoh("AAAA").catch(() => ({ ok: false, records: [] })),
+    ]);
+
+    if (!resA.ok && !resAAAA.ok) return false;
+
+    const aRecords = resA.ok ? resA.records.filter((a) => a && a.type === 1 && typeof a.data === "string") : [];
+    const aaaaRecords = resAAAA.ok ? resAAAA.records.filter((a) => a && a.type === 28 && typeof a.data === "string") : [];
+
+    for (const rec of aRecords) {
+      if (!isSafeWebhookUrl(`https://${rec.data.trim()}/`, selfHost)) return false;
     }
-    return true;
+    for (const rec of aaaaRecords) {
+      if (!isSafePublicIpv6(rec.data)) return false;
+    }
+
+    return aRecords.length + aaaaRecords.length > 0;
   } catch {
     return false;
   } finally {

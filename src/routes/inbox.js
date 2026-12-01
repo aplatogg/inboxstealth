@@ -21,7 +21,7 @@ export async function handleEvents(request, env, url, user) {
   let box = null;
   if (!isAll) {
     box = await inboxRowOrRestoreFromMatrix(env, address);
-    if (!box) return json({ error: "inbox_not_found" }, 404);
+    if (!box) return json({ error: "not_found" }, 404);
     if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
   }
 
@@ -1227,7 +1227,7 @@ export async function handleInboxRoutes(request, env, url, user) {
   if (mInbox && method === "GET") {
     const address = decodeURIComponent(mInbox[1]).toLowerCase();
     const box = await inboxRowOrRestoreFromMatrix(env, address);
-    if (!box) return json({ error: "inbox_not_found", address }, 404);
+    if (!box) return json({ error: "not_found" }, 404);
     if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
     return json({ address, domain: box.domain, expires_at: box.expires_at, pinned: box.pinned, note: box.note || null, messages: await listMessages(env, address) });
   }
