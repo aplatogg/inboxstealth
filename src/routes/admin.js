@@ -222,7 +222,10 @@ export async function handleAdmin(request, env, url, user) {
                  FROM inboxes i LEFT JOIN users u ON u.id = i.user_id
                 WHERE (i.expires_at > ?1 OR i.pinned = 1)`;
     const args = [now()];
-    if (user.role === "admin") sql += ` AND (i.user_id IS NULL OR u.role IN ('vip','member'))`;
+    if (user.role === "admin") {
+      sql += ` AND (i.user_id IS NULL OR i.user_id = ?${args.length + 1} OR u.role IN ('vip','member'))`;
+      args.push(user.id);
+    }
     if (dom) { sql += ` AND i.domain = ?${args.length + 1}`; args.push(dom); }
     sql += ` ORDER BY i.created_at DESC LIMIT ?${args.length + 1}`;
     args.push(limit);

@@ -449,4 +449,25 @@ describe("6. Hardening Regressions (Atomic hitRate, CSP Hash Key, Schema Complet
       expect(schema).toContain(token);
     }
   });
+
+  it("encrypts and decrypts secrets backward-compatibly for 2FA & webhooks (A3)", async () => {
+    const env = { VAULT_SECRET: "test-vault-secret-for-unit-tests" };
+    const secret = "JBSWY3DPEHPK3PXP";
+    const enc = await encryptVaultField(env, secret);
+    expect(enc).toMatch(/^enc:v1:/);
+    expect(await decryptVaultField(env, enc)).toBe(secret);
+    // Legacy plaintext stored before A3 still decrypts cleanly
+    expect(await decryptVaultField(env, secret)).toBe(secret);
+  });
+
+  it("prevents PATCH /api/inbox/:address from silently unpinning on empty/unrelated body (B1)", () => {
+    const inboxSrc = fs.readFileSync(path.resolve("src/routes/inbox.js"), "utf8");
+    expect(inboxSrc).toContain('error: "nothing_to_update"');
+    expect(inboxSrc).toContain("if (hasPinned)");
+  });
+
+  it("caches '/' only for root pathname in public/sw.js (B2)", () => {
+    const swSrc = fs.readFileSync(path.resolve("public/sw.js"), "utf8");
+    expect(swSrc).toContain('url.pathname === "/" && res && res.ok');
+  });
 });

@@ -6,7 +6,8 @@ import {
 import { newSecret, verifyTotp, otpauthUri, recoveryCodes } from "../totp.js";
 import {
   now, isStaff, json, normalizeEmail, EMAIL_RE, ipOf,
-  verifyTurnstile, hitRate, audit, currentUser, hitLogin, failLogin, clearLogin
+  verifyTurnstile, hitRate, audit, currentUser, hitLogin, failLogin, clearLogin,
+  encryptVaultField, decryptVaultField
 } from "../utils.js";
 
 export async function handleAuth(request, env, url) {
@@ -123,8 +124,9 @@ export async function handleAuth(request, env, url) {
     const rl = await hitRate(env, "2fa-set|" + me.id, 10, 15 * 60_000);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const secret = newSecret();
+    const storedSecret = (await encryptVaultField(env, secret)) || secret;
     await env.DB.prepare(`UPDATE users SET totp_secret = ?2, totp_enabled = 0 WHERE id = ?1`)
-      .bind(me.id, secret).run();
+      .bind(me.id, storedSecret).run();
     await audit(env, me, "2fa.setup", me.email, null, request);
     return json({ ok: true, secret, otpauth: otpauthUri(secret, me.email) });
   }
@@ -138,8 +140,9 @@ export async function handleAuth(request, env, url) {
     const b = await request.json().catch(() => ({}));
     const row = await env.DB.prepare(`SELECT totp_secret FROM users WHERE id = ?1`).bind(me.id).first();
     if (!row || !row.totp_secret) return json({ error: "setup_required" }, 400);
+    const plainSecret = await decryptVaultField(env, row.totp_secret);
     const cleanCode = String(b.code || "").replace(/\D/g, "");
-    if (!(await verifyTotp(row.totp_secret, cleanCode))) return json({ error: "invalid_code" }, 400);
+    if (!plainSecret || !(await verifyTotp(plainSecret, cleanCode))) return json({ error: "invalid_code" }, 400);
     const once = await hitRate(env, `totp-used|${me.id}|${cleanCode}`, 1, 90_000);
     if (!once.ok) return json({ error: "invalid_code" }, 400);
 
@@ -195,17 +198,18 @@ export async function handleAuth(request, env, url) {
     if (!u || u.status !== "approved") return json({ error: "account_unavailable" }, 403);
 
     const cleanCode = code.replace(/\D/g, "");
-    let passed = u.totp_secret ? await verifyTotp(u.totp_secret, cleanCode) : false;
+    const plainSecret = u.totp_secret ? await decryptVaultField(env, u.totp_secret) : null;
+    let passed = plainSecret ? await verifyTotp(plainSecret, cleanCode) : false;
     if (passed) {
       const once = await hitRate(env, `totp-used|${u.id}|${cleanCode}`, 1, 90_000);
       if (!once.ok) passed = false;
     }
     if (!passed) {
-      const rc = await env.DB.prepare(
-        `SELECT id FROM recovery_codes WHERE user_id = ?1 AND code_hash = ?2 AND used_at IS NULL`
-      ).bind(u.id, await sha256Hex(u.id + "|" + code.replace(/-/g, "").toLowerCase())).first();
-      if (rc) {
-        await env.DB.prepare(`UPDATE recovery_codes SET used_at = ?2 WHERE id = ?1`).bind(rc.id, now()).run();
+      const rcHash = await sha256Hex(u.id + "|" + code.replace(/-/g, "").toLowerCase());
+      const rcRes = await env.DB.prepare(
+        `UPDATE recovery_codes SET used_at = ?3 WHERE user_id = ?1 AND code_hash = ?2 AND used_at IS NULL`
+      ).bind(u.id, rcHash, now()).run();
+      if (rcRes && rcRes.meta && rcRes.meta.changes === 1) {
         passed = true;
       }
     }
@@ -220,7 +224,12 @@ export async function handleAuth(request, env, url) {
       return json({ error: "invalid_code" }, 401);
     }
 
-    await env.DB.prepare(`UPDATE login_tickets SET used_at = ?2 WHERE token_hash = ?1`).bind(tHash, now()).run();
+    const tRes = await env.DB.prepare(
+      `UPDATE login_tickets SET used_at = ?2 WHERE token_hash = ?1 AND used_at IS NULL AND expires_at > ?2`
+    ).bind(tHash, now()).run();
+    if (!tRes || !tRes.meta || tRes.meta.changes !== 1) {
+      return json({ error: "ticket_used" }, 400);
+    }
     const token = await createSession(env, u.id, request);
     await audit(env, u, "login.2fa_ok", u.email, null, request);
     return json({

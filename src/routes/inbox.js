@@ -1150,9 +1150,9 @@ export async function handleInboxRoutes(request, env, url, user) {
   if (mClearMsgs && method === "DELETE") {
     const address = decodeURIComponent(mClearMsgs[1]).toLowerCase();
     const box = await inboxRow(env, address);
-    if (!box) return json({ error: "inbox_not_found" }, 404);
+    if (!box) return json({ error: "not_found" }, 404);
     // Prinsip Owner = Dewa: Admin hanya boleh mengosongkan inbox miliknya sendiri atau member/vip
-    if (!(await canSee(env, user, box))) return json({ error: "forbidden" }, 403);
+    if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
     const { results: msgs } = await env.DB.prepare(`SELECT raw_key FROM messages WHERE inbox = ?1`).bind(address).all();
     const { results: atts } = await env.DB.prepare(`SELECT r2_key FROM attachments WHERE inbox = ?1`).bind(address).all();
     for (const m of msgs || []) if (m.raw_key) await fileDel(env, m.raw_key);
@@ -1169,7 +1169,7 @@ export async function handleInboxRoutes(request, env, url, user) {
   if (mExport && method === "GET") {
     const address = decodeURIComponent(mExport[1]).toLowerCase();
     const box = await inboxRowOrRestoreFromMatrix(env, address);
-    if (!box) return json({ error: "inbox_not_found" }, 404);
+    if (!box) return json({ error: "not_found" }, 404);
     if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
     const fmt = (url.searchParams.get("format") || "json").toLowerCase();
     const { results: msgs } = await env.DB.prepare(
@@ -1235,7 +1235,7 @@ export async function handleInboxRoutes(request, env, url, user) {
   if (mInbox && method === "DELETE") {
     const address = decodeURIComponent(mInbox[1]).toLowerCase();
     const box = await inboxRow(env, address);
-    if (!box) return json({ error: "inbox_not_found" }, 404);
+    if (!box) return json({ error: "not_found" }, 404);
 
     const own = box.user_id && box.user_id === user.id;
     let allowed = !!own || user.role === "owner";
@@ -1246,7 +1246,7 @@ export async function handleInboxRoutes(request, env, url, user) {
         allowed = !!o && rank(o.role) < rank("admin");
       }
     }
-    if (!allowed) return json({ error: "forbidden" }, 403);
+    if (!allowed) return json({ error: "not_found" }, 404);
 
     await purgeInboxContents(env, address);
     await env.DB.prepare(`DELETE FROM inboxes WHERE address = ?1`).bind(address).run();
@@ -1264,12 +1264,19 @@ export async function handleInboxRoutes(request, env, url, user) {
   if (mInbox && method === "PATCH") {
     const address = decodeURIComponent(mInbox[1]).toLowerCase();
     const box = await inboxRowOrRestoreFromMatrix(env, address);
-    if (!box) return json({ error: "inbox_not_found" }, 404);
+    if (!box) return json({ error: "not_found" }, 404);
     // Prinsip Owner = Dewa: Admin tidak boleh mengubah label, pin, atau TTL inbox milik Owner/Admin lain
-    if (!(await canSee(env, user, box))) return json({ error: "forbidden" }, 403);
+    if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
     const body = await request.json().catch(() => ({}));
+    const hasNote = body && body.note !== undefined;
+    const hasTtl = body && (body.ttl !== undefined || body.days !== undefined);
+    const hasPinned = body && body.pinned !== undefined;
+    if (!hasNote && !hasTtl && !hasPinned) {
+      return json({ error: "nothing_to_update" }, 400);
+    }
 
-    if (body && body.note !== undefined) {
+    const out = { ok: true, address };
+    if (hasNote) {
       const cleanNote = String(body.note || "").trim().slice(0, 120) || null;
       await env.DB.prepare(`UPDATE inboxes SET note = ?2 WHERE address = ?1`).bind(address, cleanNote).run();
       if (cleanNote && box.user_id) {
@@ -1286,18 +1293,17 @@ export async function handleInboxRoutes(request, env, url, user) {
         } catch {}
       }
       await audit(env, user, "inbox.note", address, { note: cleanNote }, request);
-      if (body.ttl === undefined && body.days === undefined && body.pinned === undefined) {
-        return json({ ok: true, address, note: cleanNote });
-      }
+      out.note = cleanNote;
     }
 
+    const wantPinTrue = hasPinned && (body.pinned === true || body.pinned === 1 || body.pinned === "1");
     const wasActive = box.expires_at > now() || box.pinned === 1;
-    if (!wasActive && (body.ttl !== undefined || body.days !== undefined || body.pinned)) {
+    if (!wasActive && (hasTtl || wantPinTrue)) {
       const q = await quotaCheck(env, user, box.domain);
       if (q) return json(q, 429);
     }
 
-    if (body && (body.ttl !== undefined || body.days !== undefined)) {
+    if (hasTtl) {
       const role = user.role;
       const requested = body.days !== undefined ? Number(body.days) * 86400 : Number(body.ttl);
       let ttl;
@@ -1312,13 +1318,18 @@ export async function handleInboxRoutes(request, env, url, user) {
         env.DB.prepare(`UPDATE attachments SET expires_at = ?2 WHERE inbox = ?1 AND expires_at < ?2`).bind(address, newExp),
       ]);
       await audit(env, user, "inbox.extend", address, { ttl, expires_at: newExp }, request);
-      return json({ ok: true, address, expires_at: newExp, ttl_seconds: ttl });
+      out.expires_at = newExp;
+      out.ttl_seconds = ttl;
     }
 
-    const pinned = (body && (body.pinned === true || body.pinned === 1 || body.pinned === "1")) ? 1 : 0;
-    await env.DB.prepare(`UPDATE inboxes SET pinned = ?2 WHERE address = ?1`).bind(address, pinned).run();
-    await audit(env, user, "inbox.pin", address, { pinned }, request);
-    return json({ ok: true, address, pinned });
+    if (hasPinned) {
+      const pinned = wantPinTrue ? 1 : 0;
+      await env.DB.prepare(`UPDATE inboxes SET pinned = ?2 WHERE address = ?1`).bind(address, pinned).run();
+      await audit(env, user, "inbox.pin", address, { pinned }, request);
+      out.pinned = pinned;
+    }
+
+    return json(out);
   }
 
   if (p === "/api/events" && method === "GET") return handleEvents(request, env, url, user);
@@ -1328,7 +1339,7 @@ export async function handleInboxRoutes(request, env, url, user) {
     const address = decodeURIComponent(mMsg[1]).toLowerCase();
     const id = decodeURIComponent(mMsg[2]);
     const box = await inboxRowOrRestoreFromMatrix(env, address);
-    if (!box) return json({ error: "inbox_not_found" }, 404);
+    if (!box) return json({ error: "not_found" }, 404);
     if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
 
     if (method === "GET") {
@@ -1360,7 +1371,7 @@ export async function handleInboxRoutes(request, env, url, user) {
     const address = decodeURIComponent(mEml[1]).toLowerCase();
     const id = decodeURIComponent(mEml[2]);
     const box = await inboxRowOrRestoreFromMatrix(env, address);
-    if (!box) return json({ error: "inbox_not_found" }, 404);
+    if (!box) return json({ error: "not_found" }, 404);
     if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
     const msg = await getMessage(env, address, id);
     if (!msg || !msg.raw_key) return json({ error: "eml_not_found" }, 404);
@@ -1383,7 +1394,7 @@ export async function handleInboxRoutes(request, env, url, user) {
     const messageId = decodeURIComponent(mAtt[2]);
     const attId = decodeURIComponent(mAtt[3]);
     const box = await inboxRowOrRestoreFromMatrix(env, address);
-    if (!box) return json({ error: "inbox_not_found" }, 404);
+    if (!box) return json({ error: "not_found" }, 404);
     if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
     const att = await env.DB.prepare(
       `SELECT * FROM attachments WHERE id = ?1 AND message_id = ?2 AND inbox = ?3`

@@ -1,6 +1,9 @@
 // src/routes/webhooks.js — Webhook SSRF guard, HMAC signing, dispatch, and CRUD routes
 import { randomToken } from "../auth.js";
-import { now, json, rank, audit, inboxRowOrRestoreFromMatrix } from "../utils.js";
+import {
+  now, json, rank, audit, inboxRowOrRestoreFromMatrix,
+  encryptVaultField, decryptVaultField
+} from "../utils.js";
 
 // Tolak URL tujuan internal/loopback/self-domain (SSRF & loop protection).
 export function isSafeWebhookUrl(u, selfHost = "") {
@@ -186,9 +189,12 @@ export async function fireWebhook(env, address, msg) {
       });
       const headers = { "content-type": "application/json", "user-agent": "menyurat-webhook/1" };
       if (h.secret) {
-        const ts = String(now());
-        headers["x-menyurat-timestamp"] = ts;
-        headers["x-menyurat-signature"] = "sha256=" + await hmacHex(h.secret, ts + "." + payload);
+        const plainSecret = await decryptVaultField(env, h.secret);
+        if (plainSecret) {
+          const ts = String(now());
+          headers["x-menyurat-timestamp"] = ts;
+          headers["x-menyurat-signature"] = "sha256=" + await hmacHex(plainSecret, ts + "." + payload);
+        }
       }
       const ctrl = new AbortController();
       const to = setTimeout(() => ctrl.abort(), 5000);
@@ -207,9 +213,9 @@ export async function fireWebhook(env, address, msg) {
 export async function handleWebhookRoutes(request, env, url, user, address) {
   const method = request.method;
   const box = await inboxRowOrRestoreFromMatrix(env, address);
-  if (!box) return json({ error: "inbox_not_found" }, 404);
+  if (!box) return json({ error: "not_found" }, 404);
   const own = box.user_id && box.user_id === user.id;
-  if (!own && user.role !== "owner") return json({ error: "forbidden" }, 403);
+  if (!own && user.role !== "owner") return json({ error: "not_found" }, 404);
 
   if (method === "GET") {
     const { results } = await env.DB.prepare(
@@ -232,8 +238,9 @@ export async function handleWebhookRoutes(request, env, url, user, address) {
     const cnt = await env.DB.prepare(`SELECT COUNT(*) AS n FROM webhooks WHERE address = ?1 AND active = 1`).bind(address).first();
     if ((cnt ? cnt.n : 0) >= 3) return json({ error: "webhook_limit", max: 3 }, 400);
     const id = crypto.randomUUID(), secret = randomToken(24);
+    const storedSecret = (await encryptVaultField(env, secret)) || secret;
     await env.DB.prepare(`INSERT INTO webhooks (id,address,url,secret,active,created_at) VALUES (?1,?2,?3,?4,1,?5)`)
-      .bind(id, address, whUrl, secret, now()).run();
+      .bind(id, address, whUrl, storedSecret, now()).run();
     await audit(env, user, "webhook.create", address, { url: whUrl }, request);
     return json({ ok: true, id, secret, note: "Simpan secret untuk verifikasi signature." }, 201);
   }
