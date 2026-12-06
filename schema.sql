@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS messages (
   attach_count INTEGER NOT NULL DEFAULT 0,
   category    TEXT NOT NULL DEFAULT 'primary',
   spam_score  INTEGER NOT NULL DEFAULT 0,
+  read_at     INTEGER,
   PRIMARY KEY (inbox, id)
 );
 

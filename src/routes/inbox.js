@@ -80,7 +80,7 @@ export async function handleEvents(request, env, url, user) {
           const { results } = await stmt.all();
           const rows = results || [];
           const latest = rows[0] || null;
-          const sig = `${rows.length}:${latest ? latest.id : ""}`;
+          const sig = `${rows.length}:${rows.slice(0, 5).map((r) => r.id).join(",")}`;
           if (sig !== prevSig) {
             prevSig = sig;
             send({ type: "state", count: rows.length, latest });
@@ -1144,7 +1144,7 @@ export async function handleInboxRoutes(request, env, url, user) {
     if (filterAddr) {
       stmt = env.DB.prepare(
         `SELECT m.id, m.inbox, m.from_addr, m.from_name, m.to_addr, m.subject,
-                m.received_at, m.raw_size, m.attach_count,
+                m.received_at, m.raw_size, m.attach_count, m.read_at,
                 COALESCE(m.category, 'primary') AS category, COALESCE(m.spam_score, 0) AS spam_score,
                 SUBSTR(COALESCE(m.text_body, m.html_body, ''), 1, 1200) AS snippet,
                 i.note AS inbox_note
@@ -1160,7 +1160,7 @@ export async function handleInboxRoutes(request, env, url, user) {
     } else {
       stmt = env.DB.prepare(
         `SELECT m.id, m.inbox, m.from_addr, m.from_name, m.to_addr, m.subject,
-                m.received_at, m.raw_size, m.attach_count,
+                m.received_at, m.raw_size, m.attach_count, m.read_at,
                 COALESCE(m.category, 'primary') AS category, COALESCE(m.spam_score, 0) AS spam_score,
                 SUBSTR(COALESCE(m.text_body, m.html_body, ''), 1, 1200) AS snippet,
                 i.note AS inbox_note
@@ -1176,6 +1176,28 @@ export async function handleInboxRoutes(request, env, url, user) {
     const { results } = await stmt.all();
     const rows = results || [];
     return json({ total: rows.length, messages: rows });
+  }
+
+  if (p === "/api/my/messages/read-all" && method === "POST") {
+    const t = now();
+    await env.DB.prepare(
+      `UPDATE messages SET read_at = ?2
+        WHERE read_at IS NULL AND inbox IN (SELECT address FROM inboxes WHERE user_id = ?1)`
+    ).bind(user.id, t).run();
+    return json({ ok: true, read_at: t });
+  }
+
+  const mInboxReadAll = p.match(/^\/api\/inbox\/([^/]+)\/read-all$/);
+  if (mInboxReadAll && method === "POST") {
+    const address = decodeURIComponent(mInboxReadAll[1]).toLowerCase();
+    const box = await inboxRowOrRestoreFromMatrix(env, address, user);
+    if (!box) return json({ error: "not_found" }, 404);
+    if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
+    const t = now();
+    await env.DB.prepare(
+      `UPDATE messages SET read_at = ?2 WHERE inbox = ?1 AND read_at IS NULL`
+    ).bind(address, t).run();
+    return json({ ok: true, read_at: t });
   }
 
   const mClearMsgs = p.match(/^\/api\/inbox\/([^/]+)\/messages$/);
@@ -1402,6 +1424,11 @@ export async function handleInboxRoutes(request, env, url, user) {
     if (method === "GET") {
       const msg = await getMessage(env, address, id);
       if (!msg) return json({ error: "message_not_found" }, 404);
+      if (!msg.read_at) {
+        const t = now();
+        await env.DB.prepare(`UPDATE messages SET read_at = ?3 WHERE inbox = ?1 AND id = ?2 AND read_at IS NULL`).bind(address, id, t).run();
+        msg.read_at = t;
+      }
       const { results: atts } = await env.DB.prepare(
         `SELECT id, filename, mime, size FROM attachments WHERE message_id = ?1 AND inbox = ?2`
       ).bind(id, address).all();

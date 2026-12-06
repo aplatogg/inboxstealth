@@ -692,10 +692,17 @@ async function createInbox(local, domain, ttlSec, note, region){
 }
 
 async function loadInbox(){
-  if (!state.address) return;
+  const reqAddr = state.address;
+  if (!reqAddr) return;
   try {
-    const j = await api("/api/inbox/" + encodeURIComponent(state.address));
+    const j = await api("/api/inbox/" + encodeURIComponent(reqAddr));
+    if (state.address !== reqAddr) return;
     const next = j.messages || [];
+    let readChanged = false;
+    for (const m of next) {
+      if (m.read_at && !state.read.has(m.id)) { state.read.add(m.id); readChanged = true; }
+    }
+    if (readChanged) store.read = state.read;
     // beep & desktop notification hanya untuk pesan yang benar-benar baru
     if (!state.seen) { state.seen = new Set(); state.seenReady = false; }
     const fresh = next.filter((m) => !state.seen.has(m.id));
@@ -725,6 +732,7 @@ async function loadInbox(){
       $("addrNoteChip").hidden = !state.note;
     }
   } catch (e){
+    if (state.address !== reqAddr) return;
     if (e.status === 404 || e.status === 403 || e.code === "inbox_not_found" || e.code === "forbidden"){
       state.address = ""; store.address = ""; state.note = null; state.pinned = false; store.pinned = false;
       state.expires = 0; store.expires = 0;
@@ -881,6 +889,7 @@ async function renderMessageIntoColumn(col, listColId, targetAddress, id, opts =
   }
   try {
     const m = await api("/api/message/" + encodeURIComponent(targetAddress) + "/" + encodeURIComponent(id));
+    if (opts.isAll ? state.allSelected !== id : state.selected !== id) return;
     const hasHtml = !!m.html_body;
     const extImgs = hasHtml && hasExternalImages(m.html_body);
     const otp = extractOtp(m.subject, m.text_body, m.html_body);
@@ -949,6 +958,10 @@ async function renderMessageIntoColumn(col, listColId, targetAddress, id, opts =
         state.expires = box ? box.expires_at : (Date.now() + 86400_000);
         state.pinned = box ? !!box.pinned : false;
         state.note = box ? (box.note || null) : null;
+        state.messages = [];
+        state.persona = null;
+        state.seen = null;
+        state.seenReady = false;
         state.selected = id;
         store.address = targetAddress; store.expires = state.expires; store.pinned = state.pinned;
         location.hash = "#/inbox";
@@ -1063,6 +1076,7 @@ async function openMessage(id){
   renderAllList();
   renderTitle();
   await renderMessageIntoColumn($("readCol"), "listCol", state.address, id, {
+    isAll: false,
     showOpenInbox: false,
     onDeleted: () => {
       state.selected = null;
@@ -1078,6 +1092,11 @@ async function loadAllInbox(opts = {}){
   try {
     const j = await api("/api/my/messages?limit=300");
     const next = j.messages || [];
+    let readChanged = false;
+    for (const m of next) {
+      if (m.read_at && !state.read.has(m.id)) { state.read.add(m.id); readChanged = true; }
+    }
+    if (readChanged) store.read = state.read;
     if (!state.allSeen) { state.allSeen = new Set(); state.allSeenReady = false; }
     const fresh = next.filter((m) => !state.allSeen.has(m.id));
     state.allSeen = new Set(next.map((m) => m.id));
@@ -1230,6 +1249,7 @@ async function openAllMessage(address, id){
   renderList();
   renderTitle();
   await renderMessageIntoColumn($("allReadCol"), "allListCol", address, id, {
+    isAll: true,
     showOpenInbox: true,
     onDeleted: () => {
       state.allSelected = null;
@@ -3319,8 +3339,10 @@ function renderAudit(){
 /* ---------- realtime ---------- */
 let evtSource = null;
 let sseReconnectTimer = null;
+let sseBackoff = 1500;
 let allEvtSource = null;
 let allSseReconnectTimer = null;
+let allSseBackoff = 1500;
 
 function setSseLive(isLive){
   const badge = $("sseLiveBadge"), txt = $("sseLiveText");
@@ -3349,8 +3371,13 @@ function connectAllSSE(){
   try {
     const es = new EventSource("/api/events?address=__all__");
     allEvtSource = es;
-    es.onopen = () => setAllSseLive(true);
+    es.onopen = () => {
+      if (es !== allEvtSource) return;
+      allSseBackoff = 1500;
+      setAllSseLive(true);
+    };
     es.onmessage = (ev) => {
+      if (es !== allEvtSource) return;
       try {
         const d = JSON.parse(ev.data);
         if (d.type === "open" || d.type === "ping") setAllSseLive(true);
@@ -3369,9 +3396,12 @@ function connectAllSSE(){
     };
     es.onerror = () => {
       try { es.close(); } catch {}
-      if (allEvtSource === es) allEvtSource = null;
+      if (allEvtSource !== es) return;
+      allEvtSource = null;
       if (state.me && state.view === "all" && !document.hidden) {
-        allSseReconnectTimer = setTimeout(connectAllSSE, 1500);
+        const delay = allSseBackoff;
+        allSseBackoff = Math.min(20000, allSseBackoff * 2);
+        allSseReconnectTimer = setTimeout(connectAllSSE, delay);
       } else {
         setAllSseLive(false);
       }
@@ -3389,8 +3419,13 @@ function connectSSE(){
   try {
     const es = new EventSource("/api/events?address=" + encodeURIComponent(state.address));
     evtSource = es;
-    es.onopen = () => setSseLive(true);
+    es.onopen = () => {
+      if (es !== evtSource) return;
+      sseBackoff = 1500;
+      setSseLive(true);
+    };
     es.onmessage = (ev) => {
+      if (es !== evtSource) return;
       try {
         const d = JSON.parse(ev.data);
         if (d.type === "open" || d.type === "ping") setSseLive(true);
@@ -3409,10 +3444,13 @@ function connectSSE(){
     };
     es.onerror = () => {
       try { es.close(); } catch {}
-      if (evtSource === es) evtSource = null;
+      if (evtSource !== es) return;
+      evtSource = null;
       // Worker menutup stream setiap ~18 detik; sambung ulang otomatis jika inbox masih aktif
       if (state.address && state.me && !document.hidden) {
-        sseReconnectTimer = setTimeout(connectSSE, 1500);
+        const delay = sseBackoff;
+        sseBackoff = Math.min(20000, sseBackoff * 2);
+        sseReconnectTimer = setTimeout(connectSSE, delay);
       } else {
         setSseLive(false);
       }
@@ -3688,6 +3726,7 @@ function bindAppShellEvents(){
     for (const m of state.allMessages) state.read.add(m.id);
     store.read = state.read;
     renderAllList(); renderList(); renderTitle();
+    api("/api/my/messages/read-all", { method: "POST" }).catch(() => {});
     toast("Semua pesan di All Inbox ditandai sudah dibaca");
   });
   const setInboxFilter = (f) => {
@@ -3719,19 +3758,26 @@ function bindAppShellEvents(){
     if (!state.messages.length) return;
     for (const m of state.messages) state.read.add(m.id);
     store.read = state.read;
-    renderList(); renderTitle();
+    renderList(); renderAllList(); renderTitle();
+    if (state.address) api("/api/inbox/" + encodeURIComponent(state.address) + "/read-all", { method: "POST" }).catch(() => {});
     toast("Semua pesan ditandai sudah dibaca");
   });
   on("clearMsgsBtn", "click", async () => {
     if (!state.address || !state.messages.length) return;
     if (!confirm("Kosongkan semua (" + state.messages.length + ") pesan di " + state.address + "? Alamat inbox tetap aktif.")) return;
     try {
+      const clearedAddr = state.address.toLowerCase();
       await api("/api/inbox/" + encodeURIComponent(state.address) + "/messages", { method: "DELETE" });
       for (const m of state.messages) state.read.delete(m.id);
       store.read = state.read;
       state.messages = [];
       state.selected = null;
-      renderList(); renderTitle(); renderEmptyRead();
+      state.allMessages = (state.allMessages || []).filter((m) => (m.inbox || "").toLowerCase() !== clearedAddr);
+      if ((state.allSelectedAddr || "").toLowerCase() === clearedAddr) {
+        state.allSelected = null;
+        state.allSelectedAddr = "";
+      }
+      renderList(); renderAllList(); renderTitle(); renderEmptyRead(); renderAllEmptyRead();
       loadAddresses();
       loadMatrix({ silent: true });
       toast("Semua pesan di inbox dikosongkan");
