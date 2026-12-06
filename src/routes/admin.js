@@ -116,6 +116,7 @@ export async function handleAdmin(request, env, url, user) {
       env.DB.prepare(`INSERT OR IGNORE INTO address_tombstones (address, user_id, created_at) SELECT address, user_id, created_at FROM inboxes WHERE user_id = ?1`).bind(id),
       env.DB.prepare(`INSERT OR IGNORE INTO address_tombstones (address, user_id, created_at) SELECT address, user_id, created_at FROM matrix_accounts WHERE user_id = ?1`).bind(id),
       env.DB.prepare(`DELETE FROM webhooks WHERE address IN (SELECT address FROM inboxes WHERE user_id = ?1)`).bind(id),
+      env.DB.prepare(`DELETE FROM inbox_log WHERE inbox IN (SELECT address FROM inboxes WHERE user_id = ?1)`).bind(id),
       env.DB.prepare(`DELETE FROM attachments WHERE inbox IN (SELECT address FROM inboxes WHERE user_id = ?1)`).bind(id),
       env.DB.prepare(`DELETE FROM messages WHERE inbox IN (SELECT address FROM inboxes WHERE user_id = ?1)`).bind(id),
       env.DB.prepare(`DELETE FROM inboxes WHERE user_id = ?1`).bind(id),

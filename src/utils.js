@@ -443,6 +443,7 @@ export async function purgeInboxContents(env, address) {
   await env.DB.batch([
     env.DB.prepare(`DELETE FROM attachments WHERE inbox = ?1`).bind(address),
     env.DB.prepare(`DELETE FROM messages WHERE inbox = ?1`).bind(address),
+    env.DB.prepare(`DELETE FROM inbox_log WHERE inbox = ?1`).bind(address),
     env.DB.prepare(`DELETE FROM webhooks WHERE address = ?1`).bind(address),
   ]);
 }
@@ -489,7 +490,14 @@ export async function ensureInbox(env, address, domain, userId = null, ttlSec = 
     ).bind(address, address.split("@")[0], domain, userId, t, exp, cleanNote),
   ];
   if (userId) insStmts.push(env.DB.prepare(`INSERT OR IGNORE INTO address_tombstones (address, user_id, created_at) VALUES (?1, ?2, ?3)`).bind(address, userId, t));
-  await env.DB.batch(insStmts);
+  try {
+    await env.DB.batch(insStmts);
+  } catch (e) {
+    if (/unique|constraint/i.test(String(e && e.message || e))) {
+      return { conflict: true, address, domain };
+    }
+    throw e;
+  }
   return { address, domain, created_at: t, expires_at: exp, note: cleanNote };
 }
 

@@ -39,6 +39,11 @@ export async function handleScheduled(event, env) {
        AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.inbox = inboxes.address)
        AND address NOT IN (SELECT address FROM matrix_accounts WHERE status != 'archived')`
     ).bind(t),
+    env.DB.prepare(
+      `DELETE FROM inbox_log
+        WHERE inbox NOT IN (SELECT address FROM inboxes)
+           OR (first_at <= ?1 AND inbox NOT IN (SELECT address FROM inboxes WHERE pinned = 1))`
+    ).bind(t - 30 * 86400_000),
     env.DB.prepare(`DELETE FROM webhooks WHERE address NOT IN (SELECT address FROM inboxes)`),
     env.DB.prepare(`DELETE FROM password_resets WHERE (expires_at > 0 AND expires_at <= ?1) OR created_at <= ?2`).bind(t, t - 7 * 86400_000),
     env.DB.prepare(`DELETE FROM audit_log WHERE created_at <= ?1`).bind(t - 90 * 86400_000),

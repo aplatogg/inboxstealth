@@ -640,4 +640,36 @@ describe("6. Hardening Regressions (Atomic hitRate, CSP Hash Key, Schema Complet
     expect(inboxSrc).toContain("tombstoneRow(env, candAddr)");
     expect(inboxSrc).not.toContain("ex.expires_at <= t && ex.pinned !== 1");
   });
+
+  it("returns conflict instead of 500 when concurrent ensureInbox hits UNIQUE constraint", async () => {
+    const mockEnv = {
+      INBOX_TTL_SECONDS: "604800",
+      DB: {
+        prepare() {
+          return {
+            bind() {
+              return {
+                async first() { return null; },
+                async run() { return { meta: { changes: 0 } }; },
+              };
+            },
+          };
+        },
+        async batch() {
+          throw new Error("D1_ERROR: UNIQUE constraint failed: inboxes.address");
+        },
+      },
+    };
+    const res = await ensureInbox(mockEnv, "race@moffe.eu.cc", "moffe.eu.cc", "user-b");
+    expect(res).toEqual({ conflict: true, address: "race@moffe.eu.cc", domain: "moffe.eu.cc" });
+  });
+
+  it("cleans up inbox_log on inbox purge, user deletion, and cron retention", () => {
+    const utilsSrc = fs.readFileSync(path.resolve("src/utils.js"), "utf8");
+    const adminSrc = fs.readFileSync(path.resolve("src/routes/admin.js"), "utf8");
+    const cronSrc = fs.readFileSync(path.resolve("src/cron.js"), "utf8");
+    expect(utilsSrc).toContain("DELETE FROM inbox_log WHERE inbox = ?1");
+    expect(adminSrc).toContain("DELETE FROM inbox_log WHERE inbox IN");
+    expect(cronSrc).toContain("DELETE FROM inbox_log");
+  });
 });
