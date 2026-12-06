@@ -372,13 +372,15 @@
   .msg-list{list-style:none;margin:0;padding:0;flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch}
   .msg-row{
     display:grid;grid-template-columns:1fr auto;gap:2px 12px;width:100%;text-align:left;
-    border:0;background:none;padding:12px 10px 12px 12px;border-bottom:1px solid var(--rule);
+    border:0;background:var(--surface);padding:12px 10px 12px 12px;border-bottom:1px solid var(--rule);
     border-left:2px solid transparent;transition:background-color .12s ease;
   }
+  .msg-row.unread{background:var(--raised)}
   .msg-row:hover{background:var(--active)}
   .msg-row[aria-selected="true"]{background:var(--surface);border-left-color:var(--accent)}
   .msg-row .who{font-size:13.5px;line-height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .msg-row.unread .who{font-weight:600}
+  .msg-row:not(.unread) .who{color:var(--muted);font-weight:500}
+  .msg-row.unread .who{color:var(--text);font-weight:600}
   .msg-row .when{font-size:12px;color:var(--faint);white-space:nowrap;font-variant-numeric:tabular-nums}
   .msg-row .subj{grid-column:1 / -1;color:var(--muted);font-size:13px;line-height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .msg-row .from-line{display:flex;align-items:center;gap:6px;min-width:0}
