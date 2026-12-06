@@ -16,7 +16,7 @@
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=DM+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
   :root{
     color-scheme:light;
@@ -33,9 +33,9 @@
     --sheet-inset:10px; --row-height:48px; --sidebar-width:232px;
     --gap:22px; --pad:26px; --control-height:34px;
     --fs-title:24px; --fs-section:16px; --fs-body:14px; --fs-small:12px;
-    --display:"Bricolage Grotesque",system-ui,sans-serif;
-    --font:"Plus Jakarta Sans",system-ui,sans-serif;
-    --mono:"DM Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+    --display:"Inter","Segoe UI",system-ui,-apple-system,sans-serif;
+    --font:"Inter","Segoe UI",system-ui,-apple-system,sans-serif;
+    --mono:"JetBrains Mono","Cascadia Code",ui-monospace,Consolas,monospace;
   }
   :root[data-theme="dark"]{
     color-scheme:dark;
@@ -55,7 +55,7 @@
   body{
     margin:0;background:var(--ground);color:var(--text);
     font-family:var(--font);font-size:var(--fs-body);line-height:20px;
-    -webkit-font-smoothing:antialiased;
+    text-rendering:optimizeLegibility;font-feature-settings:"cv02","cv03","cv04","cv11";
   }
   button,input,select{font:inherit;color:inherit}
   select{
@@ -955,6 +955,29 @@
   .pager-btns{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
   .pager-btn.active{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
   :root[data-theme="dark"] .pager-btn.active{color:#11100e}
+  .region-dd{position:relative;display:inline-flex;min-width:170px;max-width:100%}
+  .field .region-dd{width:100%;max-width:260px}
+  .mx-spawn-main .region-dd{width:100%;min-width:0}
+  .region-dd-btn{
+    width:100%;height:36px;padding:0 10px;border:1px solid var(--control);border-radius:var(--radius-control);
+    background:var(--surface);color:var(--text);font-size:13px;display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;text-align:left;
+  }
+  .persona-ctrl .region-dd{min-width:165px}
+  .persona-ctrl .region-dd-btn{height:34px;font-size:12.5px}
+  .region-dd-btn:focus-visible{outline:2px solid var(--accent);outline-offset:1px;border-color:var(--accent)}
+  .region-dd-menu{
+    position:absolute;left:0;top:calc(100% + 4px);min-width:100%;width:max-content;max-width:min(280px,90vw);
+    max-height:210px;overflow-y:auto;overscroll-behavior:contain;z-index:80;
+    background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-control);
+    box-shadow:0 10px 26px rgba(0,0,0,.16);padding:4px;
+  }
+  .region-dd-menu.open-up{top:auto;bottom:calc(100% + 4px)}
+  .region-dd-opt{
+    display:block;width:100%;padding:7px 10px;border:0;border-radius:5px;background:none;
+    color:var(--text);font-size:12.5px;text-align:left;cursor:pointer;white-space:nowrap;
+  }
+  .region-dd-opt:hover{background:var(--active)}
+  .region-dd-opt[aria-selected="true"]{background:var(--accent-tint);color:var(--accent);font-weight:600}
 </style>
 </head>
 <body>

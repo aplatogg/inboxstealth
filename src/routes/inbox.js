@@ -1153,6 +1153,7 @@ export async function handleInboxRoutes(request, env, url, user) {
     const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(1, Math.floor(rawLimit)), 400) : 300;
     const filterAddr = (url.searchParams.get("address") || "").trim().toLowerCase();
     let stmt;
+    let cntStmt;
     if (filterAddr) {
       stmt = env.DB.prepare(
         `SELECT m.id, m.inbox, m.from_addr, m.from_name, m.to_addr, m.subject,
@@ -1169,6 +1170,15 @@ export async function handleInboxRoutes(request, env, url, user) {
           ORDER BY m.received_at DESC
           LIMIT ?4`
       ).bind(user.id, filterAddr, t, limit);
+      cntStmt = env.DB.prepare(
+        `SELECT COUNT(*) AS total
+           FROM messages m
+           JOIN inboxes i ON i.address = m.inbox
+          WHERE i.user_id = ?1
+            AND m.inbox = ?2
+            AND (i.expires_at > ?3 OR i.pinned = 1)
+            AND (m.expires_at > ?3 OR i.pinned = 1)`
+      ).bind(user.id, filterAddr, t);
     } else {
       stmt = env.DB.prepare(
         `SELECT m.id, m.inbox, m.from_addr, m.from_name, m.to_addr, m.subject,
@@ -1184,10 +1194,19 @@ export async function handleInboxRoutes(request, env, url, user) {
           ORDER BY m.received_at DESC
           LIMIT ?3`
       ).bind(user.id, t, limit);
+      cntStmt = env.DB.prepare(
+        `SELECT COUNT(*) AS total
+           FROM messages m
+           JOIN inboxes i ON i.address = m.inbox
+          WHERE i.user_id = ?1
+            AND (i.expires_at > ?2 OR i.pinned = 1)
+            AND (m.expires_at > ?2 OR i.pinned = 1)`
+      ).bind(user.id, t);
     }
-    const { results } = await stmt.all();
+    const [{ results }, cntRow] = await Promise.all([stmt.all(), cntStmt.first()]);
     const rows = results || [];
-    return json({ total: rows.length, messages: rows });
+    const total = Number(cntRow && cntRow.total !== undefined ? cntRow.total : rows.length);
+    return json({ total, shown: rows.length, messages: rows });
   }
 
   if (p === "/api/my/messages/read-all" && method === "POST") {

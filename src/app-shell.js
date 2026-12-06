@@ -179,27 +179,27 @@ export const APP_SHELL_HTML = `
             </div>
             <div class="field">
               <label for="setupRegion">Region identitas &amp; alamat</label>
-              <select id="setupRegion" aria-label="Region identitas">
-                <option value="random">🌐 Acak (Worldwide)</option>
-                <option value="eu">🇪🇺 Eropa (Acak)</option>
-                <option value="id">🇮🇩 Indonesia</option>
-                <option value="us">🇺🇸 Amerika Serikat</option>
-                <option value="gb">🇬🇧 Inggris (UK)</option>
-                <option value="de">🇩🇪 Jerman</option>
-                <option value="fr">🇫🇷 Prancis</option>
-                <option value="nl">🇳🇱 Belanda</option>
-                <option value="es">🇪🇸 Spanyol</option>
-                <option value="it">🇮🇹 Italia</option>
-                <option value="jp">🇯🇵 Jepang</option>
-                <option value="kr">🇰🇷 Korea Selatan</option>
-                <option value="cn">🇨🇳 China</option>
-                <option value="sg">🇸🇬 Singapura</option>
-                <option value="my">🇲🇾 Malaysia</option>
-                <option value="th">🇹🇭 Thailand</option>
-                <option value="au">🇦🇺 Australia</option>
-                <option value="ca">🇨🇦 Kanada</option>
-                <option value="br">🇧🇷 Brasil</option>
-                <option value="ae">🇦🇪 Uni Emirat Arab</option>
+              <select id="setupRegion" class="region-select" aria-label="Region identitas">
+                <option value="random">Worldwide (Acak)</option>
+                <option value="eu">Eropa (Acak)</option>
+                <option value="id">Indonesia (ID)</option>
+                <option value="us">Amerika Serikat (US)</option>
+                <option value="gb">Inggris (GB)</option>
+                <option value="de">Jerman (DE)</option>
+                <option value="fr">Prancis (FR)</option>
+                <option value="nl">Belanda (NL)</option>
+                <option value="es">Spanyol (ES)</option>
+                <option value="it">Italia (IT)</option>
+                <option value="jp">Jepang (JP)</option>
+                <option value="kr">Korea Selatan (KR)</option>
+                <option value="cn">China (CN)</option>
+                <option value="sg">Singapura (SG)</option>
+                <option value="my">Malaysia (MY)</option>
+                <option value="th">Thailand (TH)</option>
+                <option value="au">Australia (AU)</option>
+                <option value="ca">Kanada (CA)</option>
+                <option value="br">Brasil (BR)</option>
+                <option value="ae">Uni Emirat Arab (AE)</option>
               </select>
               <span class="hint">Otomatis menghasilkan nama, nomor HP, dan alamat valid Google Maps sesuai region.</span>
             </div>
@@ -409,27 +409,27 @@ export const APP_SHELL_HTML = `
 
         <div class="mx-grid-form mx-spawn-main">
           <select id="mxDomain" aria-label="Domain email"></select>
-          <select id="mxRegion" aria-label="Region identitas">
-            <option value="random">🌐 Worldwide</option>
-            <option value="eu">🇪🇺 Eropa</option>
-            <option value="id">🇮🇩 Indonesia</option>
-            <option value="us">🇺🇸 Amerika</option>
-            <option value="gb">🇬🇧 Inggris</option>
-            <option value="de">🇩🇪 Jerman</option>
-            <option value="fr">🇫🇷 Prancis</option>
-            <option value="nl">🇳🇱 Belanda</option>
-            <option value="es">🇪🇸 Spanyol</option>
-            <option value="it">🇮🇹 Italia</option>
-            <option value="jp">🇯🇵 Jepang</option>
-            <option value="kr">🇰🇷 Korea</option>
-            <option value="cn">🇨🇳 China</option>
-            <option value="sg">🇸🇬 Singapura</option>
-            <option value="my">🇲🇾 Malaysia</option>
-            <option value="th">🇹🇭 Thailand</option>
-            <option value="au">🇦🇺 Australia</option>
-            <option value="ca">🇨🇦 Kanada</option>
-            <option value="br">🇧🇷 Brasil</option>
-            <option value="ae">🇦🇪 UEA</option>
+          <select id="mxRegion" class="region-select" aria-label="Region identitas">
+            <option value="random">Worldwide</option>
+            <option value="eu">Eropa (Acak)</option>
+            <option value="id">Indonesia (ID)</option>
+            <option value="us">Amerika (US)</option>
+            <option value="gb">Inggris (GB)</option>
+            <option value="de">Jerman (DE)</option>
+            <option value="fr">Prancis (FR)</option>
+            <option value="nl">Belanda (NL)</option>
+            <option value="es">Spanyol (ES)</option>
+            <option value="it">Italia (IT)</option>
+            <option value="jp">Jepang (JP)</option>
+            <option value="kr">Korea (KR)</option>
+            <option value="cn">China (CN)</option>
+            <option value="sg">Singapura (SG)</option>
+            <option value="my">Malaysia (MY)</option>
+            <option value="th">Thailand (TH)</option>
+            <option value="au">Australia (AU)</option>
+            <option value="ca">Kanada (CA)</option>
+            <option value="br">Brasil (BR)</option>
+            <option value="ae">UEA (AE)</option>
           </select>
           <select id="mxTrial" aria-label="Masa aktif / trial">
             <option value="0">Permanen (Active)</option>
@@ -687,27 +687,27 @@ export const APP_SHELL_HTML = `
     </div>
     <div class="field">
       <label for="dlgRegion">Region identitas &amp; alamat</label>
-      <select id="dlgRegion" aria-label="Region identitas">
-        <option value="random">🌐 Acak (Worldwide)</option>
-        <option value="eu">🇪🇺 Eropa (Acak)</option>
-        <option value="id">🇮🇩 Indonesia</option>
-        <option value="us">🇺🇸 Amerika Serikat</option>
-        <option value="gb">🇬🇧 Inggris (UK)</option>
-        <option value="de">🇩🇪 Jerman</option>
-        <option value="fr">🇫🇷 Prancis</option>
-        <option value="nl">🇳🇱 Belanda</option>
-        <option value="es">🇪🇸 Spanyol</option>
-        <option value="it">🇮🇹 Italia</option>
-        <option value="jp">🇯🇵 Jepang</option>
-        <option value="kr">🇰🇷 Korea Selatan</option>
-        <option value="cn">🇨🇳 China</option>
-        <option value="sg">🇸🇬 Singapura</option>
-        <option value="my">🇲🇾 Malaysia</option>
-        <option value="th">🇹🇭 Thailand</option>
-        <option value="au">🇦🇺 Australia</option>
-        <option value="ca">🇨🇦 Kanada</option>
-        <option value="br">🇧🇷 Brasil</option>
-        <option value="ae">🇦🇪 Uni Emirat Arab</option>
+      <select id="dlgRegion" class="region-select" aria-label="Region identitas">
+        <option value="random">Worldwide (Acak)</option>
+        <option value="eu">Eropa (Acak)</option>
+        <option value="id">Indonesia (ID)</option>
+        <option value="us">Amerika Serikat (US)</option>
+        <option value="gb">Inggris (GB)</option>
+        <option value="de">Jerman (DE)</option>
+        <option value="fr">Prancis (FR)</option>
+        <option value="nl">Belanda (NL)</option>
+        <option value="es">Spanyol (ES)</option>
+        <option value="it">Italia (IT)</option>
+        <option value="jp">Jepang (JP)</option>
+        <option value="kr">Korea Selatan (KR)</option>
+        <option value="cn">China (CN)</option>
+        <option value="sg">Singapura (SG)</option>
+        <option value="my">Malaysia (MY)</option>
+        <option value="th">Thailand (TH)</option>
+        <option value="au">Australia (AU)</option>
+        <option value="ca">Kanada (CA)</option>
+        <option value="br">Brasil (BR)</option>
+        <option value="ae">Uni Emirat Arab (AE)</option>
       </select>
     </div>
     <div class="field">
@@ -745,27 +745,27 @@ export const APP_SHELL_HTML = `
   <div class="persona-head">
     <code class="mono" id="personaAddrLabel">—</code>
     <div class="persona-ctrl">
-      <select id="personaRegPick" aria-label="Pilih region identitas">
-        <option value="random">🌐 Acak (Worldwide)</option>
-        <option value="eu">🇪🇺 Eropa (Acak)</option>
-        <option value="id">🇮🇩 Indonesia</option>
-        <option value="us">🇺🇸 Amerika Serikat</option>
-        <option value="gb">🇬🇧 Inggris (UK)</option>
-        <option value="de">🇩🇪 Jerman</option>
-        <option value="fr">🇫🇷 Prancis</option>
-        <option value="nl">🇳🇱 Belanda</option>
-        <option value="es">🇪🇸 Spanyol</option>
-        <option value="it">🇮🇹 Italia</option>
-        <option value="jp">🇯🇵 Jepang</option>
-        <option value="kr">🇰🇷 Korea Selatan</option>
-        <option value="cn">🇨🇳 China</option>
-        <option value="sg">🇸🇬 Singapura</option>
-        <option value="my">🇲🇾 Malaysia</option>
-        <option value="th">🇹🇭 Thailand</option>
-        <option value="au">🇦🇺 Australia</option>
-        <option value="ca">🇨🇦 Kanada</option>
-        <option value="br">🇧🇷 Brasil</option>
-        <option value="ae">🇦🇪 Uni Emirat Arab</option>
+      <select id="personaRegPick" class="region-select" aria-label="Pilih region identitas">
+        <option value="random">Worldwide (Acak)</option>
+        <option value="eu">Eropa (Acak)</option>
+        <option value="id">Indonesia (ID)</option>
+        <option value="us">Amerika Serikat (US)</option>
+        <option value="gb">Inggris (GB)</option>
+        <option value="de">Jerman (DE)</option>
+        <option value="fr">Prancis (FR)</option>
+        <option value="nl">Belanda (NL)</option>
+        <option value="es">Spanyol (ES)</option>
+        <option value="it">Italia (IT)</option>
+        <option value="jp">Jepang (JP)</option>
+        <option value="kr">Korea Selatan (KR)</option>
+        <option value="cn">China (CN)</option>
+        <option value="sg">Singapura (SG)</option>
+        <option value="my">Malaysia (MY)</option>
+        <option value="th">Thailand (TH)</option>
+        <option value="au">Australia (AU)</option>
+        <option value="ca">Kanada (CA)</option>
+        <option value="br">Brasil (BR)</option>
+        <option value="ae">Uni Emirat Arab (AE)</option>
       </select>
       <button type="button" class="btn btn-sm" id="personaRegenBtn">Acak ulang</button>
     </div>

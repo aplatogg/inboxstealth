@@ -19,7 +19,7 @@ const state = {
   read: store.read, view: "inbox", pending: 0, userFilter: "all", users: [], resetRequests: [], lastReset: null, keys: [], audit: [], addressList: [], adminDomains: [], pendingTicket: null,
   stats: null, announcements: [], addrQuery: "", addrPage: 1, sel: new Set(),
   matrixList: [], mxQuery: "", mxStatus: "all",
-  allMessages: [], allSelected: null, allSelectedAddr: "", allFilter: "all", allAddrFilter: "", allQuery: "", allSeen: null, allSeenReady: false
+  allMessages: [], allTotal: 0, allSelected: null, allSelectedAddr: "", allFilter: "all", allAddrFilter: "", allQuery: "", allSeen: null, allSeenReady: false
 };
 
 function api(path, opts){
@@ -308,6 +308,7 @@ async function enterApp(){
     const mount = $("appMount");
     if (mount) mount.innerHTML = await r.text();
     bindAppShellEvents();
+    initRegionPickers();
     applyTheme(document.documentElement.dataset.theme === "dark" ? "dark" : "light");
   }
   $("authScreen").hidden = true;
@@ -761,7 +762,10 @@ function renderPersonaGrid(p){
   const grid = $("personaGrid");
   if (!grid || !p) return;
   if ($("personaAddrLabel")) $("personaAddrLabel").textContent = state.address || "—";
-  if ($("personaRegPick") && p.region) $("personaRegPick").value = p.region;
+  if ($("personaRegPick") && p.region) {
+    $("personaRegPick").value = p.region;
+    if (typeof $("personaRegPick")._syncRegionUi === "function") $("personaRegPick")._syncRegionUi();
+  }
   if ($("personaMapsLink")) $("personaMapsLink").href = p.maps_url || "#";
   const fields = [
     ["Nama Lengkap", p.full_name, false],
@@ -1062,7 +1066,9 @@ async function renderMessageIntoColumn(col, listColId, targetAddress, id, opts =
     q("delBtn").addEventListener("click", async () => {
       await api("/api/message/" + encodeURIComponent(targetAddress) + "/" + encodeURIComponent(id), { method: "DELETE" });
       state.messages = state.messages.filter((x) => x.id !== id);
-      state.allMessages = state.allMessages.filter((x) => x.id !== id);
+      const beforeAll = (state.allMessages || []).length;
+      state.allMessages = (state.allMessages || []).filter((x) => x.id !== id);
+      if (state.allMessages.length < beforeAll && state.allTotal > 0) state.allTotal--;
       if (typeof opts.onDeleted === "function") opts.onDeleted();
       loadAddresses(); loadMatrix({ silent: true });
     });
@@ -1117,6 +1123,7 @@ async function loadAllInbox(opts = {}){
       }
     }
     state.allMessages = next;
+    state.allTotal = Number.isFinite(j.total) ? j.total : next.length;
     renderAllAddrFilter();
     renderAllList();
     if (state.view === "all") {
@@ -1181,7 +1188,8 @@ function visibleAllMessages(){
 
 function renderAllList(){
   const all = state.allMessages || [];
-  if ($("navAllCount")) $("navAllCount").textContent = String(all.length);
+  const totalCount = Math.max(all.length, state.allTotal || 0);
+  if ($("navAllCount")) $("navAllCount").textContent = String(totalCount);
   const list = $("allMsgList");
   if (!list) return;
   const rows = visibleAllMessages();
@@ -1266,7 +1274,7 @@ function renderAllEmptyRead(){
   if (state.allSelected) return;
   const col = $("allReadCol");
   if (!col) return;
-  const total = (state.allMessages || []).length;
+  const total = Math.max((state.allMessages || []).length, state.allTotal || 0);
   const unread = (state.allMessages || []).filter((m) => !state.read.has(m.id)).length;
   col.innerHTML = `
     <div class="read-empty">
@@ -1507,9 +1515,11 @@ function renderTitle(){
   const v = state.view;
   if (v === "all"){
     $("pageTitle").textContent = "All Inbox";
-    const total = (state.allMessages || []).length;
+    const shown = (state.allMessages || []).length;
+    const total = Math.max(shown, state.allTotal || 0);
     const unread = (state.allMessages || []).filter((m) => !state.read.has(m.id)).length;
     const parts = [total + " pesan dari " + (state.addressList || []).length + " alamat aktif"];
+    if (total > shown) parts.push("menampilkan " + shown + " terbaru");
     if (unread) parts.push(unread + " belum dibaca");
     $("pageSub").textContent = parts.join(" · ");
     return;
@@ -1884,7 +1894,10 @@ function renderAddresses(){
         toast("Inbox dihapus");
         if (state.sel) { state.sel.delete(delAddr); syncBulkBar(); }
         const delLower = delAddr.toLowerCase();
+        const beforeAll = (state.allMessages || []).length;
         state.allMessages = (state.allMessages || []).filter((m) => (m.inbox || "").toLowerCase() !== delLower);
+        const removedAll = beforeAll - state.allMessages.length;
+        if (removedAll > 0 && state.allTotal > 0) state.allTotal = Math.max(0, state.allTotal - removedAll);
         if ((state.allSelectedAddr || "").toLowerCase() === delLower) { state.allSelected = null; state.allSelectedAddr = ""; }
         if (state.address === delAddr) {
           state.address = ""; store.address = ""; state.expires = 0; store.expires = 0;
@@ -3825,7 +3838,10 @@ function bindAppShellEvents(){
       store.read = state.read;
       state.messages = [];
       state.selected = null;
+      const beforeAll = (state.allMessages || []).length;
       state.allMessages = (state.allMessages || []).filter((m) => (m.inbox || "").toLowerCase() !== clearedAddr);
+      const removedAll = beforeAll - state.allMessages.length;
+      if (removedAll > 0 && state.allTotal > 0) state.allTotal = Math.max(0, state.allTotal - removedAll);
       if ((state.allSelectedAddr || "").toLowerCase() === clearedAddr) {
         state.allSelected = null;
         state.allSelectedAddr = "";
@@ -4118,7 +4134,10 @@ async function bulkDelete(){
     catch { fail++; }
   }
   const delSet = new Set(list.map((a) => a.toLowerCase()));
+  const beforeAll = (state.allMessages || []).length;
   state.allMessages = (state.allMessages || []).filter((m) => !delSet.has((m.inbox || "").toLowerCase()));
+  const removedAll = beforeAll - state.allMessages.length;
+  if (removedAll > 0 && state.allTotal > 0) state.allTotal = Math.max(0, state.allTotal - removedAll);
   if (delSet.has((state.allSelectedAddr || "").toLowerCase())) {
     state.allSelected = null;
     state.allSelectedAddr = "";
@@ -4149,6 +4168,89 @@ function bulkExport(){
     }, i * 400);
   });
   toast("Menyiapkan ekspor " + list.length + " alamat.");
+}
+
+/* ---------- region custom dropdown (stays inside viewport) ---------- */
+function initRegionPickers(){
+  const closeAll = (except) => {
+    document.querySelectorAll(".region-dd-menu").forEach((m) => {
+      if (m !== except) m.hidden = true;
+    });
+  };
+  if (!window._regionDdDocBound) {
+    window._regionDdDocBound = true;
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest(".region-dd")) closeAll(null);
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeAll(null);
+    });
+  }
+  document.querySelectorAll("select.region-select").forEach((sel) => {
+    if (sel.dataset.enhanced === "1") return;
+    sel.dataset.enhanced = "1";
+    sel.hidden = true;
+
+    const wrap = document.createElement("div");
+    wrap.className = "region-dd";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "region-dd-btn";
+    btn.setAttribute("aria-haspopup", "listbox");
+    const lbl = document.createElement("span");
+    lbl.style.cssText = "overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
+    const caret = document.createElement("span");
+    caret.textContent = "▾";
+    caret.style.cssText = "font-size:11px;color:var(--muted);flex:none";
+    btn.append(lbl, caret);
+
+    const menu = document.createElement("div");
+    menu.className = "region-dd-menu";
+    menu.hidden = true;
+    menu.setAttribute("role", "listbox");
+
+    const syncUi = () => {
+      const cur = sel.options[sel.selectedIndex] || sel.options[0];
+      lbl.textContent = cur ? cur.textContent : "";
+      menu.querySelectorAll(".region-dd-opt").forEach((o) => {
+        o.setAttribute("aria-selected", String(o.dataset.val === sel.value));
+      });
+    };
+    sel._syncRegionUi = syncUi;
+
+    Array.from(sel.options).forEach((opt) => {
+      const o = document.createElement("button");
+      o.type = "button";
+      o.className = "region-dd-opt";
+      o.dataset.val = opt.value;
+      o.textContent = opt.textContent;
+      o.setAttribute("role", "option");
+      o.addEventListener("click", () => {
+        const changed = sel.value !== opt.value;
+        sel.value = opt.value;
+        syncUi();
+        menu.hidden = true;
+        if (changed) sel.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      menu.appendChild(o);
+    });
+
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const willOpen = menu.hidden;
+      closeAll(willOpen ? menu : null);
+      if (!willOpen) { menu.hidden = true; return; }
+      const rect = btn.getBoundingClientRect();
+      const spaceBelow = window.innerHeight - rect.bottom;
+      menu.classList.toggle("open-up", spaceBelow < 225 && rect.top > spaceBelow);
+      menu.hidden = false;
+    });
+
+    sel.addEventListener("change", syncUi);
+    syncUi();
+    wrap.append(btn, menu);
+    sel.insertAdjacentElement("afterend", wrap);
+  });
 }
 
 /* ---------- boot ---------- */
