@@ -371,6 +371,7 @@ export const APP_SHELL_HTML = `
         <button class="btn btn-sm" id="bulkDel">Hapus</button>
       </div>
       <div class="alist" id="addressRows"></div>
+      <div class="pager" id="addrPager" hidden></div>
       <p class="note">Masa aktif mengikuti peran: member 7 hari; VIP dan admin bebas sampai 90 hari; owner sampai 365 hari. Semua isi alamat ikut terhapus saat kedaluwarsa.</p>
     </section>
 

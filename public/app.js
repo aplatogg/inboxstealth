@@ -17,7 +17,7 @@ const state = {
   me: null, domains: [], messages: [], selected: null,
   filter: "all", query: "", address: store.address, expires: store.expires, pinned: store.pinned, persona: null,
   read: store.read, view: "inbox", pending: 0, userFilter: "all", users: [], resetRequests: [], lastReset: null, keys: [], audit: [], addressList: [], adminDomains: [], pendingTicket: null,
-  stats: null, announcements: [], addrQuery: "", sel: new Set(),
+  stats: null, announcements: [], addrQuery: "", addrPage: 1, sel: new Set(),
   matrixList: [], mxQuery: "", mxStatus: "all",
   allMessages: [], allSelected: null, allSelectedAddr: "", allFilter: "all", allAddrFilter: "", allQuery: "", allSeen: null, allSeenReady: false
 };
@@ -1718,9 +1718,15 @@ function renderAddresses(){
       (q ? "Tidak ada alamat yang cocok." : "Belum ada alamat aktif.") + "</div>";
     const se = $("selAll");
     if (se) { se.checked = false; se.indeterminate = false; }
+    if ($("addrPager")) $("addrPager").hidden = true;
     return;
   }
-  wrap.innerHTML = rows.map((a) => {
+  const PAGE_SIZE = 15;
+  const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  state.addrPage = Math.min(Math.max(1, state.addrPage || 1), totalPages);
+  const start = (state.addrPage - 1) * PAGE_SIZE;
+  const pageRows = rows.slice(start, start + PAGE_SIZE);
+  wrap.innerHTML = pageRows.map((a) => {
     const left = a.expires_at - Date.now();
     const expTxt = left > 0 ? "sisa " + fmtLeft(left) : "kedaluwarsa";
     const live = state.address === a.address;
@@ -1762,14 +1768,14 @@ function renderAddresses(){
   const selAll = $("selAll");
   const syncSelAll = () => {
     if (!selAll) return;
-    const addrs = rows.map((a) => a.address);
+    const addrs = pageRows.map((a) => a.address);
     const n = addrs.filter((a) => state.sel && state.sel.has(a)).length;
     selAll.checked = n > 0 && n === addrs.length;
     selAll.indeterminate = n > 0 && n < addrs.length;
   };
   if (selAll) {
     selAll.onchange = () => {
-      const addrs = rows.map((a) => a.address);
+      const addrs = pageRows.map((a) => a.address);
       if (selAll.checked) addrs.forEach((a) => state.sel.add(a));
       else addrs.forEach((a) => state.sel.delete(a));
       wrap.querySelectorAll("[data-sel]").forEach((cb) => { cb.checked = selAll.checked; });
@@ -1779,6 +1785,38 @@ function renderAddresses(){
     syncSelAll();
   }
 
+  const pager = $("addrPager");
+  if (pager) {
+    if (rows.length <= PAGE_SIZE) {
+      pager.hidden = true;
+      pager.innerHTML = "";
+    } else {
+      pager.hidden = false;
+      const pagesHtml = [];
+      for (let p = 1; p <= totalPages; p++) {
+        pagesHtml.push(`<button type="button" class="btn btn-sm pager-btn${p === state.addrPage ? " active" : ""}" data-addr-page="${p}"${p === state.addrPage ? ' aria-current="page"' : ""}>${p}</button>`);
+      }
+      pager.innerHTML = `<span class="pager-info">Menampilkan ${start + 1}–${start + pageRows.length} dari ${rows.length} alamat</span>` +
+        `<div class="pager-btns">` +
+          `<button type="button" class="btn btn-sm" data-addr-page="${state.addrPage - 1}"${state.addrPage <= 1 ? " disabled" : ""}>Sebelumnya</button>` +
+          pagesHtml.join("") +
+          `<button type="button" class="btn btn-sm" data-addr-page="${state.addrPage + 1}"${state.addrPage >= totalPages ? " disabled" : ""}>Berikutnya</button>` +
+        `</div>`;
+      pager.querySelectorAll("[data-addr-page]").forEach((btn) =>
+        btn.addEventListener("click", () => {
+          const next = Number(btn.dataset.addrPage);
+          if (!Number.isFinite(next) || next < 1 || next > totalPages || next === state.addrPage) return;
+          state.addrPage = next;
+          renderAddresses();
+          const v = $("addressesView");
+          if (v) v.scrollIntoView({ behavior: "smooth", block: "start" });
+        }));
+    }
+  }
+
+  wrap.querySelectorAll(".rowmenu .menu-item").forEach((m) =>
+    m.addEventListener("click", () => { const d = m.closest("details"); if (d) d.removeAttribute("open"); }));
+
   wrap.querySelectorAll("[data-open]").forEach((b) =>
     b.addEventListener("click", () => {
       const item = (state.addressList || []).find((x) => x.address === b.dataset.open) || {};
@@ -1786,6 +1824,7 @@ function renderAddresses(){
       state.expires = item.expires_at || 0;
       state.pinned = !!item.pinned;
       state.note = item.note || null;
+      state.persona = null;
       state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
       store.address = state.address; store.expires = state.expires; store.pinned = state.pinned;
       location.hash = "#/inbox";
@@ -1836,14 +1875,23 @@ function renderAddresses(){
     b.addEventListener("click", () => openTtlDialog(b.dataset.extend)));
   wrap.querySelectorAll("[data-del]").forEach((b) =>
     b.addEventListener("click", async () => {
-      if (!confirm("Hapus inbox " + b.dataset.del + " beserta semua pesannya?")) return;
+      const delAddr = b.dataset.del;
+      if (!confirm("Hapus inbox " + delAddr + " beserta semua pesannya?")) return;
       try {
-        await api("/api/inbox/" + encodeURIComponent(b.dataset.del), { method: "DELETE" });
+        await api("/api/inbox/" + encodeURIComponent(delAddr), { method: "DELETE" });
         toast("Inbox dihapus");
-        if (state.address === b.dataset.del) {
+        if (state.sel) { state.sel.delete(delAddr); syncBulkBar(); }
+        const delLower = delAddr.toLowerCase();
+        state.allMessages = (state.allMessages || []).filter((m) => (m.inbox || "").toLowerCase() !== delLower);
+        if ((state.allSelectedAddr || "").toLowerCase() === delLower) { state.allSelected = null; state.allSelectedAddr = ""; }
+        if (state.address === delAddr) {
           state.address = ""; store.address = ""; state.expires = 0; store.expires = 0;
-          state.messages = []; state.selected = null; render();
+          state.pinned = false; store.pinned = false; state.note = null; state.persona = null;
+          state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
+          if (evtSource) { try { evtSource.close(); } catch {} evtSource = null; }
+          render();
         }
+        renderAllList(); renderAllEmptyRead();
         loadAddresses();
         loadMatrix({ silent: true });
       } catch (e){ toast("Gagal: " + e.message, true); }
@@ -3643,7 +3691,7 @@ function bindAppShellEvents(){
   on("whClose", "click", () => { const d = $("whDlg"); if (d) d.close(); });
   on("whAdd", "click", addWebhook);
   on("annBtn", "click", createAnnouncement);
-  on("addrSearch", "input", (e) => { state.addrQuery = e.target.value; renderAddresses(); });
+  on("addrSearch", "input", (e) => { state.addrQuery = e.target.value; state.addrPage = 1; renderAddresses(); });
   on("mxSpawnBtn", "click", () => spawnMatrixAccount());
   on("mxService", "keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); spawnMatrixAccount(); } });
   on("mxSyncBtn", "click", syncMatrixNow);
@@ -4042,6 +4090,16 @@ async function bulkPatch(body){
     } catch { fail++; }
   }
   state.sel.clear();
+  syncBulkBar();
+  if (state.address && list.includes(state.address)) {
+    if (body && typeof body.pinned === "boolean") {
+      state.pinned = body.pinned;
+      store.pinned = body.pinned;
+    }
+    loadInbox();
+    tick();
+    renderTitle();
+  }
   toast("Diperbarui: " + ok + (fail ? ", gagal: " + fail : ""));
   loadAddresses();
 }
@@ -4054,11 +4112,22 @@ async function bulkDelete(){
     try { await api("/api/inbox/" + encodeURIComponent(address), { method: "DELETE" }); ok++; }
     catch { fail++; }
   }
+  const delSet = new Set(list.map((a) => a.toLowerCase()));
+  state.allMessages = (state.allMessages || []).filter((m) => !delSet.has((m.inbox || "").toLowerCase()));
+  if (delSet.has((state.allSelectedAddr || "").toLowerCase())) {
+    state.allSelected = null;
+    state.allSelectedAddr = "";
+  }
   if (state.address && list.includes(state.address)) {
     state.address = ""; store.address = ""; state.expires = 0; store.expires = 0;
+    state.pinned = false; store.pinned = false; state.note = null; state.persona = null;
+    state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
+    if (evtSource) { try { evtSource.close(); } catch {} evtSource = null; }
     render();
   }
   state.sel.clear();
+  syncBulkBar();
+  renderAllList(); renderAllEmptyRead();
   toast("Dihapus: " + ok + (fail ? ", gagal: " + fail : ""));
   loadAddresses();
   loadMatrix({ silent: true });
