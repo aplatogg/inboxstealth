@@ -2,11 +2,39 @@
 import { parseEmail } from "./mime.js";
 import { sha256Hex } from "./auth.js";
 import { fireWebhook } from "./routes/webhooks.js";
-import { autoRegisterMatrixFromEmail } from "./routes/inbox.js";
+import { autoRegisterMatrixFromEmail, extractOtpServer } from "./routes/inbox.js";
 import {
   now, ttlSeconds, maxMailBytes, rawKeepBytes, clipBody,
   getDomain, inboxRow, inboxRowOrRestoreFromMatrix, store, filePut, streamToBytes
 } from "./utils.js";
+
+export function classifyEmail(parsed, hasOtp = false) {
+  const hdr = (parsed && parsed.headers) || {};
+  const auth = String(hdr.authResults || "").toLowerCase();
+  const listUnsub = String(hdr.listUnsub || "").trim();
+  const prec = String(hdr.precedence || "").toLowerCase();
+  const spamFlag = String(hdr.spamFlag || "").trim().toLowerCase();
+  const spamNum = parseFloat(String(hdr.spamScore || ""));
+  const subj = String((parsed && parsed.subject) || "");
+
+  let spamScore = 0;
+  if (/\bspf=(fail|softfail)\b/.test(auth)) spamScore += 3;
+  if (/\bdkim=fail\b/.test(auth)) spamScore += 2;
+  if (/\bdmarc=fail\b/.test(auth)) spamScore += 3;
+  if (spamFlag === "yes" || spamFlag === "true") spamScore += 5;
+  if (Number.isFinite(spamNum) && spamNum >= 5) spamScore += 4;
+  if (/\b(viagra|casino|lottery|crypto\s+giveaway|urgent\s+wire|million\s+dollars)\b/i.test(subj)) spamScore += 4;
+  if (spamScore > 10) spamScore = 10;
+
+  const primaryRe = /\b(verify|verifikasi|code|kode|otp|reset|password|sandi|sign[\s-]?in|log[\s-]?in|magic\s*link|security|keamanan|alert|invoice|receipt|tagihan|pembayaran|confirm|konfirmasi|activate|aktivasi|2fa)\b/i;
+  const promoRe = /\b(newsletter|promo|promosi|diskon|discount|sale|%\s*off|digest|weekly|offer|webinar|unsubscribe|berhenti\s+berlangganan)\b/i;
+  const promoSignal = Boolean(listUnsub) || /\b(bulk|list|junk)\b/.test(prec) || promoRe.test(subj);
+
+  if (spamScore >= 5 && !hasOtp) return { category: "spam", spam_score: spamScore };
+  if (hasOtp || primaryRe.test(subj)) return { category: "primary", spam_score: spamScore };
+  if (promoSignal) return { category: "promo", spam_score: spamScore };
+  return { category: "primary", spam_score: spamScore };
+}
 
 export async function ingest(env, to, bytes, preloadedBox = null) {
   const box = preloadedBox || await inboxRow(env, to);
@@ -29,16 +57,18 @@ export async function ingest(env, to, bytes, preloadedBox = null) {
     await filePut(env, rawKey, bytes, "message/rfc822");
   }
 
+  const detectedOtp = extractOtpServer(parsed.subject, parsed.text, parsed.html);
+  const { category, spam_score } = classifyEmail(parsed, Boolean(detectedOtp));
   const exp = box.expires_at && box.expires_at > t ? box.expires_at : t + ttlSeconds(env) * 1000;
   const ins = await env.DB.prepare(
     `INSERT OR IGNORE INTO messages
        (id, inbox, from_addr, from_name, to_addr, subject, text_body, html_body,
-        raw_size, received_at, expires_at, raw_key, attach_count)
-     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)`
+        raw_size, received_at, expires_at, raw_key, attach_count, category, spam_score)
+     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)`
   ).bind(
     msgId, to, parsed.from?.address || null, parsed.from?.name || null,
     to, parsed.subject || "(no subject)", clipBody(parsed.text) || null, clipBody(parsed.html) || null,
-    bytes.length, t, exp, rawKey, parsed.attachments.length
+    bytes.length, t, exp, rawKey, parsed.attachments.length, category, spam_score
   ).run();
   if (ins && ins.meta && ins.meta.changes === 0) return msgId;
 

@@ -1136,6 +1136,7 @@ export async function handleInboxRoutes(request, env, url, user) {
       stmt = env.DB.prepare(
         `SELECT m.id, m.inbox, m.from_addr, m.from_name, m.to_addr, m.subject,
                 m.received_at, m.raw_size, m.attach_count,
+                COALESCE(m.category, 'primary') AS category, COALESCE(m.spam_score, 0) AS spam_score,
                 SUBSTR(COALESCE(m.text_body, m.html_body, ''), 1, 1200) AS snippet,
                 i.note AS inbox_note
            FROM messages m
@@ -1151,6 +1152,7 @@ export async function handleInboxRoutes(request, env, url, user) {
       stmt = env.DB.prepare(
         `SELECT m.id, m.inbox, m.from_addr, m.from_name, m.to_addr, m.subject,
                 m.received_at, m.raw_size, m.attach_count,
+                COALESCE(m.category, 'primary') AS category, COALESCE(m.spam_score, 0) AS spam_score,
                 SUBSTR(COALESCE(m.text_body, m.html_body, ''), 1, 1200) AS snippet,
                 i.note AS inbox_note
            FROM messages m

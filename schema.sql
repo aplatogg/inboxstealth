@@ -38,6 +38,8 @@ CREATE TABLE IF NOT EXISTS messages (
   expires_at  INTEGER NOT NULL,
   raw_key     TEXT,
   attach_count INTEGER NOT NULL DEFAULT 0,
+  category    TEXT NOT NULL DEFAULT 'primary',
+  spam_score  INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (inbox, id)
 );
 
@@ -72,7 +74,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   user_id     TEXT NOT NULL,
   created_at  INTEGER NOT NULL,
   expires_at  INTEGER NOT NULL,
-  user_agent  TEXT
+  user_agent  TEXT,
+  ip          TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_status   ON users(status);

@@ -221,6 +221,13 @@ export function parseEmail(raw) {
     html: null,
     attachments: [],
     cids: {},
+    headers: {
+      authResults: h["authentication-results"] || "",
+      listUnsub: h["list-unsubscribe"] || "",
+      precedence: h["precedence"] || "",
+      spamFlag: h["x-spam-flag"] || "",
+      spamScore: h["x-spam-score"] || "",
+    },
   };
 
   walk(headerText, body, out, 0);

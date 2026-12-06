@@ -1,6 +1,6 @@
 // src/routes/auth.js — Authentication routes: me, register, login, 2FA, logout, forgot, reset, password
 import {
-  hashPassword, verifyPassword, createSession, destroySession,
+  hashPassword, verifyPassword, createSession, destroySession, getCurrentSessionHash,
   sessionCookie, clearCookie, countUsers, randomToken, sha256Hex
 } from "../auth.js";
 import { newSecret, verifyTotp, otpauthUri, recoveryCodes } from "../totp.js";
@@ -9,6 +9,27 @@ import {
   verifyTurnstile, hitRate, audit, currentUser, hitLogin, failLogin, clearLogin,
   encryptVaultField, decryptVaultField, isVaultConfigured
 } from "../utils.js";
+
+async function detectNewDevice(env, userId, ip, ua) {
+  try {
+    const prior = await env.DB.prepare(
+      `SELECT 1 AS ok FROM audit_log WHERE actor_id = ?1 AND action IN ('login.ok','login.2fa_ok') LIMIT 1`
+    ).bind(userId).first();
+    if (!prior) return false;
+    const knownSess = await env.DB.prepare(
+      `SELECT 1 AS ok FROM sessions WHERE user_id = ?1 AND (ip = ?2 OR user_agent = ?3) LIMIT 1`
+    ).bind(userId, ip || "", ua || "").first();
+    if (knownSess) return false;
+    const knownIp = ip
+      ? await env.DB.prepare(
+          `SELECT 1 AS ok FROM audit_log WHERE actor_id = ?1 AND action IN ('login.ok','login.2fa_ok') AND ip = ?2 LIMIT 1`
+        ).bind(userId, ip).first()
+      : null;
+    return !knownIp;
+  } catch {
+    return false;
+  }
+}
 
 export async function handleAuth(request, env, url) {
   const p = url.pathname, method = request.method;
@@ -41,7 +62,7 @@ export async function handleAuth(request, env, url) {
       return json({ ok: true, status: "pending", message: "Pendaftaran diterima. Tunggu persetujuan owner." }, 201);
     }
 
-    const isOwner = normalizeEmail(env.OWNER_EMAIL || "") === email;
+    const isOwner = (await countUsers(env)) === 0 && normalizeEmail(env.OWNER_EMAIL || "") === email;
     const id = crypto.randomUUID(), t = now();
     await env.DB.prepare(
       `INSERT INTO users (id,email,name,pass_hash,role,status,created_at,approved_at,approved_by)
@@ -100,9 +121,12 @@ export async function handleAuth(request, env, url) {
       return json({ ok: true, otp_required: true, ticket });
     }
 
-    const token = await createSession(env, user.id, request);
-    await audit(env, user, "login.ok", user.email, null, request);
-    return json({ ok: true, user: { id: user.id, email: user.email, name: user.name, role: user.role } }, 200,
+    const ua = (request.headers.get("user-agent") || "").slice(0, 200);
+    const newDevice = await detectNewDevice(env, user.id, ip, ua);
+    const token = await createSession(env, user.id, request, ip);
+    await audit(env, user, "login.ok", user.email, newDevice ? { new_device: true } : null, request);
+    if (newDevice) await audit(env, user, "login.new_device", user.email, { ip, ua: ua.slice(0, 100) }, request);
+    return json({ ok: true, new_device: newDevice, user: { id: user.id, email: user.email, name: user.name, role: user.role } }, 200,
       { "set-cookie": sessionCookie(token) });
   }
 
@@ -232,10 +256,15 @@ export async function handleAuth(request, env, url) {
     if (!tRes || !tRes.meta || tRes.meta.changes !== 1) {
       return json({ error: "ticket_used" }, 400);
     }
-    const token = await createSession(env, u.id, request);
-    await audit(env, u, "login.2fa_ok", u.email, null, request);
+    const ip = ipOf(request);
+    const ua = (request.headers.get("user-agent") || "").slice(0, 200);
+    const newDevice = await detectNewDevice(env, u.id, ip, ua);
+    const token = await createSession(env, u.id, request, ip);
+    await audit(env, u, "login.2fa_ok", u.email, newDevice ? { new_device: true } : null, request);
+    if (newDevice) await audit(env, u, "login.new_device", u.email, { ip, ua: ua.slice(0, 100) }, request);
     return json({
       ok: true,
+      new_device: newDevice,
       user: { id: u.id, email: u.email, name: u.name, role: u.role, totp: true },
     }, 200, { "set-cookie": sessionCookie(token) });
   }
@@ -323,7 +352,42 @@ export async function handleAuth(request, env, url) {
       env.DB.prepare(`UPDATE api_keys SET revoked_at = ?2 WHERE user_id = ?1 AND revoked_at IS NULL`).bind(me.id, now()),
     ]);
     await audit(env, me, "password.change", me.email, null, request);
-    return json({ ok: true }, 200, { "set-cookie": sessionCookie(await createSession(env, me.id, request)) });
+    return json({ ok: true }, 200, { "set-cookie": sessionCookie(await createSession(env, me.id, request, ipOf(request))) });
+  }
+
+  if (p === "/api/auth/sessions" && method === "GET") {
+    const me = await currentUser(env, request);
+    if (!me) return json({ error: "unauthorized" }, 401);
+    if (me.authType !== "session") return json({ error: "session_required" }, 403);
+    const curHash = await getCurrentSessionHash(request);
+    const { results } = await env.DB.prepare(
+      `SELECT token_hash, user_agent, ip, created_at, expires_at
+         FROM sessions WHERE user_id = ?1 AND expires_at > ?2
+        ORDER BY created_at DESC LIMIT 30`
+    ).bind(me.id, now()).all();
+    return json({
+      sessions: (results || []).map((s) => ({
+        id: String(s.token_hash || "").slice(0, 12),
+        user_agent: s.user_agent || "Perangkat tidak dikenal",
+        ip: s.ip || "—",
+        created_at: s.created_at,
+        expires_at: s.expires_at,
+        current: !!curHash && s.token_hash === curHash,
+      })),
+    });
+  }
+
+  if (p === "/api/auth/sessions" && method === "DELETE") {
+    const me = await currentUser(env, request);
+    if (!me) return json({ error: "unauthorized" }, 401);
+    if (me.authType !== "session") return json({ error: "session_required" }, 403);
+    const curHash = await getCurrentSessionHash(request);
+    const res = curHash
+      ? await env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?1 AND token_hash != ?2`).bind(me.id, curHash).run()
+      : await env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?1`).bind(me.id).run();
+    const revoked = (res && res.meta && res.meta.changes) || 0;
+    await audit(env, me, "session.revoke_others", me.email, { revoked }, request);
+    return json({ ok: true, revoked });
   }
 
   return json({ error: "not_found" }, 404);

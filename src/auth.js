@@ -94,16 +94,22 @@ export function clearCookie() {
 }
 
 /* ---------- session store ---------- */
-export async function createSession(env, userId, request) {
+export async function createSession(env, userId, request, ip = null) {
   const token = randomToken(32);
   const tokenHash = await sha256Hex(token);
   const t = Date.now();
   const ua = (request.headers.get("user-agent") || "").slice(0, 200);
   await env.DB.prepare(
-    `INSERT INTO sessions (token_hash, user_id, created_at, expires_at, user_agent)
-     VALUES (?1, ?2, ?3, ?4, ?5)`
-  ).bind(tokenHash, userId, t, t + SESSION_TTL * 1000, ua).run();
+    `INSERT INTO sessions (token_hash, user_id, created_at, expires_at, user_agent, ip)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6)`
+  ).bind(tokenHash, userId, t, t + SESSION_TTL * 1000, ua, ip ? String(ip).slice(0, 80) : null).run();
   return token;
+}
+
+export async function getCurrentSessionHash(request) {
+  const token = parseCookies(request)[COOKIE];
+  if (!token) return null;
+  return sha256Hex(token);
 }
 
 export async function destroySession(env, request) {

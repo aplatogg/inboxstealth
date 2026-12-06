@@ -171,6 +171,7 @@ $("otpForm").addEventListener("submit", async (e) => {
     state.me = j.user;
     $("otpForm").reset();
     await enterApp();
+    if (j.new_device) toast("Login dari perangkat/IP baru terdeteksi. Cek Sesi aktif di Pengaturan akun.");
   } catch (err){
     const map = {
       invalid_code: "Kode salah.",
@@ -245,6 +246,7 @@ $("loginForm").addEventListener("submit", async (e) => {
     }
     state.me = j.user;
     await enterApp();
+    if (j.new_device) toast("Login dari perangkat/IP baru terdeteksi. Cek Sesi aktif di Pengaturan akun.");
   } catch (err){
     const map = {
       invalid_credentials: "Email atau kata sandi salah.",
@@ -734,6 +736,9 @@ async function loadInbox(){
 function visibleMessages(){
   let rows = state.messages;
   if (state.filter === "unread") rows = rows.filter((m) => !state.read.has(m.id));
+  else if (state.filter === "primary" || state.filter === "promo" || state.filter === "spam") {
+    rows = rows.filter((m) => (m.category || "primary") === state.filter);
+  }
   const q = state.query.trim().toLowerCase();
   if (q) rows = rows.filter((m) =>
     (m.from_addr || "").toLowerCase().includes(q) ||
@@ -748,7 +753,11 @@ function renderList(){
   if (!list) return;
   $("listCount").textContent = rows.length + " pesan";
   const unread = state.messages.filter((m) => !state.read.has(m.id)).length;
+  const promoCnt = state.messages.filter((m) => m.category === "promo").length;
+  const spamCnt = state.messages.filter((m) => m.category === "spam").length;
   $("navCount").textContent = String(state.messages.length);
+  if ($("tabPromo")) $("tabPromo").textContent = promoCnt ? "Promosi " + promoCnt : "Promosi";
+  if ($("tabSpam")) $("tabSpam").textContent = spamCnt ? "Spam " + spamCnt : "Spam";
   $("tabUnread").textContent = unread ? "Belum dibaca " + unread : "Belum dibaca";
   if ($("markAllReadBtn")) $("markAllReadBtn").hidden = unread === 0;
   if ($("clearMsgsBtn")) $("clearMsgsBtn").hidden = state.messages.length === 0;
@@ -763,6 +772,9 @@ function renderList(){
     const isUnread = !state.read.has(m.id);
     const who = m.from_name || m.from_addr || "Pengirim tidak dikenal";
     const otp = extractOtp(m.subject, m.snippet || "", "");
+    const catChip = m.category === "spam"
+      ? '<span class="cat-chip is-spam">Spam</span>'
+      : (m.category === "promo" ? '<span class="cat-chip is-promo">Promosi</span>' : "");
     const otpBadge = otp
       ? `<span class="otp-chip" role="button" tabindex="0" data-copy-otp="${escAttr(otp)}" title="Klik untuk salin kode OTP ${escAttr(otp)}">OTP ${esc(otp)}</span>`
       : "";
@@ -773,7 +785,7 @@ function renderList(){
           <span class="who">${esc(who)}</span>
         </span>
         <span class="when">${fmtTime(m.received_at)}</span>
-        <span class="subj">${esc(m.subject || "(tanpa subjek)")}${otpBadge}</span>
+        <span class="subj">${esc(m.subject || "(tanpa subjek)")}${catChip}${otpBadge}</span>
       </button></li>`;
   }).join("");
   list.querySelectorAll("[data-copy-otp]").forEach((chip) => {
@@ -1073,6 +1085,8 @@ function visibleAllMessages(){
   }
   if (state.allFilter === "unread") {
     rows = rows.filter((m) => !state.read.has(m.id));
+  } else if (state.allFilter === "primary" || state.allFilter === "promo" || state.allFilter === "spam") {
+    rows = rows.filter((m) => (m.category || "primary") === state.allFilter);
   }
   const q = (state.allQuery || "").trim().toLowerCase();
   if (q) {
@@ -1094,6 +1108,10 @@ function renderAllList(){
   const rows = visibleAllMessages();
   if ($("allListCount")) $("allListCount").textContent = rows.length + " pesan";
   const unread = all.filter((m) => !state.read.has(m.id)).length;
+  const promoCnt = all.filter((m) => m.category === "promo").length;
+  const spamCnt = all.filter((m) => m.category === "spam").length;
+  if ($("allTabPromo")) $("allTabPromo").textContent = promoCnt ? "Promosi " + promoCnt : "Promosi";
+  if ($("allTabSpam")) $("allTabSpam").textContent = spamCnt ? "Spam " + spamCnt : "Spam";
   if ($("allTabUnread")) $("allTabUnread").textContent = unread ? "Belum dibaca " + unread : "Belum dibaca";
   if ($("allMarkAllReadBtn")) $("allMarkAllReadBtn").hidden = unread === 0;
 
@@ -1107,6 +1125,9 @@ function renderAllList(){
     const isUnread = !state.read.has(m.id);
     const who = m.from_name || m.from_addr || "Pengirim tidak dikenal";
     const otp = extractOtp(m.subject, m.snippet || "", "");
+    const catChip = m.category === "spam"
+      ? '<span class="cat-chip is-spam">Spam</span>'
+      : (m.category === "promo" ? '<span class="cat-chip is-promo">Promosi</span>' : "");
     const otpBadge = otp
       ? `<span class="otp-chip" role="button" tabindex="0" data-copy-otp="${escAttr(otp)}" title="Klik untuk salin kode OTP ${escAttr(otp)}">OTP ${esc(otp)}</span>`
       : "";
@@ -1122,7 +1143,7 @@ function renderAllList(){
           <span class="all-to-chip" title="Masuk ke ${escAttr(m.inbox)}">ke: ${esc(m.inbox)}</span>
           ${noteChip}
         </span>
-        <span class="subj">${esc(m.subject || "(tanpa subjek)")}${otpBadge}</span>
+        <span class="subj">${esc(m.subject || "(tanpa subjek)")}${catChip}${otpBadge}</span>
       </button></li>`;
   }).join("");
 
@@ -1538,7 +1559,7 @@ function route(){
   if (state.view === "addresses") loadAddresses();
   if (state.view === "matrix") loadMatrix();
   if (state.view === "domains") { loadDomains(); loadAdminDomains(); }
-  if (state.view === "account") { loadKeys(); loadTOTP(); nsInit(); }
+  if (state.view === "account") { loadKeys(); loadTOTP(); nsInit(); loadSessions(); }
   if (state.view === "users") loadUsers();
   if (state.view === "audit") loadAudit();
   if (state.view === "dashboard") loadDashboard();
@@ -2494,6 +2515,25 @@ async function changePassword(){
   }
 }
 
+async function loadSessions(){
+  const wrap = $("sessionsList");
+  if (!wrap) return;
+  try {
+    const j = await api("/api/auth/sessions");
+    const list = j.sessions || [];
+    if (!list.length) { wrap.innerHTML = '<div class="hint">Tidak ada sesi aktif.</div>'; return; }
+    wrap.innerHTML = list.map((s) => `<div class="sess-row">
+      <div class="sess-main">
+        <div class="sess-ua">${esc(s.user_agent)}</div>
+        <div class="sess-meta">IP ${esc(s.ip)} · Login ${new Date(s.created_at).toLocaleString("id-ID")}</div>
+      </div>
+      ${s.current ? '<span class="chip ok">Perangkat ini</span>' : '<span class="chip">Aktif</span>'}
+    </div>`).join("");
+  } catch (e) {
+    wrap.innerHTML = '<div class="hint">Gagal memuat sesi: ' + esc(e.message) + "</div>";
+  }
+}
+
 /* ---------- notifikasi suara & desktop ---------- */
 const NS_KEY = "menyurat.notify";
 const NS_DEFAULT = { enabled: false, sound: "ding", custom: null, customName: "", customSize: 0, hasCustomIdb: false, desktop: false, autoOtp: false };
@@ -3404,18 +3444,18 @@ function bindAppShellEvents(){
     state.allAddrFilter = e.target.value || "";
     renderAllList();
   });
-  on("allTabAll", "click", () => {
-    state.allFilter = "all";
-    if ($("allTabAll")) $("allTabAll").setAttribute("aria-selected", "true");
-    if ($("allTabUnread")) $("allTabUnread").setAttribute("aria-selected", "false");
+  const setAllFilter = (f) => {
+    state.allFilter = f;
+    [["allTabAll","all"],["allTabPrimary","primary"],["allTabPromo","promo"],["allTabSpam","spam"],["allTabUnread","unread"]].forEach(([id, val]) => {
+      if ($(id)) $(id).setAttribute("aria-selected", String(f === val));
+    });
     renderAllList();
-  });
-  on("allTabUnread", "click", () => {
-    state.allFilter = "unread";
-    if ($("allTabUnread")) $("allTabUnread").setAttribute("aria-selected", "true");
-    if ($("allTabAll")) $("allTabAll").setAttribute("aria-selected", "false");
-    renderAllList();
-  });
+  };
+  on("allTabAll", "click", () => setAllFilter("all"));
+  on("allTabPrimary", "click", () => setAllFilter("primary"));
+  on("allTabPromo", "click", () => setAllFilter("promo"));
+  on("allTabSpam", "click", () => setAllFilter("spam"));
+  on("allTabUnread", "click", () => setAllFilter("unread"));
   on("allMarkAllReadBtn", "click", () => {
     if (!state.allMessages.length) return;
     for (const m of state.allMessages) state.read.add(m.id);
@@ -3423,8 +3463,28 @@ function bindAppShellEvents(){
     renderAllList(); renderList(); renderTitle();
     toast("Semua pesan di All Inbox ditandai sudah dibaca");
   });
-  on("tabAll", "click", () => { state.filter = "all"; $("tabAll").setAttribute("aria-selected","true"); $("tabUnread").setAttribute("aria-selected","false"); renderList(); });
-  on("tabUnread", "click", () => { state.filter = "unread"; $("tabUnread").setAttribute("aria-selected","true"); $("tabAll").setAttribute("aria-selected","false"); renderList(); });
+  const setInboxFilter = (f) => {
+    state.filter = f;
+    [["tabAll","all"],["tabPrimary","primary"],["tabPromo","promo"],["tabSpam","spam"],["tabUnread","unread"]].forEach(([id, val]) => {
+      if ($(id)) $(id).setAttribute("aria-selected", String(f === val));
+    });
+    renderList();
+  };
+  on("tabAll", "click", () => setInboxFilter("all"));
+  on("tabPrimary", "click", () => setInboxFilter("primary"));
+  on("tabPromo", "click", () => setInboxFilter("promo"));
+  on("tabSpam", "click", () => setInboxFilter("spam"));
+  on("tabUnread", "click", () => setInboxFilter("unread"));
+  on("revokeOtherSessionsBtn", "click", async () => {
+    const msg = $("sessionsMsg"); if (msg) msg.hidden = true;
+    try {
+      const j = await api("/api/auth/sessions", { method: "DELETE" });
+      if (msg) showMsg(msg, j.revoked ? (j.revoked + " sesi lain dicabut.") : "Tidak ada sesi lain.", "ok");
+      loadSessions();
+    } catch (e) {
+      if (msg) showMsg(msg, "Gagal mencabut sesi: " + e.message, "err");
+    }
+  });
   on("markAllReadBtn", "click", () => {
     if (!state.messages.length) return;
     for (const m of state.messages) state.read.add(m.id);

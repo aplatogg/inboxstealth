@@ -19,6 +19,7 @@ import worker, {
   decryptVaultField,
   extractOtpServer,
   detectServiceFromEmail,
+  classifyEmail,
   ensureInbox,
   inboxRowOrRestoreFromMatrix,
 } from "../src/index.js";
@@ -706,5 +707,34 @@ describe("6. Hardening Regressions (Atomic hitRate, CSP Hash Key, Schema Complet
     const authSrc = fs.readFileSync(path.resolve("src/routes/auth.js"), "utf8");
     const pwSection = authSrc.slice(authSrc.indexOf('p === "/api/auth/password"'));
     expect(pwSection).toContain("UPDATE api_keys SET revoked_at = ?2 WHERE user_id = ?1 AND revoked_at IS NULL");
+  });
+
+  it("classifies primary OTP, promotional newsletters, and high-spam-score emails accurately", () => {
+    const primaryRes = classifyEmail({
+      subject: "Your login code is 492811",
+      headers: { authResults: "spf=pass dkim=pass", listUnsub: "", precedence: "", spamFlag: "", spamScore: "" },
+    }, true);
+    expect(primaryRes.category).toBe("primary");
+
+    const promoRes = classifyEmail({
+      subject: "Weekly Developer Digest",
+      headers: { authResults: "spf=pass", listUnsub: "<https://example.com/unsub>", precedence: "bulk", spamFlag: "", spamScore: "" },
+    }, false);
+    expect(promoRes.category).toBe("promo");
+
+    const spamRes = classifyEmail({
+      subject: "Urgent wire million dollars",
+      headers: { authResults: "spf=fail dkim=fail dmarc=fail", listUnsub: "", precedence: "", spamFlag: "YES", spamScore: "9.5" },
+    }, false);
+    expect(spamRes.category).toBe("spam");
+    expect(spamRes.spam_score).toBeGreaterThanOrEqual(5);
+  });
+
+  it("closes owner bootstrap after first user and provides session management endpoints", () => {
+    const authSrc = fs.readFileSync(path.resolve("src/routes/auth.js"), "utf8");
+    expect(authSrc).toContain("(await countUsers(env)) === 0 && normalizeEmail(env.OWNER_EMAIL || \"\") === email");
+    expect(authSrc).toContain('p === "/api/auth/sessions" && method === "GET"');
+    expect(authSrc).toContain('p === "/api/auth/sessions" && method === "DELETE"');
+    expect(authSrc).toContain("login.new_device");
   });
 });

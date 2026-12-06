@@ -6,7 +6,7 @@ import {
   handleInboxRoutes, extractOtpServer, extractMagicLinkServer, detectServiceFromEmail
 } from "./routes/inbox.js";
 import { isSafeWebhookUrl, isSafePublicIpv6, resolveAndValidateWebhookHost } from "./routes/webhooks.js";
-import { handleEmail, ingest } from "./email-handler.js";
+import { handleEmail, ingest, classifyEmail } from "./email-handler.js";
 import { handleScheduled } from "./cron.js";
 import {
   now, json, corsFor, isValidCsrfRequest, currentUser,
@@ -18,7 +18,7 @@ import {
 export {
   isValidCsrfRequest, isSafeWebhookUrl, isSafePublicIpv6, resolveAndValidateWebhookHost, safeAttachmentMime,
   cspForHtml, hitRate, hitLogin, failLogin, clearLogin, canSee, isVaultConfigured, encryptVaultField, decryptVaultField,
-  extractOtpServer, extractMagicLinkServer, detectServiceFromEmail, ingest,
+  extractOtpServer, extractMagicLinkServer, detectServiceFromEmail, ingest, classifyEmail,
   ensureInbox, inboxRowOrRestoreFromMatrix
 };
 

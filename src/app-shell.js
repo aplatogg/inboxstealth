@@ -227,6 +227,9 @@ export const APP_SHELL_HTML = `
           </div>
           <div class="list-toolbar" role="tablist" aria-label="Filter pesan">
             <button class="tab" role="tab" id="tabAll" aria-selected="true">Semua</button>
+            <button class="tab" role="tab" id="tabPrimary" aria-selected="false">Utama</button>
+            <button class="tab" role="tab" id="tabPromo" aria-selected="false">Promosi</button>
+            <button class="tab" role="tab" id="tabSpam" aria-selected="false">Spam</button>
             <button class="tab" role="tab" id="tabUnread" aria-selected="false">Belum dibaca</button>
             <span class="list-count" id="listCount">0 pesan</span>
             <button class="btn btn-sm list-ic-btn" id="markAllReadBtn" type="button" title="Tandai semua sudah dibaca" aria-label="Tandai semua sudah dibaca" hidden>
@@ -267,6 +270,9 @@ export const APP_SHELL_HTML = `
           </div>
           <div class="list-toolbar" role="tablist" aria-label="Filter pesan All Inbox">
             <button class="tab" role="tab" id="allTabAll" aria-selected="true">Semua</button>
+            <button class="tab" role="tab" id="allTabPrimary" aria-selected="false">Utama</button>
+            <button class="tab" role="tab" id="allTabPromo" aria-selected="false">Promosi</button>
+            <button class="tab" role="tab" id="allTabSpam" aria-selected="false">Spam</button>
             <button class="tab" role="tab" id="allTabUnread" aria-selected="false">Belum dibaca</button>
             <span class="list-count" id="allListCount">0 pesan</span>
             <button class="btn btn-sm list-ic-btn" id="allMarkAllReadBtn" type="button" title="Tandai semua sudah dibaca" aria-label="Tandai semua sudah dibaca" hidden>
@@ -527,6 +533,16 @@ export const APP_SHELL_HTML = `
 
         <p class="hint" id="nsCustomInfo" hidden style="margin:10px 0 0"></p>
         <div class="auth-msg" id="nsMsg" hidden></div>
+      </div>
+
+      <div class="panel" style="margin-top:24px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+          <h2 class="panel-title" style="margin:0">Sesi aktif</h2>
+          <button class="btn btn-sm" id="revokeOtherSessionsBtn" type="button">Cabut semua sesi lain</button>
+        </div>
+        <p class="hint" style="margin:0 0 12px">Daftar perangkat yang sedang login ke akun Anda. Cabut sesi lain jika ada login yang mencurigakan.</p>
+        <div class="dtable" id="sessionsList"></div>
+        <div class="auth-msg" id="sessionsMsg" hidden></div>
       </div>
     </section>
 

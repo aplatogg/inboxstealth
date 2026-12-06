@@ -545,6 +545,7 @@ export async function canSee(env, user, box) {
 export async function listMessages(env, address) {
   const { results } = await env.DB.prepare(
     `SELECT m.id, m.from_addr, m.from_name, m.subject, m.received_at, m.raw_size, m.attach_count,
+            COALESCE(m.category, 'primary') AS category, COALESCE(m.spam_score, 0) AS spam_score,
             SUBSTR(COALESCE(m.text_body, m.html_body, ''), 1, 1200) AS snippet
        FROM messages m
        LEFT JOIN inboxes i ON i.address = m.inbox
