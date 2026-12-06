@@ -225,3 +225,10 @@ CREATE TABLE IF NOT EXISTS announcements (
 );
 CREATE INDEX IF NOT EXISTS idx_announcements_active ON announcements(active, created_at);
 
+-- ---------- permanent address tombstones (prevent cross-user reuse after delete/expiry) ----------
+CREATE TABLE IF NOT EXISTS address_tombstones (
+  address    TEXT PRIMARY KEY,
+  user_id    TEXT,
+  created_at INTEGER NOT NULL
+);
+

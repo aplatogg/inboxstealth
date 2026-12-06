@@ -6,7 +6,7 @@ import {
   now, isStaff, rank, TTL_ROLE, TTL_MAX, TTL_MAX_ROLE, TTL_MIN, ttlFor,
   json, randLocal, digits, validLocal, normalizeLocal, ipOf,
   zipStore, csvCell, paramsFor, isReservedLocal, hitRate, audit,
-  listDomains, getDomain, resolveDomain, inboxRow, purgeInboxContents,
+  listDomains, getDomain, resolveDomain, inboxRow, tombstoneRow, purgeInboxContents,
   ensureInbox, inboxRowOrRestoreFromMatrix, canSee, listMessages, getMessage,
   quotaCheck, store, fileGet, fileDel, safeAttachmentMime,
   isVaultConfigured, encryptVaultField, decryptVaultField
@@ -793,7 +793,8 @@ async function handleMatrixApi(request, env, url, user, p, method) {
           const candLocal = randLocal();
           const candAddr  = `${candLocal}@${domainName}`;
           const ex = await inboxRow(env, candAddr);
-          if (!ex || ex.user_id === user.id || (ex.expires_at <= t && ex.pinned !== 1)) {
+          const tomb = await tombstoneRow(env, candAddr);
+          if ((!ex || ex.user_id === user.id) && (!tomb || !tomb.user_id || tomb.user_id === user.id)) {
             localPart   = candLocal;
             fullAddress = candAddr;
             break;
@@ -1265,6 +1266,11 @@ export async function handleInboxRoutes(request, env, url, user) {
     if (!allowed) return json({ error: "not_found" }, 404);
 
     await purgeInboxContents(env, address);
+    if (box.user_id) {
+      await env.DB.prepare(
+        `INSERT OR IGNORE INTO address_tombstones (address, user_id, created_at) VALUES (?1, ?2, ?3)`
+      ).bind(address, box.user_id, now()).run();
+    }
     await env.DB.prepare(`DELETE FROM inboxes WHERE address = ?1`).bind(address).run();
     try {
       await env.DB.prepare(

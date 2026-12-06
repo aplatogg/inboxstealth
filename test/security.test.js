@@ -597,4 +597,47 @@ describe("6. Hardening Regressions (Atomic hitRate, CSP Hash Key, Schema Complet
     expect(authSrc).not.toContain("(await encryptVaultField(env, secret)) || secret");
     expect(inboxSrc).toContain("WHERE m.inbox = ?1 AND i.user_id = ?2 ORDER BY m.received_at DESC LIMIT 200");
   });
+
+  it("blocks takeover of deleted addresses via permanent address_tombstones", async () => {
+    const mockEnv = {
+      INBOX_TTL_SECONDS: "604800",
+      DB: {
+        prepare(sql) {
+          return {
+            bind() {
+              return {
+                async first() {
+                  if (sql.includes("FROM address_tombstones")) {
+                    return { address: "deleted@moffe.eu.cc", user_id: "user-a", created_at: Date.now() - 10000 };
+                  }
+                  return null; // inboxes row was physically deleted
+                },
+                async run() { return { meta: { changes: 1 } }; },
+              };
+            },
+          };
+        },
+        async batch(stmts) {
+          for (const s of stmts) await s.run();
+          return [];
+        },
+      },
+    };
+
+    const resB = await ensureInbox(mockEnv, "deleted@moffe.eu.cc", "moffe.eu.cc", "user-b");
+    expect(resB).toEqual({ conflict: true, address: "deleted@moffe.eu.cc", domain: "moffe.eu.cc" });
+
+    const resA = await ensureInbox(mockEnv, "deleted@moffe.eu.cc", "moffe.eu.cc", "user-a");
+    expect(resA.conflict).toBeUndefined();
+    expect(resA.address).toBe("deleted@moffe.eu.cc");
+  });
+
+  it("enforces TTL message cleanup in cron.js and skips foreign tombstones in Matrix random spawn", () => {
+    const cronSrc = fs.readFileSync(path.resolve("src/cron.js"), "utf8");
+    const inboxSrc = fs.readFileSync(path.resolve("src/routes/inbox.js"), "utf8");
+    const deadQuery = cronSrc.slice(cronSrc.indexOf("FROM messages"), cronSrc.indexOf("LIMIT 200"));
+    expect(deadQuery).not.toContain("matrix_accounts");
+    expect(inboxSrc).toContain("tombstoneRow(env, candAddr)");
+    expect(inboxSrc).not.toContain("ex.expires_at <= t && ex.pinned !== 1");
+  });
 });

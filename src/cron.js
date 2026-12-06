@@ -8,7 +8,6 @@ export async function handleScheduled(event, env) {
     `SELECT id, inbox, raw_key FROM messages
       WHERE expires_at <= ?1
         AND inbox NOT IN (SELECT address FROM inboxes WHERE pinned = 1)
-        AND inbox NOT IN (SELECT address FROM matrix_accounts WHERE status != 'archived')
       LIMIT 200`
   ).bind(t).all();
   const deadRows = dead || [];
@@ -28,6 +27,13 @@ export async function handleScheduled(event, env) {
     if (delStmts.length) await env.DB.batch(delStmts);
   }
   await env.DB.batch([
+    env.DB.prepare(
+      `INSERT OR IGNORE INTO address_tombstones (address, user_id, created_at)
+       SELECT address, user_id, created_at FROM inboxes
+        WHERE expires_at <= ?1 AND pinned = 0 AND user_id IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.inbox = inboxes.address)
+          AND address NOT IN (SELECT address FROM matrix_accounts WHERE status != 'archived')`
+    ).bind(t),
     env.DB.prepare(
       `DELETE FROM inboxes WHERE expires_at <= ?1 AND pinned = 0
        AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.inbox = inboxes.address)
