@@ -1559,7 +1559,7 @@ function route(){
   if (state.view === "addresses") loadAddresses();
   if (state.view === "matrix") loadMatrix();
   if (state.view === "domains") { loadDomains(); loadAdminDomains(); }
-  if (state.view === "account") { loadKeys(); loadTOTP(); nsInit(); loadSessions(); }
+  if (state.view === "account") { loadKeys(); loadTOTP(); loadPasskeys(); nsInit(); loadSessions(); }
   if (state.view === "users") loadUsers();
   if (state.view === "audit") loadAudit();
   if (state.view === "dashboard") loadDashboard();
@@ -2534,6 +2534,151 @@ async function loadSessions(){
   }
 }
 
+function b64uToBuf(str){
+  const clean = String(str || "").replace(/-/g, "+").replace(/_/g, "/");
+  const pad = clean.length % 4 === 0 ? "" : "=".repeat(4 - (clean.length % 4));
+  const bin = atob(clean + pad);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out.buffer;
+}
+
+function bufToB64u(buf){
+  const u = new Uint8Array(buf);
+  let bin = "";
+  for (let i = 0; i < u.length; i++) bin += String.fromCharCode(u[i]);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function loginWithPasskey(){
+  const msg = $("loginMsg"), btn = $("passkeyLoginBtn");
+  if (msg) msg.hidden = true;
+  if (!window.PublicKeyCredential) {
+    if (msg) showMsg(msg, "Browser ini tidak mendukung Passkey / WebAuthn.", "err");
+    return;
+  }
+  if (btn) btn.disabled = true;
+  try {
+    const email = ($("loginEmail") && $("loginEmail").value || "").trim();
+    const opts = await api("/api/auth/passkeys/login/options", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email }),
+    });
+    const pubKeyOpts = {
+      challenge: b64uToBuf(opts.challenge),
+      rpId: opts.rpId,
+      timeout: opts.timeout || 60000,
+      userVerification: opts.userVerification || "preferred",
+      allowCredentials: (opts.allowCredentials || []).map((c) => ({
+        type: "public-key", id: b64uToBuf(c.id), transports: c.transports || undefined,
+      })),
+    };
+    const cred = await navigator.credentials.get({ publicKey: pubKeyOpts });
+    if (!cred) throw new Error("Login Passkey dibatalkan.");
+    const j = await api("/api/auth/passkeys/login/verify", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        id: cred.id,
+        clientDataJSON: bufToB64u(cred.response.clientDataJSON),
+        authenticatorData: bufToB64u(cred.response.authenticatorData),
+        signature: bufToB64u(cred.response.signature),
+      }),
+    });
+    state.me = j.user;
+    await enterApp();
+    if (j.new_device) toast("Login dari perangkat/IP baru terdeteksi. Cek Sesi aktif di Pengaturan akun.");
+  } catch (err) {
+    const txt = err && err.name === "NotAllowedError" ? "Permintaan Passkey dibatalkan." : (err.message || "Gagal login Passkey.");
+    if (msg) showMsg(msg, txt, "err");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function loadPasskeys(){
+  const wrap = $("passkeyList"), panel = $("passkeyPanel");
+  if (!wrap) return;
+  if (!window.PublicKeyCredential) {
+    if (panel) panel.hidden = true;
+    return;
+  }
+  try {
+    const j = await api("/api/auth/passkeys");
+    const list = j.passkeys || [];
+    if (!list.length) {
+      wrap.innerHTML = '<div class="hint">Belum ada Passkey terdaftar.</div>';
+      return;
+    }
+    wrap.innerHTML = list.map((k) => `<div class="sess-row">
+      <div class="sess-main">
+        <div class="sess-ua">${esc(k.label || "Passkey")}</div>
+        <div class="sess-meta">${k.alg === -7 ? "ES256" : "RS256"} · Ditambahkan ${new Date(k.created_at).toLocaleDateString("id-ID")}${k.last_used ? " · Dipakai " + new Date(k.last_used).toLocaleString("id-ID") : ""}</div>
+      </div>
+      <button class="btn btn-sm" type="button" data-del-pk="${escAttr(k.id)}">Hapus</button>
+    </div>`).join("");
+    wrap.querySelectorAll("[data-del-pk]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        try {
+          await api("/api/auth/passkeys/" + encodeURIComponent(b.dataset.delPk), { method: "DELETE" });
+          toast("Passkey dihapus");
+          loadPasskeys();
+        } catch (e) { toast("Gagal menghapus: " + e.message, true); }
+      }));
+  } catch (e) {
+    wrap.innerHTML = '<div class="hint">Gagal memuat Passkey: ' + esc(e.message) + "</div>";
+  }
+}
+
+async function registerPasskey(){
+  const msg = $("passkeyMsg"), btn = $("passkeyAddBtn");
+  if (msg) msg.hidden = true;
+  if (!window.PublicKeyCredential) {
+    if (msg) showMsg(msg, "Browser ini tidak mendukung Passkey / WebAuthn.", "err");
+    return;
+  }
+  if (btn) btn.disabled = true;
+  try {
+    const opts = await api("/api/auth/passkeys/register/options", { method: "POST" });
+    const pubKeyOpts = {
+      rp: opts.rp,
+      user: { ...opts.user, id: b64uToBuf(opts.user.id) },
+      challenge: b64uToBuf(opts.challenge),
+      pubKeyCredParams: opts.pubKeyCredParams,
+      timeout: opts.timeout || 60000,
+      attestation: "none",
+      authenticatorSelection: opts.authenticatorSelection,
+      excludeCredentials: (opts.excludeCredentials || []).map((c) => ({
+        type: "public-key", id: b64uToBuf(c.id), transports: c.transports || undefined,
+      })),
+    };
+    const cred = await navigator.credentials.create({ publicKey: pubKeyOpts });
+    if (!cred || !cred.response || typeof cred.response.getPublicKey !== "function") {
+      throw new Error("Browser tidak mengekspos publicKey WebAuthn (gunakan Chrome/Edge/Safari terbaru).");
+    }
+    const label = ($("passkeyLabel") && $("passkeyLabel").value || "").trim() || "Passkey";
+    await api("/api/auth/passkeys/register/verify", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        id: cred.id,
+        label,
+        clientDataJSON: bufToB64u(cred.response.clientDataJSON),
+        authenticatorData: bufToB64u(cred.response.getAuthenticatorData()),
+        publicKey: bufToB64u(cred.response.getPublicKey()),
+        alg: cred.response.getPublicKeyAlgorithm(),
+        transports: typeof cred.response.getTransports === "function" ? cred.response.getTransports() : [],
+      }),
+    });
+    if ($("passkeyLabel")) $("passkeyLabel").value = "";
+    if (msg) showMsg(msg, "Passkey berhasil ditambahkan: " + label, "ok");
+    loadPasskeys();
+  } catch (err) {
+    const txt = err && err.name === "NotAllowedError" ? "Pendaftaran Passkey dibatalkan." : (err.message || "Gagal mendaftarkan Passkey.");
+    if (msg) showMsg(msg, txt, "err");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 /* ---------- notifikasi suara & desktop ---------- */
 const NS_KEY = "menyurat.notify";
 const NS_DEFAULT = { enabled: false, sound: "ding", custom: null, customName: "", customSize: 0, hasCustomIdb: false, desktop: false, autoOtp: false };
@@ -3485,6 +3630,9 @@ function bindAppShellEvents(){
       if (msg) showMsg(msg, "Gagal mencabut sesi: " + e.message, "err");
     }
   });
+  if ($("passkeyLoginBtn") && window.PublicKeyCredential) $("passkeyLoginBtn").hidden = false;
+  on("passkeyLoginBtn", "click", loginWithPasskey);
+  on("passkeyAddBtn", "click", registerPasskey);
   on("markAllReadBtn", "click", () => {
     if (!state.messages.length) return;
     for (const m of state.messages) state.read.add(m.id);

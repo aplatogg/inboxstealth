@@ -7,6 +7,7 @@ import {
 } from "./routes/inbox.js";
 import { isSafeWebhookUrl, isSafePublicIpv6, resolveAndValidateWebhookHost } from "./routes/webhooks.js";
 import { handleEmail, ingest, classifyEmail } from "./email-handler.js";
+import { derToP1363, verifyClientData, verifyAuthenticatorData, verifyAssertionSignature } from "./webauthn.js";
 import { handleScheduled } from "./cron.js";
 import {
   now, json, corsFor, isValidCsrfRequest, currentUser,
@@ -19,7 +20,8 @@ export {
   isValidCsrfRequest, isSafeWebhookUrl, isSafePublicIpv6, resolveAndValidateWebhookHost, safeAttachmentMime,
   cspForHtml, hitRate, hitLogin, failLogin, clearLogin, canSee, isVaultConfigured, encryptVaultField, decryptVaultField,
   extractOtpServer, extractMagicLinkServer, detectServiceFromEmail, ingest, classifyEmail,
-  ensureInbox, inboxRowOrRestoreFromMatrix
+  ensureInbox, inboxRowOrRestoreFromMatrix,
+  derToP1363, verifyClientData, verifyAuthenticatorData, verifyAssertionSignature
 };
 
 async function handleApi(request, env, url, user) {

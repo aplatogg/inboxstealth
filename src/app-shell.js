@@ -500,6 +500,17 @@ export const APP_SHELL_HTML = `
         </div>
       </div>
 
+      <div class="panel" style="margin-top:24px" id="passkeyPanel">
+        <h2 class="panel-title">Passkey / Windows Hello</h2>
+        <p class="hint">Login 1-klik tanpa sandi atau OTP menggunakan Windows Hello, Face ID, Touch ID, atau security key.</p>
+        <div class="row-input" style="margin-top:12px">
+          <input id="passkeyLabel" placeholder="nama perangkat, mis. Laptop Windows" maxlength="60" autocomplete="off" aria-label="Nama perangkat Passkey">
+          <button class="btn btn-primary" id="passkeyAddBtn" type="button">Tambah Passkey</button>
+        </div>
+        <div class="dtable" id="passkeyList" style="margin-top:14px"></div>
+        <div class="auth-msg" id="passkeyMsg" hidden></div>
+      </div>
+
       <div class="panel" style="margin-top:24px">
         <h2 class="panel-title">Notifikasi suara &amp; desktop</h2>
         <p class="hint">Bunyi dan pop-up browser saat email baru masuk (otomatis menampilkan kode OTP jika terdeteksi). Suara kustom disimpan di browser ini.</p>

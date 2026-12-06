@@ -50,6 +50,7 @@ export async function handleScheduled(event, env) {
     env.DB.prepare(`DELETE FROM login_attempts WHERE window_start <= ?1`).bind(t - 86400_000),
     env.DB.prepare(`DELETE FROM rate_limits WHERE window_start <= ?1`).bind(t - 86400_000),
     env.DB.prepare(`DELETE FROM login_tickets WHERE expires_at <= ?1`).bind(t),
+    env.DB.prepare(`DELETE FROM webauthn_challenges WHERE expires_at <= ?1`).bind(t),
   ]);
   await purgeExpiredSessions(env);
 }

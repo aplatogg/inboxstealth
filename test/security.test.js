@@ -22,6 +22,10 @@ import worker, {
   classifyEmail,
   ensureInbox,
   inboxRowOrRestoreFromMatrix,
+  derToP1363,
+  verifyClientData,
+  verifyAuthenticatorData,
+  verifyAssertionSignature,
 } from "../src/index.js";
 import { parseEmail } from "../src/mime.js";
 import { hashPassword, sha256Hex } from "../src/auth.js";
@@ -736,5 +740,53 @@ describe("6. Hardening Regressions (Atomic hitRate, CSP Hash Key, Schema Complet
     expect(authSrc).toContain('p === "/api/auth/sessions" && method === "GET"');
     expect(authSrc).toContain('p === "/api/auth/sessions" && method === "DELETE"');
     expect(authSrc).toContain("login.new_device");
+  });
+
+  it("verifies real WebCrypto ES256 WebAuthn assertion and rejects tampered signature/origin", async () => {
+    const kp = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+    const spki = new Uint8Array(await crypto.subtle.exportKey("spki", kp.publicKey));
+    const spkiB64u = Buffer.from(spki).toString("base64url");
+
+    const challenge = "test_challenge_12345";
+    const clientDataBytes = new TextEncoder().encode(JSON.stringify({
+      type: "webauthn.get",
+      challenge,
+      origin: "https://menyurat.me",
+    }));
+
+    const rpHash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("menyurat.me")));
+    const authData = new Uint8Array(37);
+    authData.set(rpHash, 0);
+    authData[32] = 0x05; // UP + UV
+    new DataView(authData.buffer).setUint32(33, 42, false);
+
+    const clientHash = new Uint8Array(await crypto.subtle.digest("SHA-256", clientDataBytes));
+    const signedData = new Uint8Array(authData.length + clientHash.length);
+    signedData.set(authData, 0);
+    signedData.set(clientHash, authData.length);
+
+    const p1363Sig = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, kp.privateKey, signedData));
+    const encodeInt = (bytes) => {
+      let s = bytes;
+      while (s.length > 1 && s[0] === 0) s = s.slice(1);
+      if (s[0] & 0x80) s = Uint8Array.from([0, ...s]);
+      return Uint8Array.from([0x02, s.length, ...s]);
+    };
+    const rDer = encodeInt(p1363Sig.slice(0, 32));
+    const sDer = encodeInt(p1363Sig.slice(32, 64));
+    const derSig = Uint8Array.from([0x30, rDer.length + sDer.length, ...rDer, ...sDer]);
+
+    expect(derToP1363(derSig)).toEqual(p1363Sig);
+    expect(verifyClientData(clientDataBytes, "webauthn.get", challenge, new Set(["https://menyurat.me"]), "menyurat.me").ok).toBe(true);
+    expect(verifyClientData(clientDataBytes, "webauthn.get", challenge, new Set(["https://evil.test"]), "menyurat.me").ok).toBe(false);
+
+    const ad = await verifyAuthenticatorData(authData, "menyurat.me");
+    expect(ad.ok).toBe(true);
+    expect(ad.signCount).toBe(42);
+
+    expect(await verifyAssertionSignature(spkiB64u, -7, authData, clientDataBytes, derSig)).toBe(true);
+    const badSig = new Uint8Array(derSig);
+    badSig[badSig.length - 1] ^= 0xff;
+    expect(await verifyAssertionSignature(spkiB64u, -7, authData, clientDataBytes, badSig)).toBe(false);
   });
 });

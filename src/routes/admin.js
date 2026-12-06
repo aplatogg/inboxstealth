@@ -126,6 +126,8 @@ export async function handleAdmin(request, env, url, user) {
       env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?1`).bind(id),
       env.DB.prepare(`DELETE FROM password_resets WHERE user_id = ?1`).bind(id),
       env.DB.prepare(`DELETE FROM login_tickets WHERE user_id = ?1`).bind(id),
+      env.DB.prepare(`DELETE FROM passkeys WHERE user_id = ?1`).bind(id),
+      env.DB.prepare(`DELETE FROM webauthn_challenges WHERE user_id = ?1`).bind(id),
       env.DB.prepare(`DELETE FROM users WHERE id = ?1`).bind(id),
     ]);
     await audit(env, user, "user.delete", target.email, { role: target.role }, request);

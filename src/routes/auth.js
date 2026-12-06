@@ -7,8 +7,12 @@ import { newSecret, verifyTotp, otpauthUri, recoveryCodes } from "../totp.js";
 import {
   now, isStaff, json, normalizeEmail, EMAIL_RE, ipOf,
   verifyTurnstile, hitRate, audit, currentUser, hitLogin, failLogin, clearLogin,
-  encryptVaultField, decryptVaultField, isVaultConfigured
+  encryptVaultField, decryptVaultField, isVaultConfigured, allowedOriginsFor
 } from "../utils.js";
+import {
+  b64uToBytes, bytesToB64u, rpIdFor, verifyClientData, verifyAuthenticatorData,
+  importSpkiKey, verifyAssertionSignature
+} from "../webauthn.js";
 
 async function detectNewDevice(env, userId, ip, ua) {
   try {
@@ -388,6 +392,249 @@ export async function handleAuth(request, env, url) {
     const revoked = (res && res.meta && res.meta.changes) || 0;
     await audit(env, me, "session.revoke_others", me.email, { revoked }, request);
     return json({ ok: true, revoked });
+  }
+
+  /* ---------- Passkeys / WebAuthn ---------- */
+  if (p === "/api/auth/passkeys" && method === "GET") {
+    const me = await currentUser(env, request);
+    if (!me) return json({ error: "unauthorized" }, 401);
+    if (me.authType !== "session") return json({ error: "session_required" }, 403);
+    const { results } = await env.DB.prepare(
+      `SELECT id, label, alg, created_at, last_used FROM passkeys WHERE user_id = ?1 ORDER BY created_at DESC LIMIT 20`
+    ).bind(me.id).all();
+    return json({ passkeys: results || [] });
+  }
+
+  if (p === "/api/auth/passkeys/register/options" && method === "POST") {
+    const me = await currentUser(env, request);
+    if (!me) return json({ error: "unauthorized" }, 401);
+    if (me.authType !== "session") return json({ error: "session_required" }, 403);
+    const rl = await hitRate(env, "pk-reg-opt|" + me.id, 15, 15 * 60_000);
+    if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
+    const cnt = await env.DB.prepare(`SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ?1`).bind(me.id).first();
+    if ((cnt ? cnt.n : 0) >= 10) return json({ error: "passkey_limit_reached", max: 10 }, 400);
+
+    const chBytes = new Uint8Array(32);
+    crypto.getRandomValues(chBytes);
+    const challenge = bytesToB64u(chBytes);
+    const t = now();
+    await env.DB.prepare(
+      `INSERT INTO webauthn_challenges (challenge, user_id, kind, expires_at) VALUES (?1, ?2, 'register', ?3)`
+    ).bind(challenge, me.id, t + 5 * 60_000).run();
+
+    const { results: existing } = await env.DB.prepare(
+      `SELECT id, transports FROM passkeys WHERE user_id = ?1`
+    ).bind(me.id).all();
+    const rpId = rpIdFor(request);
+    return json({
+      rp: { name: "menyurat", id: rpId },
+      user: {
+        id: bytesToB64u(new TextEncoder().encode(me.id)),
+        name: me.email,
+        displayName: me.name || me.email,
+      },
+      challenge,
+      pubKeyCredParams: [
+        { type: "public-key", alg: -7 },
+        { type: "public-key", alg: -257 },
+      ],
+      timeout: 60000,
+      attestation: "none",
+      authenticatorSelection: { residentKey: "preferred", userVerification: "preferred" },
+      excludeCredentials: (existing || []).map((x) => {
+        let tr = [];
+        try { if (x.transports) tr = JSON.parse(x.transports); } catch {}
+        return { type: "public-key", id: x.id, transports: Array.isArray(tr) ? tr : [] };
+      }),
+    });
+  }
+
+  if (p === "/api/auth/passkeys/register/verify" && method === "POST") {
+    const me = await currentUser(env, request);
+    if (!me) return json({ error: "unauthorized" }, 401);
+    if (me.authType !== "session") return json({ error: "session_required" }, 403);
+    const rl = await hitRate(env, "pk-reg-ver|" + me.id, 15, 15 * 60_000);
+    if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
+
+    const b = await request.json().catch(() => ({}));
+    const id = String(b.id || "").trim();
+    const clientDataB64 = String(b.clientDataJSON || "");
+    const authDataB64 = String(b.authenticatorData || "");
+    const pubKeyB64 = String(b.publicKey || "");
+    const alg = Number(b.alg);
+    const label = String(b.label || "").trim().slice(0, 60) || "Passkey";
+    if (!id || !clientDataB64 || !authDataB64 || !pubKeyB64 || (alg !== -7 && alg !== -257)) {
+      return json({ error: "invalid_passkey_payload" }, 400);
+    }
+
+    let clientDataBytes, authDataBytes, credIdBytes;
+    try {
+      clientDataBytes = b64uToBytes(clientDataB64);
+      authDataBytes = b64uToBytes(authDataB64);
+      credIdBytes = b64uToBytes(id);
+    } catch {
+      return json({ error: "invalid_encoding" }, 400);
+    }
+
+    let chFromClient = "";
+    try { chFromClient = String(JSON.parse(new TextDecoder().decode(clientDataBytes)).challenge || ""); } catch {}
+    if (!chFromClient) return json({ error: "invalid_client_data" }, 400);
+
+    const t = now();
+    const claim = await env.DB.prepare(
+      `DELETE FROM webauthn_challenges WHERE challenge = ?1 AND user_id = ?2 AND kind = 'register' AND expires_at > ?3`
+    ).bind(chFromClient, me.id, t).run();
+    if (!claim || !claim.meta || claim.meta.changes !== 1) {
+      return json({ error: "challenge_invalid_or_expired" }, 400);
+    }
+
+    const rpId = rpIdFor(request);
+    const cd = verifyClientData(clientDataBytes, "webauthn.create", chFromClient, allowedOriginsFor(request), rpId);
+    if (!cd.ok) return json({ error: cd.error }, 400);
+
+    const ad = await verifyAuthenticatorData(authDataBytes, rpId, credIdBytes);
+    if (!ad.ok) return json({ error: ad.error }, 400);
+
+    try { await importSpkiKey(pubKeyB64, alg); }
+    catch { return json({ error: "invalid_public_key" }, 400); }
+
+    const cnt = await env.DB.prepare(`SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ?1`).bind(me.id).first();
+    if ((cnt ? cnt.n : 0) >= 10) return json({ error: "passkey_limit_reached", max: 10 }, 400);
+    if (await env.DB.prepare(`SELECT id FROM passkeys WHERE id = ?1`).bind(id).first()) {
+      return json({ error: "passkey_already_registered" }, 409);
+    }
+
+    const transports = Array.isArray(b.transports) ? JSON.stringify(b.transports.slice(0, 6)) : null;
+    await env.DB.prepare(
+      `INSERT INTO passkeys (id, user_id, label, public_key, alg, sign_count, transports, created_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`
+    ).bind(id, me.id, label, pubKeyB64, alg, ad.signCount, transports, t).run();
+    await audit(env, me, "passkey.register", me.email, { label, alg }, request);
+    return json({ ok: true, id, label }, 201);
+  }
+
+  const mPk = p.match(/^\/api\/auth\/passkeys\/([^/]+)$/);
+  if (mPk && method === "DELETE") {
+    const me = await currentUser(env, request);
+    if (!me) return json({ error: "unauthorized" }, 401);
+    if (me.authType !== "session") return json({ error: "session_required" }, 403);
+    const pkId = decodeURIComponent(mPk[1]);
+    const res = await env.DB.prepare(`DELETE FROM passkeys WHERE id = ?1 AND user_id = ?2`).bind(pkId, me.id).run();
+    if (!res || !res.meta || res.meta.changes !== 1) return json({ error: "not_found" }, 404);
+    await audit(env, me, "passkey.delete", me.email, { id: pkId.slice(0, 16) }, request);
+    return json({ ok: true });
+  }
+
+  if (p === "/api/auth/passkeys/login/options" && method === "POST") {
+    const rl = await hitRate(env, "pk-log-opt|" + ipOf(request), 30, 15 * 60_000);
+    if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
+    const b = await request.json().catch(() => ({}));
+    const email = normalizeEmail(b.email || "");
+    const chBytes = new Uint8Array(32);
+    crypto.getRandomValues(chBytes);
+    const challenge = bytesToB64u(chBytes);
+    const t = now();
+    await env.DB.prepare(
+      `INSERT INTO webauthn_challenges (challenge, user_id, kind, expires_at) VALUES (?1, NULL, 'login', ?2)`
+    ).bind(challenge, t + 5 * 60_000).run();
+
+    let allowCredentials = [];
+    if (EMAIL_RE.test(email)) {
+      const u = await env.DB.prepare(`SELECT id, status FROM users WHERE email = ?1`).bind(email).first();
+      if (u && u.status === "approved") {
+        const { results } = await env.DB.prepare(`SELECT id, transports FROM passkeys WHERE user_id = ?1`).bind(u.id).all();
+        allowCredentials = (results || []).map((x) => {
+          let tr = [];
+          try { if (x.transports) tr = JSON.parse(x.transports); } catch {}
+          return { type: "public-key", id: x.id, transports: Array.isArray(tr) ? tr : [] };
+        });
+      }
+    }
+    return json({
+      challenge,
+      rpId: rpIdFor(request),
+      timeout: 60000,
+      userVerification: "preferred",
+      allowCredentials,
+    });
+  }
+
+  if (p === "/api/auth/passkeys/login/verify" && method === "POST") {
+    const ip = ipOf(request);
+    const rl = await hitRate(env, "pk-log-ver|" + ip, 30, 15 * 60_000);
+    if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
+
+    const b = await request.json().catch(() => ({}));
+    const id = String(b.id || "").trim();
+    const clientDataB64 = String(b.clientDataJSON || "");
+    const authDataB64 = String(b.authenticatorData || "");
+    const sigB64 = String(b.signature || "");
+    if (!id || !clientDataB64 || !authDataB64 || !sigB64) {
+      return json({ error: "invalid_passkey_payload" }, 400);
+    }
+
+    let clientDataBytes, authDataBytes, sigBytes;
+    try {
+      clientDataBytes = b64uToBytes(clientDataB64);
+      authDataBytes = b64uToBytes(authDataB64);
+      sigBytes = b64uToBytes(sigB64);
+    } catch {
+      return json({ error: "invalid_encoding" }, 400);
+    }
+
+    let chFromClient = "";
+    try { chFromClient = String(JSON.parse(new TextDecoder().decode(clientDataBytes)).challenge || ""); } catch {}
+    if (!chFromClient) return json({ error: "invalid_client_data" }, 400);
+
+    const t = now();
+    const claim = await env.DB.prepare(
+      `DELETE FROM webauthn_challenges WHERE challenge = ?1 AND kind = 'login' AND expires_at > ?2`
+    ).bind(chFromClient, t).run();
+    if (!claim || !claim.meta || claim.meta.changes !== 1) {
+      return json({ error: "challenge_invalid_or_expired" }, 400);
+    }
+
+    const rpId = rpIdFor(request);
+    const cd = verifyClientData(clientDataBytes, "webauthn.get", chFromClient, allowedOriginsFor(request), rpId);
+    if (!cd.ok) return json({ error: cd.error }, 400);
+
+    const pk = await env.DB.prepare(
+      `SELECT id, user_id, public_key, alg, sign_count FROM passkeys WHERE id = ?1`
+    ).bind(id).first();
+    if (!pk) return json({ error: "passkey_not_found" }, 401);
+
+    const u = await env.DB.prepare(
+      `SELECT id, email, name, role, status, totp_enabled FROM users WHERE id = ?1`
+    ).bind(pk.user_id).first();
+    if (!u || u.status !== "approved") return json({ error: "account_unavailable" }, 403);
+
+    const ad = await verifyAuthenticatorData(authDataBytes, rpId);
+    if (!ad.ok) return json({ error: ad.error }, 401);
+
+    const sigOk = await verifyAssertionSignature(pk.public_key, pk.alg, authDataBytes, clientDataBytes, sigBytes);
+    if (!sigOk) {
+      await audit(env, u, "login.passkey_fail", u.email, { ip }, request);
+      return json({ error: "invalid_signature" }, 401);
+    }
+
+    if (pk.sign_count > 0 && ad.signCount > 0 && ad.signCount <= pk.sign_count) {
+      await audit(env, u, "login.passkey_cloned", u.email, { stored: pk.sign_count, got: ad.signCount }, request);
+      return json({ error: "passkey_sign_count_anomaly" }, 401);
+    }
+
+    const nextCount = Math.max(pk.sign_count || 0, ad.signCount || 0);
+    await env.DB.prepare(`UPDATE passkeys SET sign_count = ?2, last_used = ?3 WHERE id = ?1`).bind(pk.id, nextCount, t).run();
+
+    const ua = (request.headers.get("user-agent") || "").slice(0, 200);
+    const newDevice = await detectNewDevice(env, u.id, ip, ua);
+    const token = await createSession(env, u.id, request, ip);
+    await audit(env, u, "login.passkey_ok", u.email, newDevice ? { new_device: true } : null, request);
+    if (newDevice) await audit(env, u, "login.new_device", u.email, { ip, ua: ua.slice(0, 100) }, request);
+    return json({
+      ok: true,
+      new_device: newDevice,
+      user: { id: u.id, email: u.email, name: u.name, role: u.role, totp: !!u.totp_enabled },
+    }, 200, { "set-cookie": sessionCookie(token) });
   }
 
   return json({ error: "not_found" }, 404);
