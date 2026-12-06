@@ -431,7 +431,7 @@ export async function streamToBytes(stream, limit = 10 * 1024 * 1024) {
 
 /* ---------------- inbox ---------------- */
 export const inboxRow = (env, address) =>
-  env.DB.prepare(`SELECT address, domain, user_id, created_at, expires_at, pinned, note FROM inboxes WHERE address = ?1`).bind(address).first();
+  env.DB.prepare(`SELECT address, domain, user_id, created_at, expires_at, pinned, note, persona_json FROM inboxes WHERE address = ?1`).bind(address).first();
 
 export const tombstoneRow = (env, address) =>
   env.DB.prepare(`SELECT address, user_id, created_at FROM address_tombstones WHERE address = ?1`).bind(address).first();
@@ -449,7 +449,7 @@ export async function purgeInboxContents(env, address) {
   ]);
 }
 
-export async function ensureInbox(env, address, domain, userId = null, ttlSec = null, note = null) {
+export async function ensureInbox(env, address, domain, userId = null, ttlSec = null, note = null, personaJson = null) {
   const t = now();
   const exp = t + (ttlSec || ttlSeconds(env)) * 1000;
   const cleanNote = note ? String(note).trim().slice(0, 120) : null;
@@ -465,30 +465,31 @@ export async function ensureInbox(env, address, domain, userId = null, ttlSec = 
     if (existing.user_id && existing.user_id === userId) {
       const safeExp = Math.max(Number(existing.expires_at) || 0, exp);
       const nextNote = cleanNote !== null ? cleanNote : existing.note || null;
+      const nextPersona = personaJson !== null ? personaJson : existing.persona_json || null;
       await env.DB.batch([
-        env.DB.prepare(`UPDATE inboxes SET last_seen = ?2, expires_at = ?3, note = ?4 WHERE address = ?1`).bind(address, t, safeExp, nextNote),
+        env.DB.prepare(`UPDATE inboxes SET last_seen = ?2, expires_at = ?3, note = ?4, persona_json = ?5 WHERE address = ?1`).bind(address, t, safeExp, nextNote, nextPersona),
         env.DB.prepare(`INSERT OR IGNORE INTO address_tombstones (address, user_id, created_at) VALUES (?1, ?2, ?3)`).bind(address, userId, t),
       ]);
-      return { address, domain, created_at: existing.created_at, expires_at: safeExp, note: nextNote };
+      return { address, domain, created_at: existing.created_at, expires_at: safeExp, note: nextNote, persona_json: nextPersona };
     }
     await purgeInboxContents(env, address);
     const stmts = [
       env.DB.prepare(
-        `UPDATE inboxes SET user_id = ?2, created_at = ?3, expires_at = ?4, last_seen = ?3, pinned = 0, note = ?5 WHERE address = ?1`
-      ).bind(address, userId, t, exp, cleanNote),
+        `UPDATE inboxes SET user_id = ?2, created_at = ?3, expires_at = ?4, last_seen = ?3, pinned = 0, note = ?5, persona_json = ?6 WHERE address = ?1`
+      ).bind(address, userId, t, exp, cleanNote, personaJson),
       env.DB.prepare(
         `UPDATE matrix_accounts SET status = 'archived', updated_at = ?3 WHERE address = ?1 AND user_id != ?2 AND status != 'archived'`
       ).bind(address, userId, t),
     ];
     if (userId) stmts.push(env.DB.prepare(`INSERT OR IGNORE INTO address_tombstones (address, user_id, created_at) VALUES (?1, ?2, ?3)`).bind(address, userId, t));
     await env.DB.batch(stmts);
-    return { address, domain, created_at: t, expires_at: exp, note: cleanNote };
+    return { address, domain, created_at: t, expires_at: exp, note: cleanNote, persona_json: personaJson };
   }
   const insStmts = [
     env.DB.prepare(
-      `INSERT INTO inboxes (address, local_part, domain, user_id, created_at, expires_at, last_seen, note)
-       VALUES (?1,?2,?3,?4,?5,?6,?5,?7)`
-    ).bind(address, address.split("@")[0], domain, userId, t, exp, cleanNote),
+      `INSERT INTO inboxes (address, local_part, domain, user_id, created_at, expires_at, last_seen, note, persona_json)
+       VALUES (?1,?2,?3,?4,?5,?6,?5,?7,?8)`
+    ).bind(address, address.split("@")[0], domain, userId, t, exp, cleanNote, personaJson),
   ];
   if (userId) insStmts.push(env.DB.prepare(`INSERT OR IGNORE INTO address_tombstones (address, user_id, created_at) VALUES (?1, ?2, ?3)`).bind(address, userId, t));
   try {

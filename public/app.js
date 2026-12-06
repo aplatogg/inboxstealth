@@ -15,7 +15,7 @@ const store = {
 
 const state = {
   me: null, domains: [], messages: [], selected: null,
-  filter: "all", query: "", address: store.address, expires: store.expires, pinned: store.pinned,
+  filter: "all", query: "", address: store.address, expires: store.expires, pinned: store.pinned, persona: null,
   read: store.read, view: "inbox", pending: 0, userFilter: "all", users: [], resetRequests: [], lastReset: null, keys: [], audit: [], addressList: [], adminDomains: [], pendingTicket: null,
   stats: null, announcements: [], addrQuery: "", sel: new Set(),
   matrixList: [], mxQuery: "", mxStatus: "all",
@@ -656,12 +656,13 @@ function prepareEmailHtml(rawHtml, allowExternalImages){
 
 /* ---------- inbox ---------- */
 
-async function createInbox(local, domain, ttlSec, note){
+async function createInbox(local, domain, ttlSec, note, region){
   domain = domain || ($("domainSelect") ? $("domainSelect").value : "") || store.domain;
   const qs = new URLSearchParams();
   if (domain) qs.set("domain", domain);
   if (ttlSec) qs.set("ttl", String(ttlSec));
   if (note && note.trim()) qs.set("note", note.trim());
+  if (region) qs.set("region", region);
   try {
     let j;
     if (local && local.trim()){
@@ -671,6 +672,7 @@ async function createInbox(local, domain, ttlSec, note){
       j = await api("/api/new?" + qs.toString(), { method: "POST" });
     }
     state.address = j.address; state.expires = j.expires_at; state.pinned = !!j.pinned; state.note = j.note || null;
+    state.persona = j.persona || null;
     state.messages = []; state.selected = null; state.read = new Set(); state.seen = null; state.seenReady = false;
     store.address = j.address; store.expires = j.expires_at; store.pinned = state.pinned;
     store.domain = j.domain || domain; store.read = state.read;
@@ -714,6 +716,7 @@ async function loadInbox(){
     }
     state.messages = next;
     state.note = j.note || null;
+    state.persona = j.persona || null;
     state.pinned = !!j.pinned; store.pinned = state.pinned;
     if (j.expires_at){ state.expires = j.expires_at; store.expires = j.expires_at; }
     renderList(); renderTitle(); renderEmptyRead(); tick();
@@ -745,6 +748,62 @@ function visibleMessages(){
     (m.from_name || "").toLowerCase().includes(q) ||
     (m.subject || "").toLowerCase().includes(q));
   return rows;
+}
+
+function renderPersonaGrid(p){
+  const grid = $("personaGrid");
+  if (!grid || !p) return;
+  if ($("personaAddrLabel")) $("personaAddrLabel").textContent = state.address || "—";
+  if ($("personaRegPick") && p.region) $("personaRegPick").value = p.region;
+  if ($("personaMapsLink")) $("personaMapsLink").href = p.maps_url || "#";
+  const fields = [
+    ["Nama Lengkap", p.full_name, false],
+    ["Gender", p.gender, false],
+    ["Tanggal Lahir", p.dob, false],
+    ["Telepon", p.phone, false],
+    ["Jalan", p.street, true],
+    ["Kota", p.city, false],
+    ["Provinsi / State", p.state, false],
+    ["Kode Pos", p.zip, false],
+    ["Negara", `${p.country} (${p.country_code})`, false],
+    ["Koordinat", `${p.lat}, ${p.lng}`, true],
+  ];
+  grid.innerHTML = fields.map(([k, v, wide]) =>
+    `<button type="button" class="persona-item${wide ? " wide" : ""}" data-copy="${esc(v)}">` +
+      `<span class="persona-k">${esc(k)}</span>` +
+      `<span class="persona-v">${esc(v)}</span>` +
+    `</button>`
+  ).join("");
+}
+
+async function openPersonaDialog(){
+  if (!state.address) return toast("Buat atau pilih inbox dulu", true);
+  if (!state.persona) await loadInbox();
+  if (!state.persona) return toast("Data identitas belum tersedia", true);
+  renderPersonaGrid(state.persona);
+  const d = $("personaDlg");
+  if (d) d.showModal();
+}
+
+async function regeneratePersona(){
+  if (!state.address) return;
+  const btn = $("personaRegenBtn");
+  if (btn) btn.disabled = true;
+  try {
+    const region = $("personaRegPick") ? $("personaRegPick").value : "random";
+    const j = await api("/api/inbox/" + encodeURIComponent(state.address) + "/persona", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ region })
+    });
+    state.persona = j.persona;
+    renderPersonaGrid(state.persona);
+    toast("Identitas baru dibuat (" + (j.persona.region_label || j.persona.region) + ")");
+  } catch (e){
+    toast("Gagal mengacak ulang identitas: " + e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 function renderList(){
@@ -2198,6 +2257,7 @@ async function spawnMatrixAccount(presetService, presetDays){
         service,
         tag: ($("mxTag") && $("mxTag").value || "").trim(),
         domain: $("mxDomain") ? $("mxDomain").value : "",
+        region: $("mxRegion") ? $("mxRegion").value : "random",
         local: ($("mxLocal") && $("mxLocal").value || "").trim(),
         trial_days: trialDays > 0 ? trialDays : null,
         status: trialDays > 0 ? "trial" : "active",
@@ -3426,8 +3486,30 @@ function bindAppShellEvents(){
     const local = $("dlgLocal").value.trim();
     const domain = dlgDomainValue();
     const note = $("dlgNote") ? $("dlgNote").value.trim() : "";
+    const region = $("dlgRegion") ? $("dlgRegion").value : "random";
     $("newAddrDlg").close();
-    createInbox(local, domain, $("dlgTtl") ? $("dlgTtl").value : null, note);
+    createInbox(local, domain, $("dlgTtl") ? $("dlgTtl").value : null, note, region);
+  });
+  on("personaBtn", "click", openPersonaDialog);
+  on("personaCloseBtn", "click", () => { const d = $("personaDlg"); if (d) d.close(); });
+  on("personaRegenBtn", "click", regeneratePersona);
+  on("personaCopyAllBtn", "click", () => {
+    const p = state.persona;
+    if (!p) return;
+    const text = [
+      `Nama: ${p.full_name}`,
+      `Gender: ${p.gender}`,
+      `Tanggal Lahir: ${p.dob}`,
+      `Telepon: ${p.phone}`,
+      `Alamat: ${p.street}, ${p.city}, ${p.state} ${p.zip}, ${p.country}`,
+      `Google Maps: ${p.maps_url}`
+    ].join("\n");
+    navigator.clipboard.writeText(text).then(() => toast("Seluruh identitas disalin")).catch(() => toast("Gagal menyalin", true));
+  });
+  on("personaGrid", "click", (e) => {
+    const btn = e.target.closest(".persona-item");
+    if (!btn || !btn.dataset.copy) return;
+    navigator.clipboard.writeText(btn.dataset.copy).then(() => toast("Disalin: " + btn.dataset.copy)).catch(() => {});
   });
   on("totpStart", "click", totpStart);
   on("totpEnable", "click", totpEnable);
@@ -3549,8 +3631,8 @@ function bindAppShellEvents(){
   on("bulkUnpin", "click", () => bulkPatch({ pinned: false }));
   on("bulkDel", "click", bulkDelete);
   on("bulkExport", "click", bulkExport);
-  on("createBtn", "click", () => createInbox($("localInput").value, null, ($("setupTtlWrap") && !$("setupTtlWrap").hidden) ? $("setupTtl").value : null));
-  on("localInput", "keydown", (e) => { if (e.key === "Enter") createInbox($("localInput").value, null, ($("setupTtlWrap") && !$("setupTtlWrap").hidden) ? $("setupTtl").value : null); });
+  on("createBtn", "click", () => createInbox($("localInput").value, null, ($("setupTtlWrap") && !$("setupTtlWrap").hidden) ? $("setupTtl").value : null, null, $("setupRegion") ? $("setupRegion").value : "random"));
+  on("localInput", "keydown", (e) => { if (e.key === "Enter") createInbox($("localInput").value, null, ($("setupTtlWrap") && !$("setupTtlWrap").hidden) ? $("setupTtl").value : null, null, $("setupRegion") ? $("setupRegion").value : "random"); });
   on("copyBtn", "click", copyAddress);
   on("extendBtn", "click", () => { if (state.address) openTtlDialog(state.address); });
   on("copyTop", "click", copyAddress);

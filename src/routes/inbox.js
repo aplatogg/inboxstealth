@@ -2,6 +2,7 @@
 import { randomToken, sha256Hex } from "../auth.js";
 import { totpAt, b32decode } from "../totp.js";
 import { handleWebhookRoutes } from "./webhooks.js";
+import { generatePersona, localPartFromPersona, parsePersonaJson } from "../persona.js";
 import {
   now, isStaff, rank, TTL_ROLE, TTL_MAX, TTL_MAX_ROLE, TTL_MIN, ttlFor,
   json, randLocal, digits, validLocal, normalizeLocal, ipOf,
@@ -794,7 +795,8 @@ async function handleMatrixApi(request, env, url, user, p, method) {
         fullAddress = `${localPart}@${domainName}`;
       } else {
         for (let attempt = 0; attempt < 6; attempt++) {
-          const candLocal = randLocal();
+          const candPersona = generatePersona(b.region || "random");
+          const candLocal = localPartFromPersona(candPersona);
           const candAddr  = `${candLocal}@${domainName}`;
           const ex = await inboxRow(env, candAddr);
           const tomb = await tombstoneRow(env, candAddr);
@@ -805,7 +807,8 @@ async function handleMatrixApi(request, env, url, user, p, method) {
           }
         }
         if (!fullAddress) {
-          localPart   = `${randLocal()}${digits(2)}`;
+          const candPersona = generatePersona(b.region || "random");
+          localPart   = `${localPartFromPersona(candPersona)}${digits(2)}`;
           fullAddress = `${localPart}@${domainName}`;
         }
       }
@@ -823,7 +826,8 @@ async function handleMatrixApi(request, env, url, user, p, method) {
     }
 
     const boxNote = tag ? `${service} (${tag})` : service;
-    const ensured = await ensureInbox(env, fullAddress, domainName, user.id, ttlFor(user, null), boxNote);
+    const matrixPersona = generatePersona(b.region || "random");
+    const ensured = await ensureInbox(env, fullAddress, domainName, user.id, ttlFor(user, null), boxNote, JSON.stringify(matrixPersona));
     if (ensured.conflict) {
       return json({ error: "address_taken", note: "Alamat inbox sudah dipakai pengguna lain." }, 409);
     }
@@ -1075,16 +1079,19 @@ export async function handleInboxRoutes(request, env, url, user) {
     if (q) return json(q, 429);
     const ttl = ttlFor(user, qp.get("ttl"));
     const note = qp.get("note") || null;
+    const region = qp.get("region") || "random";
     let info = null;
+    let persona = null;
     for (let attempt = 0; attempt < 6; attempt++) {
-      const address = `${randLocal()}@${r.domain}`;
-      const res = await ensureInbox(env, address, r.domain, user.id, ttl, note);
+      persona = generatePersona(region);
+      const address = `${localPartFromPersona(persona)}@${r.domain}`;
+      const res = await ensureInbox(env, address, r.domain, user.id, ttl, note, JSON.stringify(persona));
       if (!res.conflict) { info = res; break; }
     }
     if (!info) return json({ error: "address_collision_retry" }, 409);
     await ensureMatrixForInbox(env, user.id, info.address, note);
     await audit(env, user, "inbox.create", info.address, null, request);
-    return json({ ...info, ttl_seconds: Math.round((info.expires_at - info.created_at) / 1000) });
+    return json({ ...info, persona, ttl_seconds: Math.round((info.expires_at - info.created_at) / 1000) });
   }
 
   if (p === "/api/custom" && method === "POST") {
@@ -1107,13 +1114,15 @@ export async function handleInboxRoutes(request, env, url, user) {
       if (q) return json(q, 429);
     }
     const note = qp.get("note") || null;
-    const info = await ensureInbox(env, address, r.domain, user.id, ttlFor(user, qp.get("ttl")), note);
+    const region = qp.get("region") || "random";
+    const persona = generatePersona(region);
+    const info = await ensureInbox(env, address, r.domain, user.id, ttlFor(user, qp.get("ttl")), note, JSON.stringify(persona));
     if (info.conflict) {
       return json({ error: "address_taken", note: "Alamat ini sedang digunakan oleh pengguna lain." }, 409);
     }
     await ensureMatrixForInbox(env, user.id, address, note);
     await audit(env, user, "inbox.create", address, null, request);
-    return json({ ...info, ttl_seconds: Math.round((info.expires_at - info.created_at) / 1000) });
+    return json({ ...info, persona: parsePersonaJson(info.persona_json) || persona, ttl_seconds: Math.round((info.expires_at - info.created_at) / 1000) });
   }
 
   if (p === "/api/my/inboxes" && method === "GET") {
@@ -1247,13 +1256,32 @@ export async function handleInboxRoutes(request, env, url, user) {
     return handleWebhookRoutes(request, env, url, user, address);
   }
 
+  const mInboxPersona = p.match(/^\/api\/inbox\/([^/]+)\/persona$/);
+  if (mInboxPersona && method === "POST") {
+    if (!user) return json({ error: "auth_required" }, 401);
+    const address = decodeURIComponent(mInboxPersona[1]).toLowerCase();
+    const box = await inboxRowOrRestoreFromMatrix(env, address, user);
+    if (!box) return json({ error: "not_found" }, 404);
+    if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
+    let body = {};
+    try { body = await request.json(); } catch {}
+    const persona = generatePersona(body?.region || "random");
+    await env.DB.prepare(`UPDATE inboxes SET persona_json = ?2 WHERE address = ?1`).bind(address, JSON.stringify(persona)).run();
+    return json({ ok: true, address, persona });
+  }
+
   const mInbox = p.match(/^\/api\/inbox\/([^/]+)$/);
   if (mInbox && method === "GET") {
     const address = decodeURIComponent(mInbox[1]).toLowerCase();
     const box = await inboxRowOrRestoreFromMatrix(env, address, user);
     if (!box) return json({ error: "not_found" }, 404);
     if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
-    return json({ address, domain: box.domain, expires_at: box.expires_at, pinned: box.pinned, note: box.note || null, messages: await listMessages(env, address) });
+    let persona = parsePersonaJson(box.persona_json);
+    if (!persona) {
+      persona = generatePersona("random");
+      await env.DB.prepare(`UPDATE inboxes SET persona_json = ?2 WHERE address = ?1`).bind(address, JSON.stringify(persona)).run();
+    }
+    return json({ address, domain: box.domain, expires_at: box.expires_at, pinned: box.pinned, note: box.note || null, persona, messages: await listMessages(env, address) });
   }
 
   if (mInbox && method === "DELETE") {

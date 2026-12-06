@@ -3,6 +3,8 @@ import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import worker, {
+  generatePersona,
+  localPartFromPersona,
   isValidCsrfRequest,
   isSafeWebhookUrl,
   isSafePublicIpv6,
@@ -788,5 +790,33 @@ describe("6. Hardening Regressions (Atomic hitRate, CSP Hash Key, Schema Complet
     const badSig = new Uint8Array(derSig);
     badSig[badSig.length - 1] ^= 0xff;
     expect(await verifyAssertionSignature(spkiB64u, -7, authData, clientDataBytes, badSig)).toBe(false);
+  });
+});
+
+describe("Worldwide Persona Generator", () => {
+  it("generates complete Google-Maps-valid personas across all 9 regions and random", () => {
+    const regions = ["id", "jp", "kr", "cn", "us", "eu", "sg", "au", "ca"];
+    for (const r of regions) {
+      const p = generatePersona(r);
+      expect(p.region).toBe(r);
+      expect(p.full_name).toBeTruthy();
+      expect(["Male", "Female"]).toContain(p.gender);
+      expect(p.dob).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(p.phone).toMatch(/^\+\d+/);
+      expect(p.street).toBeTruthy();
+      expect(p.city).toBeTruthy();
+      expect(p.zip).toBeTruthy();
+      expect(p.country_code).toMatch(/^[A-Z]{2}$/);
+      expect(typeof p.lat).toBe("number");
+      expect(typeof p.lng).toBe("number");
+      expect(p.maps_url).toBe(`https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`);
+
+      const local = localPartFromPersona(p);
+      expect(local).toMatch(/^[a-z0-9]+\.[a-z0-9]+\d{2,3}$/);
+    }
+
+    const rand = generatePersona("random");
+    expect(regions).toContain(rand.region);
+    expect(rand.maps_url).toContain("https://www.google.com/maps/search/?api=1&query=");
   });
 });

@@ -142,6 +142,10 @@ export const APP_SHELL_HTML = `
         </div>
         <div class="addr-actions">
           <span class="ttl" id="ttlInline">—</span>
+          <button class="btn btn-sm" id="personaBtn" title="Lihat & salin identitas + alamat Google Maps inbox ini">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="5.2" r="2.6" stroke="currentColor" stroke-width="1.35"/><path d="M3.2 13.4c.7-2.2 2.5-3.4 4.8-3.4s4.1 1.2 4.8 3.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
+            <span>Identitas</span>
+          </button>
           <button class="btn btn-sm" id="copyBtn">
             <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.4" stroke="currentColor" stroke-width="1.35"/><path d="M10.5 5.5V3.9A1.4 1.4 0 0 0 9.1 2.5H3.9A1.4 1.4 0 0 0 2.5 3.9v5.2a1.4 1.4 0 0 0 1.4 1.4h1.6" stroke="currentColor" stroke-width="1.35"/></svg>
             <span>Salin</span>
@@ -172,6 +176,22 @@ export const APP_SHELL_HTML = `
                 <span class="hint" id="premHint" hidden>Domain bertanda premium hanya untuk VIP ke atas.</span>
               </div>
               <span class="hint">Kosongkan nama untuk alamat acak.</span>
+            </div>
+            <div class="field">
+              <label for="setupRegion">Region identitas &amp; alamat</label>
+              <select id="setupRegion" aria-label="Region identitas">
+                <option value="random">🌐 Acak (Worldwide)</option>
+                <option value="id">🇮🇩 Indonesia</option>
+                <option value="jp">🇯🇵 Jepang</option>
+                <option value="kr">🇰🇷 Korea Selatan</option>
+                <option value="cn">🇨🇳 China</option>
+                <option value="us">🇺🇸 Amerika Serikat</option>
+                <option value="eu">🇪🇺 Eropa</option>
+                <option value="sg">🇸🇬 Singapura</option>
+                <option value="au">🇦🇺 Australia</option>
+                <option value="ca">🇨🇦 Kanada</option>
+              </select>
+              <span class="hint">Otomatis menghasilkan nama, nomor HP, dan alamat valid Google Maps sesuai region.</span>
             </div>
             <div class="field" id="setupTtlWrap" hidden>
               <label for="setupTtl">Masa aktif</label>
@@ -378,6 +398,18 @@ export const APP_SHELL_HTML = `
 
         <div class="mx-grid-form mx-spawn-main">
           <select id="mxDomain" aria-label="Domain email"></select>
+          <select id="mxRegion" aria-label="Region identitas">
+            <option value="random">🌐 Worldwide</option>
+            <option value="id">🇮🇩 Indonesia</option>
+            <option value="jp">🇯🇵 Jepang</option>
+            <option value="kr">🇰🇷 Korea Selatan</option>
+            <option value="cn">🇨🇳 China</option>
+            <option value="us">🇺🇸 Amerika</option>
+            <option value="eu">🇪🇺 Eropa</option>
+            <option value="sg">🇸🇬 Singapura</option>
+            <option value="au">🇦🇺 Australia</option>
+            <option value="ca">🇨🇦 Kanada</option>
+          </select>
           <select id="mxTrial" aria-label="Masa aktif / trial">
             <option value="0">Permanen (Active)</option>
             <option value="3">Trial 3 hari</option>
@@ -633,6 +665,21 @@ export const APP_SHELL_HTML = `
       <span class="hint">3-64 karakter, tidak diawali/diakhiri titik, tanpa titik ganda.</span>
     </div>
     <div class="field">
+      <label for="dlgRegion">Region identitas &amp; alamat</label>
+      <select id="dlgRegion" aria-label="Region identitas">
+        <option value="random">🌐 Acak (Worldwide)</option>
+        <option value="id">🇮🇩 Indonesia</option>
+        <option value="jp">🇯🇵 Jepang</option>
+        <option value="kr">🇰🇷 Korea Selatan</option>
+        <option value="cn">🇨🇳 China</option>
+        <option value="us">🇺🇸 Amerika Serikat</option>
+        <option value="eu">🇪🇺 Eropa</option>
+        <option value="sg">🇸🇬 Singapura</option>
+        <option value="au">🇦🇺 Australia</option>
+        <option value="ca">🇨🇦 Kanada</option>
+      </select>
+    </div>
+    <div class="field">
       <label for="dlgNote">Label / catatan singkat (opsional)</label>
       <input id="dlgNote" placeholder="mis. Akun Netflix, GitHub Trial" maxlength="120" autocomplete="off">
     </div>
@@ -659,6 +706,35 @@ export const APP_SHELL_HTML = `
     </div>
     <div class="auth-msg" id="dlgMsg" hidden></div>
   </form>
+</dialog>
+
+<dialog class="dlg" id="personaDlg" style="width:min(680px,96vw)">
+  <h2>Identitas &amp; Alamat Inbox</h2>
+  <p class="sub">Klik kotak data untuk menyalin cepat. Alamat tervalidasi di Google Maps.</p>
+  <div class="persona-head">
+    <code class="mono" id="personaAddrLabel">—</code>
+    <div class="row-input" style="gap:6px">
+      <select id="personaRegPick" aria-label="Pilih region identitas">
+        <option value="random">🌐 Acak (Worldwide)</option>
+        <option value="id">🇮🇩 Indonesia</option>
+        <option value="jp">🇯🇵 Jepang</option>
+        <option value="kr">🇰🇷 Korea Selatan</option>
+        <option value="cn">🇨🇳 China</option>
+        <option value="us">🇺🇸 Amerika Serikat</option>
+        <option value="eu">🇪🇺 Eropa</option>
+        <option value="sg">🇸🇬 Singapura</option>
+        <option value="au">🇦🇺 Australia</option>
+        <option value="ca">🇨🇦 Kanada</option>
+      </select>
+      <button type="button" class="btn btn-sm" id="personaRegenBtn">Acak ulang</button>
+    </div>
+  </div>
+  <div class="persona-grid" id="personaGrid"></div>
+  <div class="row-actions">
+    <a class="btn" id="personaMapsLink" href="#" target="_blank" rel="noopener noreferrer">Buka di Google Maps</a>
+    <button type="button" class="btn" id="personaCopyAllBtn">Salin semua</button>
+    <button type="button" class="btn btn-primary" id="personaCloseBtn">Tutup</button>
+  </div>
 </dialog>
 
 <dialog class="dlg" id="userInboxDlg" style="width:min(780px,96vw)">

@@ -21,7 +21,8 @@ CREATE TABLE IF NOT EXISTS inboxes (
   last_seen   INTEGER NOT NULL,
   user_id     TEXT,
   pinned      INTEGER NOT NULL DEFAULT 0,
-  note        TEXT
+  note        TEXT,
+  persona_json TEXT
 );
 
 CREATE TABLE IF NOT EXISTS messages (
