@@ -765,9 +765,11 @@ function renderPersonaGrid(p){
   if ($("personaMapsLink")) $("personaMapsLink").href = p.maps_url || "#";
   const fields = [
     ["Nama Lengkap", p.full_name, false],
+    ["Username", p.username || (state.address || "").split("@")[0].replace(/[^a-z0-9]/gi, "") || "user", false],
     ["Gender", p.gender, false],
     ["Tanggal Lahir", p.dob, false],
     ["Telepon", p.phone, false],
+    ["Zona Waktu / Mata Uang", `${p.timezone || "UTC"} · ${p.currency || "USD"}`, false],
     ["Jalan", p.street, true],
     ["Kota", p.city, false],
     ["Provinsi / State", p.state, false],
@@ -3578,16 +3580,19 @@ function bindAppShellEvents(){
   });
   on("personaBtn", "click", openPersonaDialog);
   on("personaCloseBtn", "click", () => { const d = $("personaDlg"); if (d) d.close(); });
+  on("personaRegPick", "change", regeneratePersona);
   on("personaRegenBtn", "click", regeneratePersona);
   on("personaCopyAllBtn", "click", () => {
     const p = state.persona;
     if (!p) return;
     const text = [
       `Nama: ${p.full_name}`,
+      `Username: ${p.username || ""}`,
       `Gender: ${p.gender}`,
       `Tanggal Lahir: ${p.dob}`,
       `Telepon: ${p.phone}`,
       `Alamat: ${p.street}, ${p.city}, ${p.state} ${p.zip}, ${p.country}`,
+      `Zona Waktu / Mata Uang: ${p.timezone || ""} / ${p.currency || ""}`,
       `Google Maps: ${p.maps_url}`
     ].join("\n");
     navigator.clipboard.writeText(text).then(() => toast("Seluruh identitas disalin")).catch(() => toast("Gagal menyalin", true));

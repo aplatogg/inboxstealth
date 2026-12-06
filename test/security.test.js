@@ -794,19 +794,23 @@ describe("6. Hardening Regressions (Atomic hitRate, CSP Hash Key, Schema Complet
 });
 
 describe("Worldwide Persona Generator", () => {
-  it("generates complete Google-Maps-valid personas across all 9 regions and random", () => {
-    const regions = ["id", "jp", "kr", "cn", "us", "eu", "sg", "au", "ca"];
+  it("generates complete Google-Maps-valid personas across all 18 countries, eu, and random with full state names", () => {
+    const regions = ["id", "us", "gb", "de", "fr", "nl", "es", "it", "jp", "kr", "cn", "sg", "my", "th", "au", "ca", "br", "ae"];
     for (const r of regions) {
       const p = generatePersona(r);
       expect(p.region).toBe(r);
       expect(p.full_name).toBeTruthy();
+      expect(p.username).toMatch(/^[a-z0-9]+$/);
       expect(["Male", "Female"]).toContain(p.gender);
       expect(p.dob).toMatch(/^\d{4}-\d{2}-\d{2}$/);
       expect(p.phone).toMatch(/^\+\d+/);
       expect(p.street).toBeTruthy();
       expect(p.city).toBeTruthy();
+      expect(p.state.length).toBeGreaterThan(3);
       expect(p.zip).toBeTruthy();
       expect(p.country_code).toMatch(/^[A-Z]{2}$/);
+      expect(p.timezone).toContain("/");
+      expect(p.currency).toMatch(/^[A-Z]{3}$/);
       expect(typeof p.lat).toBe("number");
       expect(typeof p.lng).toBe("number");
       expect(p.maps_url).toBe(`https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`);
@@ -814,6 +818,9 @@ describe("Worldwide Persona Generator", () => {
       const local = localPartFromPersona(p);
       expect(local).toMatch(/^[a-z0-9]+\.[a-z0-9]+\d{2,3}$/);
     }
+
+    const eu = generatePersona("eu");
+    expect(["gb", "de", "fr", "nl", "es", "it"]).toContain(eu.region);
 
     const rand = generatePersona("random");
     expect(regions).toContain(rand.region);

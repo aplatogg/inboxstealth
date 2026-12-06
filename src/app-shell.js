@@ -181,15 +181,25 @@ export const APP_SHELL_HTML = `
               <label for="setupRegion">Region identitas &amp; alamat</label>
               <select id="setupRegion" aria-label="Region identitas">
                 <option value="random">🌐 Acak (Worldwide)</option>
+                <option value="eu">🇪🇺 Eropa (Acak)</option>
                 <option value="id">🇮🇩 Indonesia</option>
+                <option value="us">🇺🇸 Amerika Serikat</option>
+                <option value="gb">🇬🇧 Inggris (UK)</option>
+                <option value="de">🇩🇪 Jerman</option>
+                <option value="fr">🇫🇷 Prancis</option>
+                <option value="nl">🇳🇱 Belanda</option>
+                <option value="es">🇪🇸 Spanyol</option>
+                <option value="it">🇮🇹 Italia</option>
                 <option value="jp">🇯🇵 Jepang</option>
                 <option value="kr">🇰🇷 Korea Selatan</option>
                 <option value="cn">🇨🇳 China</option>
-                <option value="us">🇺🇸 Amerika Serikat</option>
-                <option value="eu">🇪🇺 Eropa</option>
                 <option value="sg">🇸🇬 Singapura</option>
+                <option value="my">🇲🇾 Malaysia</option>
+                <option value="th">🇹🇭 Thailand</option>
                 <option value="au">🇦🇺 Australia</option>
                 <option value="ca">🇨🇦 Kanada</option>
+                <option value="br">🇧🇷 Brasil</option>
+                <option value="ae">🇦🇪 Uni Emirat Arab</option>
               </select>
               <span class="hint">Otomatis menghasilkan nama, nomor HP, dan alamat valid Google Maps sesuai region.</span>
             </div>
@@ -401,15 +411,25 @@ export const APP_SHELL_HTML = `
           <select id="mxDomain" aria-label="Domain email"></select>
           <select id="mxRegion" aria-label="Region identitas">
             <option value="random">🌐 Worldwide</option>
-            <option value="id">🇮🇩 Indonesia</option>
-            <option value="jp">🇯🇵 Jepang</option>
-            <option value="kr">🇰🇷 Korea Selatan</option>
-            <option value="cn">🇨🇳 China</option>
-            <option value="us">🇺🇸 Amerika</option>
             <option value="eu">🇪🇺 Eropa</option>
+            <option value="id">🇮🇩 Indonesia</option>
+            <option value="us">🇺🇸 Amerika</option>
+            <option value="gb">🇬🇧 Inggris</option>
+            <option value="de">🇩🇪 Jerman</option>
+            <option value="fr">🇫🇷 Prancis</option>
+            <option value="nl">🇳🇱 Belanda</option>
+            <option value="es">🇪🇸 Spanyol</option>
+            <option value="it">🇮🇹 Italia</option>
+            <option value="jp">🇯🇵 Jepang</option>
+            <option value="kr">🇰🇷 Korea</option>
+            <option value="cn">🇨🇳 China</option>
             <option value="sg">🇸🇬 Singapura</option>
+            <option value="my">🇲🇾 Malaysia</option>
+            <option value="th">🇹🇭 Thailand</option>
             <option value="au">🇦🇺 Australia</option>
             <option value="ca">🇨🇦 Kanada</option>
+            <option value="br">🇧🇷 Brasil</option>
+            <option value="ae">🇦🇪 UEA</option>
           </select>
           <select id="mxTrial" aria-label="Masa aktif / trial">
             <option value="0">Permanen (Active)</option>
@@ -669,15 +689,25 @@ export const APP_SHELL_HTML = `
       <label for="dlgRegion">Region identitas &amp; alamat</label>
       <select id="dlgRegion" aria-label="Region identitas">
         <option value="random">🌐 Acak (Worldwide)</option>
+        <option value="eu">🇪🇺 Eropa (Acak)</option>
         <option value="id">🇮🇩 Indonesia</option>
+        <option value="us">🇺🇸 Amerika Serikat</option>
+        <option value="gb">🇬🇧 Inggris (UK)</option>
+        <option value="de">🇩🇪 Jerman</option>
+        <option value="fr">🇫🇷 Prancis</option>
+        <option value="nl">🇳🇱 Belanda</option>
+        <option value="es">🇪🇸 Spanyol</option>
+        <option value="it">🇮🇹 Italia</option>
         <option value="jp">🇯🇵 Jepang</option>
         <option value="kr">🇰🇷 Korea Selatan</option>
         <option value="cn">🇨🇳 China</option>
-        <option value="us">🇺🇸 Amerika Serikat</option>
-        <option value="eu">🇪🇺 Eropa</option>
         <option value="sg">🇸🇬 Singapura</option>
+        <option value="my">🇲🇾 Malaysia</option>
+        <option value="th">🇹🇭 Thailand</option>
         <option value="au">🇦🇺 Australia</option>
         <option value="ca">🇨🇦 Kanada</option>
+        <option value="br">🇧🇷 Brasil</option>
+        <option value="ae">🇦🇪 Uni Emirat Arab</option>
       </select>
     </div>
     <div class="field">
@@ -714,18 +744,28 @@ export const APP_SHELL_HTML = `
   <p class="sub">Klik kotak data untuk menyalin cepat. Alamat tervalidasi di Google Maps.</p>
   <div class="persona-head">
     <code class="mono" id="personaAddrLabel">—</code>
-    <div class="row-input" style="gap:6px">
+    <div class="persona-ctrl">
       <select id="personaRegPick" aria-label="Pilih region identitas">
         <option value="random">🌐 Acak (Worldwide)</option>
+        <option value="eu">🇪🇺 Eropa (Acak)</option>
         <option value="id">🇮🇩 Indonesia</option>
+        <option value="us">🇺🇸 Amerika Serikat</option>
+        <option value="gb">🇬🇧 Inggris (UK)</option>
+        <option value="de">🇩🇪 Jerman</option>
+        <option value="fr">🇫🇷 Prancis</option>
+        <option value="nl">🇳🇱 Belanda</option>
+        <option value="es">🇪🇸 Spanyol</option>
+        <option value="it">🇮🇹 Italia</option>
         <option value="jp">🇯🇵 Jepang</option>
         <option value="kr">🇰🇷 Korea Selatan</option>
         <option value="cn">🇨🇳 China</option>
-        <option value="us">🇺🇸 Amerika Serikat</option>
-        <option value="eu">🇪🇺 Eropa</option>
         <option value="sg">🇸🇬 Singapura</option>
+        <option value="my">🇲🇾 Malaysia</option>
+        <option value="th">🇹🇭 Thailand</option>
         <option value="au">🇦🇺 Australia</option>
         <option value="ca">🇨🇦 Kanada</option>
+        <option value="br">🇧🇷 Brasil</option>
+        <option value="ae">🇦🇪 Uni Emirat Arab</option>
       </select>
       <button type="button" class="btn btn-sm" id="personaRegenBtn">Acak ulang</button>
     </div>
