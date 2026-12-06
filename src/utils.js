@@ -186,7 +186,8 @@ export function isValidCsrfRequest(request) {
     if (allowedOriginsFor(request).has(origin)) return true;
     try {
       const oh = new URL(origin).hostname.toLowerCase();
-      if (oh === "localhost" || oh === "127.0.0.1") return true;
+      const rh = new URL(request.url).hostname.toLowerCase();
+      if ((oh === "localhost" || oh === "127.0.0.1") && (rh === "localhost" || rh === "127.0.0.1")) return true;
     } catch {}
     return false;
   }

@@ -668,8 +668,32 @@ describe("6. Hardening Regressions (Atomic hitRate, CSP Hash Key, Schema Complet
     const utilsSrc = fs.readFileSync(path.resolve("src/utils.js"), "utf8");
     const adminSrc = fs.readFileSync(path.resolve("src/routes/admin.js"), "utf8");
     const cronSrc = fs.readFileSync(path.resolve("src/cron.js"), "utf8");
+    const inboxSrc = fs.readFileSync(path.resolve("src/routes/inbox.js"), "utf8");
     expect(utilsSrc).toContain("DELETE FROM inbox_log WHERE inbox = ?1");
     expect(adminSrc).toContain("DELETE FROM inbox_log WHERE inbox IN");
     expect(cronSrc).toContain("DELETE FROM inbox_log");
+    expect(inboxSrc).toContain("DELETE FROM inbox_log WHERE inbox = ?1 AND message_id = ?2");
+  });
+
+  it("rejects localhost Origin CSRF on production hosts while allowing local dev", () => {
+    const prodReq = new Request("https://menyurat.me/api/new", {
+      method: "POST",
+      headers: { origin: "http://localhost:3000" },
+    });
+    expect(isValidCsrfRequest(prodReq)).toBe(false);
+
+    const localReq = new Request("http://127.0.0.1:8788/api/new", {
+      method: "POST",
+      headers: { origin: "http://localhost:3000" },
+    });
+    expect(isValidCsrfRequest(localReq)).toBe(true);
+  });
+
+  it("hardens webhooks.js with owner-scoped restore, fail-closed vault secret, and dispatch domain check", () => {
+    const whSrc = fs.readFileSync(path.resolve("src/routes/webhooks.js"), "utf8");
+    expect(whSrc).toContain("inboxRowOrRestoreFromMatrix(env, address, user)");
+    expect(whSrc).toContain('if (!isVaultConfigured(env)) return json({ error: "vault_unconfigured" }, 503);');
+    expect(whSrc).not.toContain("(await encryptVaultField(env, secret)) || secret");
+    expect(whSrc).toContain("if (!whHost || ownDom || !(await resolveAndValidateWebhookHost(h.url)))");
   });
 });

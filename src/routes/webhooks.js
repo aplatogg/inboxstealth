@@ -2,7 +2,7 @@
 import { randomToken } from "../auth.js";
 import {
   now, json, rank, audit, inboxRowOrRestoreFromMatrix,
-  encryptVaultField, decryptVaultField
+  isVaultConfigured, encryptVaultField, decryptVaultField
 } from "../utils.js";
 
 // Tolak URL tujuan internal/loopback/self-domain (SSRF & loop protection).
@@ -177,7 +177,12 @@ export async function fireWebhook(env, address, msg) {
     ).bind(address).all();
     if (!results || !results.length) return;
     for (const h of results) {
-      if (!(await resolveAndValidateWebhookHost(h.url))) {
+      let whHost = "";
+      try { whHost = new URL(h.url).hostname.toLowerCase().replace(/\.$/, ""); } catch {}
+      const ownDom = whHost
+        ? await env.DB.prepare(`SELECT domain FROM domains WHERE domain = ?1 OR ?1 LIKE '%.' || domain LIMIT 1`).bind(whHost).first()
+        : null;
+      if (!whHost || ownDom || !(await resolveAndValidateWebhookHost(h.url))) {
         await env.DB.prepare(`UPDATE webhooks SET last_status = -2, last_at = ?2 WHERE id = ?1`)
           .bind(h.id, now()).run();
         continue;
@@ -212,7 +217,7 @@ export async function fireWebhook(env, address, msg) {
 
 export async function handleWebhookRoutes(request, env, url, user, address) {
   const method = request.method;
-  const box = await inboxRowOrRestoreFromMatrix(env, address);
+  const box = await inboxRowOrRestoreFromMatrix(env, address, user);
   if (!box) return json({ error: "not_found" }, 404);
   const own = box.user_id && box.user_id === user.id;
   if (!own && user.role !== "owner") return json({ error: "not_found" }, 404);
@@ -237,8 +242,10 @@ export async function handleWebhookRoutes(request, env, url, user, address) {
     if (ownDom) return json({ error: "invalid_url", note: "Webhook tidak boleh mengarah ke domain menyurat sendiri" }, 400);
     const cnt = await env.DB.prepare(`SELECT COUNT(*) AS n FROM webhooks WHERE address = ?1 AND active = 1`).bind(address).first();
     if ((cnt ? cnt.n : 0) >= 3) return json({ error: "webhook_limit", max: 3 }, 400);
+    if (!isVaultConfigured(env)) return json({ error: "vault_unconfigured" }, 503);
     const id = crypto.randomUUID(), secret = randomToken(24);
-    const storedSecret = (await encryptVaultField(env, secret)) || secret;
+    const storedSecret = await encryptVaultField(env, secret);
+    if (!storedSecret) return json({ error: "vault_unconfigured" }, 503);
     await env.DB.prepare(`INSERT INTO webhooks (id,address,url,secret,active,created_at) VALUES (?1,?2,?3,?4,1,?5)`)
       .bind(id, address, whUrl, storedSecret, now()).run();
     await audit(env, user, "webhook.create", address, { url: whUrl }, request);

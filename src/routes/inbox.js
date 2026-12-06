@@ -1177,6 +1177,7 @@ export async function handleInboxRoutes(request, env, url, user) {
     await env.DB.batch([
       env.DB.prepare(`DELETE FROM attachments WHERE inbox = ?1`).bind(address),
       env.DB.prepare(`DELETE FROM messages WHERE inbox = ?1`).bind(address),
+      env.DB.prepare(`DELETE FROM inbox_log WHERE inbox = ?1`).bind(address),
     ]);
     await audit(env, user, "inbox.clear", address, { deleted: (msgs || []).length }, request);
     return json({ ok: true, address, deleted: (msgs || []).length });
@@ -1381,6 +1382,7 @@ export async function handleInboxRoutes(request, env, url, user) {
       await env.DB.batch([
         env.DB.prepare(`DELETE FROM messages WHERE id = ?1 AND inbox = ?2`).bind(id, address),
         env.DB.prepare(`DELETE FROM attachments WHERE message_id = ?1 AND inbox = ?2`).bind(id, address),
+        env.DB.prepare(`DELETE FROM inbox_log WHERE inbox = ?1 AND message_id = ?2`).bind(address, id),
       ]);
       await audit(env, user, "message.delete", `${address}/${id}`, null, request);
       return json({ ok: true });
