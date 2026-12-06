@@ -470,4 +470,22 @@ describe("6. Hardening Regressions (Atomic hitRate, CSP Hash Key, Schema Complet
     const swSrc = fs.readFileSync(path.resolve("public/sw.js"), "utf8");
     expect(swSrc).toContain('url.pathname === "/" && res && res.ok');
   });
+
+  it("hides owner/admin reset requests and owner counts from non-owner staff", () => {
+    const adminSrc = fs.readFileSync(path.resolve("src/routes/admin.js"), "utf8");
+    expect(adminSrc).toContain("AND u.role IN ('vip', 'member')");
+    expect(adminSrc).toContain("AND role != 'owner'");
+  });
+
+  it("consumes password reset tokens atomically before updating credentials", () => {
+    const authSrc = fs.readFileSync(path.resolve("src/routes/auth.js"), "utf8");
+    expect(authSrc).toContain("UPDATE password_resets SET used_at = ?2 WHERE id = ?1 AND used_at IS NULL AND expires_at > ?2");
+    expect(authSrc).toContain("claim.meta.changes !== 1");
+  });
+
+  it("enforces strict Content-Security-Policy inside email reader iframe when external images are blocked", () => {
+    const appSrc = fs.readFileSync(path.resolve("public/app.js"), "utf8");
+    expect(appSrc).toContain('http-equiv="Content-Security-Policy"');
+    expect(appSrc).toContain('allowExternalImages ? "data: https:" : "data:"');
+  });
 });

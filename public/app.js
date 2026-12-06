@@ -643,7 +643,8 @@ function prepareEmailHtml(rawHtml, allowExternalImages){
     html = html.replace(/(<img\b[^>]*?)\bsrc\s*=\s*(["']https?:\/\/[^"']+["'])/gi,
       '$1src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-blocked-src=$2');
   }
-  const headInject = '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base target="_blank" rel="noopener noreferrer">' +
+  const frameCsp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src ${allowExternalImages ? "data: https:" : "data:"}; font-src data:;">`;
+  const headInject = frameCsp + '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base target="_blank" rel="noopener noreferrer">' +
     '<style>html,body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.5;margin:12px;color:#142126;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;box-sizing:border-box}a{word-break:break-word}img{max-width:100%!important;height:auto!important}table{max-width:100%!important}img[data-blocked-src]{opacity:0;pointer-events:none}</style>';
   if (/<head\b[^>]*>/i.test(html)) {
     return html.replace(/(<head\b[^>]*>)/i, "$1" + headInject);

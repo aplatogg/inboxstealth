@@ -18,11 +18,16 @@ export async function handleAdmin(request, env, url, user) {
     const visibleUsers = user.role === "owner"
       ? allUsers
       : allUsers.filter((u) => u.role !== "owner");
+    const countVisible = async (st) => {
+      if (user.role === "owner") return countUsers(env, st);
+      const r = await env.DB.prepare(`SELECT COUNT(*) AS n FROM users WHERE status = ?1 AND role != 'owner'`).bind(st).first();
+      return r ? r.n : 0;
+    };
     return json({
       users: visibleUsers,
       counts: {
-        pending: await countUsers(env, "pending"),
-        approved: await countUsers(env, "approved"),
+        pending: await countVisible("pending"),
+        approved: await countVisible("approved"),
         total: visibleUsers.length,
       },
     });
@@ -125,10 +130,12 @@ export async function handleAdmin(request, env, url, user) {
   }
 
   if (p === "/api/admin/resets" && method === "GET") {
+    const roleFilter = user.role === "owner" ? "" : " AND u.role IN ('vip', 'member')";
     const { results } = await env.DB.prepare(
       `SELECT r.id, r.user_id, r.source, r.created_at, u.email, u.name
          FROM password_resets r JOIN users u ON u.id = r.user_id
-        WHERE r.used_at IS NULL AND r.token_hash IS NULL ORDER BY r.created_at DESC LIMIT 100`
+        WHERE r.used_at IS NULL AND r.token_hash IS NULL${roleFilter}
+        ORDER BY r.created_at DESC LIMIT 100`
     ).all();
     return json({ requests: results || [] });
   }

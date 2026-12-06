@@ -284,9 +284,14 @@ export async function handleAuth(request, env, url) {
     if (row.expires_at <= now()) return json({ error: "token_expired" }, 400);
 
     const t = now();
+    const claim = await env.DB.prepare(
+      `UPDATE password_resets SET used_at = ?2 WHERE id = ?1 AND used_at IS NULL AND expires_at > ?2`
+    ).bind(row.id, t).run();
+    if (!claim || !claim.meta || claim.meta.changes !== 1) {
+      return json({ error: "token_used" }, 400);
+    }
     await env.DB.batch([
       env.DB.prepare(`UPDATE users SET pass_hash = ?2 WHERE id = ?1`).bind(row.user_id, await hashPassword(next)),
-      env.DB.prepare(`UPDATE password_resets SET used_at = ?2 WHERE id = ?1`).bind(row.id, t),
       env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?1`).bind(row.user_id),
       env.DB.prepare(`DELETE FROM login_tickets WHERE user_id = ?1`).bind(row.user_id),
       env.DB.prepare(`UPDATE api_keys SET revoked_at = ?2 WHERE user_id = ?1 AND revoked_at IS NULL`).bind(row.user_id, t),
