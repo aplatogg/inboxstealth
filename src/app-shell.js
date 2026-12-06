@@ -229,8 +229,12 @@ export const APP_SHELL_HTML = `
             <button class="tab" role="tab" id="tabAll" aria-selected="true">Semua</button>
             <button class="tab" role="tab" id="tabUnread" aria-selected="false">Belum dibaca</button>
             <span class="list-count" id="listCount">0 pesan</span>
-            <button class="btn btn-sm" id="markAllReadBtn" type="button" title="Tandai semua pesan sudah dibaca" hidden>Baca semua</button>
-            <button class="btn btn-sm" id="clearMsgsBtn" type="button" title="Kosongkan semua pesan di alamat ini" hidden>Kosongkan</button>
+            <button class="btn btn-sm list-ic-btn" id="markAllReadBtn" type="button" title="Tandai semua sudah dibaca" aria-label="Tandai semua sudah dibaca" hidden>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m2 8.5 3 3 5.5-6M7.5 11.5l1.5 1.5L14.5 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button class="btn btn-sm list-ic-btn danger" id="clearMsgsBtn" type="button" title="Kosongkan semua pesan" aria-label="Kosongkan semua pesan" hidden>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 4.5h10M6.2 4.5V3a.8.8 0 0 1 .8-.8h2a.8.8 0 0 1 .8.8v1.5M5 4.5l.6 8.2a1 1 0 0 0 1 .9h2.8a1 1 0 0 0 1-.9l.6-8.2" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
           </div>
           <ul class="msg-list" id="msgList"></ul>
         </div>
@@ -265,7 +269,9 @@ export const APP_SHELL_HTML = `
             <button class="tab" role="tab" id="allTabAll" aria-selected="true">Semua</button>
             <button class="tab" role="tab" id="allTabUnread" aria-selected="false">Belum dibaca</button>
             <span class="list-count" id="allListCount">0 pesan</span>
-            <button class="btn btn-sm" id="allMarkAllReadBtn" type="button" title="Tandai semua pesan sudah dibaca" hidden>Baca semua</button>
+            <button class="btn btn-sm list-ic-btn" id="allMarkAllReadBtn" type="button" title="Tandai semua sudah dibaca" aria-label="Tandai semua sudah dibaca" hidden>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m2 8.5 3 3 5.5-6M7.5 11.5l1.5 1.5L14.5 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
           </div>
           <ul class="msg-list" id="allMsgList"></ul>
         </div>
