@@ -552,15 +552,17 @@ export async function syncMatrixFromInboxes(env, userId, nowMs = now()) {
   return added;
 }
 
-async function fetchInboxMessagesForMatrix(env, address) {
+async function fetchInboxMessagesForMatrix(env, address, ownerUserId) {
+  if (!ownerUserId) return [];
   const { results } = await env.DB.prepare(
-    `SELECT id, from_addr, from_name, subject, received_at,
-            SUBSTR(COALESCE(text_body, ''), 1, 12000) AS text_body,
-            SUBSTR(COALESCE(html_body, ''), 1, 65000) AS html_body
-       FROM messages
-      WHERE inbox = ?1
-      ORDER BY received_at DESC LIMIT 25`
-  ).bind(address).all();
+    `SELECT m.id, m.from_addr, m.from_name, m.subject, m.received_at,
+            SUBSTR(COALESCE(m.text_body, ''), 1, 12000) AS text_body,
+            SUBSTR(COALESCE(m.html_body, ''), 1, 65000) AS html_body
+       FROM messages m
+       JOIN inboxes i ON i.address = m.inbox
+      WHERE m.inbox = ?1 AND i.user_id = ?2
+      ORDER BY m.received_at DESC LIMIT 25`
+  ).bind(address, ownerUserId).all();
   return results || [];
 }
 
@@ -610,7 +612,7 @@ async function enrichMatrixAccount(env, row, nowMs = now(), preloadedMsgs = null
       totpRem  = 30 - (Math.floor(nowMs / 1000) % 30);
     } catch {}
   }
-  const allMsgs = preloadedMsgs || await fetchInboxMessagesForMatrix(env, row.address);
+  const allMsgs = preloadedMsgs || await fetchInboxMessagesForMatrix(env, row.address, row.user_id);
 
   let currentService = String(row.service || "").trim() || "Auto-Detect";
   if (isAutoDetectPlaceholder(currentService) && allMsgs.length > 0) {
@@ -622,8 +624,8 @@ async function enrichMatrixAccount(env, row, nowMs = now(), preloadedMsgs = null
         await env.DB.batch([
           env.DB.prepare(`UPDATE matrix_accounts SET service = ?2, updated_at = ?3 WHERE id = ?1`)
             .bind(row.id, firstDetected, allMsgs[0].received_at || nowMs),
-          env.DB.prepare(`UPDATE inboxes SET note = ?2 WHERE address = ?1 AND (note IS NULL OR note = '' OR LOWER(note) LIKE 'auto-detect%')`)
-            .bind(row.address, firstDetected),
+          env.DB.prepare(`UPDATE inboxes SET note = ?2 WHERE address = ?1 AND user_id = ?3 AND (note IS NULL OR note = '' OR LOWER(note) LIKE 'auto-detect%')`)
+            .bind(row.address, firstDetected, row.user_id),
         ]);
       } catch {}
     }
@@ -689,20 +691,22 @@ async function enrichMatrixAccount(env, row, nowMs = now(), preloadedMsgs = null
 async function enrichMatrixAccountList(env, rows, nowMs = now()) {
   const arr = rows || [];
   if (!arr.length) return [];
-  const uniqueAddrs = [...new Set(arr.map((r) => r.address))];
+  const uniquePairs = new Map();
   const peerMap = new Map();
   for (const r of arr) {
     const a = r.address;
+    const key = `${r.user_id || ""}|${a}`;
+    if (!uniquePairs.has(key)) uniquePairs.set(key, { uid: r.user_id, addr: a });
     if (!peerMap.has(a)) peerMap.set(a, []);
     peerMap.get(a).push(String(r.service || ""));
   }
   const msgMap = new Map();
   await Promise.all(
-    uniqueAddrs.map(async (addr) => {
-      msgMap.set(addr, await fetchInboxMessagesForMatrix(env, addr));
+    [...uniquePairs.entries()].map(async ([key, { uid, addr }]) => {
+      msgMap.set(key, await fetchInboxMessagesForMatrix(env, addr, uid));
     })
   );
-  return Promise.all(arr.map((r) => enrichMatrixAccount(env, r, nowMs, msgMap.get(r.address), peerMap.get(r.address))));
+  return Promise.all(arr.map((r) => enrichMatrixAccount(env, r, nowMs, msgMap.get(`${r.user_id || ""}|${r.address}`), peerMap.get(r.address))));
 }
 
 async function handleMatrixApi(request, env, url, user, p, method) {

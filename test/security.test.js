@@ -488,4 +488,12 @@ describe("6. Hardening Regressions (Atomic hitRate, CSP Hash Key, Schema Complet
     expect(appSrc).toContain('http-equiv="Content-Security-Policy"');
     expect(appSrc).toContain('allowExternalImages ? "data: https:" : "data:"');
   });
+
+  it("prevents cross-tenant Matrix email/OTP leaks on expired address reuse", () => {
+    const inboxSrc = fs.readFileSync(path.resolve("src/routes/inbox.js"), "utf8");
+    const utilsSrc = fs.readFileSync(path.resolve("src/utils.js"), "utf8");
+    expect(inboxSrc).toContain("JOIN inboxes i ON i.address = m.inbox");
+    expect(inboxSrc).toContain("WHERE m.inbox = ?1 AND i.user_id = ?2");
+    expect(utilsSrc).toContain("UPDATE matrix_accounts SET status = 'archived', updated_at = ?3 WHERE address = ?1 AND user_id != ?2 AND status != 'archived'");
+  });
 });

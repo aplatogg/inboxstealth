@@ -463,9 +463,14 @@ export async function ensureInbox(env, address, domain, userId = null, ttlSec = 
       return { address, domain, created_at: existing.created_at, expires_at: safeExp, note: nextNote };
     }
     await purgeInboxContents(env, address);
-    await env.DB.prepare(
-      `UPDATE inboxes SET user_id = ?2, created_at = ?3, expires_at = ?4, last_seen = ?3, pinned = 0, note = ?5 WHERE address = ?1`
-    ).bind(address, userId, t, exp, cleanNote).run();
+    await env.DB.batch([
+      env.DB.prepare(
+        `UPDATE inboxes SET user_id = ?2, created_at = ?3, expires_at = ?4, last_seen = ?3, pinned = 0, note = ?5 WHERE address = ?1`
+      ).bind(address, userId, t, exp, cleanNote),
+      env.DB.prepare(
+        `UPDATE matrix_accounts SET status = 'archived', updated_at = ?3 WHERE address = ?1 AND user_id != ?2 AND status != 'archived'`
+      ).bind(address, userId, t),
+    ]);
     return { address, domain, created_at: t, expires_at: exp, note: cleanNote };
   }
   await env.DB.prepare(
