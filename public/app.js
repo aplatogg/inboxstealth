@@ -824,14 +824,21 @@ async function renderMessageIntoColumn(col, listColId, targetAddress, id, opts =
     const jumpInboxBtn = opts.showOpenInbox
       ? `<button type="button" class="btn btn-sm" data-role="openInSingleInbox" title="Buka alamat ${escAttr(targetAddress)} di tab Inbox">Buka di Inbox</button>`
       : "";
+    const senderLabel = (m.from_name || m.from_addr || "?").trim();
+    const senderInitial = (senderLabel[0] || "?").toUpperCase();
     col.innerHTML = `
       <div class="read-head">
         <button type="button" class="btn btn-sm mobile-back-btn" data-role="mobileBackToList">&uarr; Daftar pesan</button>
-        <h2 class="read-subject">${esc(m.subject || "(tanpa subjek)")}</h2>
-        <div class="read-meta">dari <b>${esc(m.from_name || m.from_addr || "—")}</b>
-          ${m.from_addr ? "&lt;" + esc(m.from_addr) + "&gt;" : ""}
-          · ${new Date(m.received_at).toLocaleString("id-ID")}
-          ${opts.showOpenInbox ? ` · ke <span class="mono">${esc(targetAddress)}</span>` : ""}</div>
+        <div class="read-head-row">
+          <span class="read-avatar" aria-hidden="true">${esc(senderInitial)}</span>
+          <div class="read-head-main">
+            <h2 class="read-subject">${esc(m.subject || "(tanpa subjek)")}</h2>
+            <div class="read-meta">dari <b>${esc(m.from_name || m.from_addr || "—")}</b>
+              ${m.from_addr ? "&lt;" + esc(m.from_addr) + "&gt;" : ""}
+              · ${new Date(m.received_at).toLocaleString("id-ID")}
+              ${opts.showOpenInbox ? ` · ke <span class="mono">${esc(targetAddress)}</span>` : ""}</div>
+          </div>
+        </div>
         ${smartBar}
       </div>
       ${hasHtml ? `<div class="read-tabs">
@@ -983,6 +990,7 @@ async function openMessage(id){
   state.read.add(id); store.read = state.read;
   renderList();
   renderAllList();
+  renderTitle();
   await renderMessageIntoColumn($("readCol"), "listCol", state.address, id, {
     showOpenInbox: false,
     onDeleted: () => {
@@ -1140,6 +1148,7 @@ async function openAllMessage(address, id){
   state.read.add(id); store.read = state.read;
   renderAllList();
   renderList();
+  renderTitle();
   await renderMessageIntoColumn($("allReadCol"), "allListCol", address, id, {
     showOpenInbox: true,
     onDeleted: () => {
@@ -1634,7 +1643,7 @@ function renderAddresses(){
           <summary class="btn btn-sm more-btn" title="Menu aksi" aria-label="Menu aksi">⋯</summary>
           <div class="menu-pop">
             <button type="button" class="menu-item" data-copy="${escAttr(a.address)}">Salin alamat</button>
-            <button type="button" class="menu-item" data-open-mx="${escAttr(a.address)}">⚡ Buka di Account Matrix</button>
+            <button type="button" class="menu-item" data-open-mx="${escAttr(a.address)}">Buka di Account Matrix</button>
             <button type="button" class="menu-item" data-note="${escAttr(a.address)}" data-cur-note="${escAttr(a.note || "")}">Label / catatan</button>
             <button type="button" class="menu-item" data-extend="${escAttr(a.address)}">Perpanjang masa aktif</button>
             <button type="button" class="menu-item" data-pin="${escAttr(a.address)}" data-pinned="${pinned ? 1 : 0}">${pinned ? "Lepas simpanan permanen" : "Simpan permanen"}</button>
@@ -1748,7 +1757,7 @@ function jumpToMatrixForAddress(address){
   location.hash = "#/matrix";
   route();
   renderMatrix();
-  toast("⚡ Menampilkan " + address + " di Account Matrix");
+  toast("Menampilkan " + address + " di Account Matrix");
 }
 
 /* ---------- AccountMatrix (#/matrix) ---------- */
@@ -1828,16 +1837,16 @@ async function loadMatrix(opts = {}){
     state.mxSeenReady = true;
     state.matrixList = nextList;
     if (!opts.silent && j.auto_synced && j.auto_synced > 0) {
-      toast("⚡ Auto-Sync: " + j.auto_synced + " akun terdeteksi otomatis dari inbox");
+      toast("Auto-Sync: " + j.auto_synced + " akun terdeteksi otomatis dari inbox");
     }
     if (freshOtps.length > 0) {
       const top = freshOtps[0];
       nsPlay();
       if (nsPrefs().autoOtp || state.view === "matrix") {
         try { await navigator.clipboard.writeText(top.email_otp); } catch {}
-        toast("🔑 OTP Baru (" + top.service + ") disalin: " + top.email_otp);
+        toast("OTP Baru (" + top.service + ") disalin: " + top.email_otp);
       } else {
-        toast("🔑 OTP Baru (" + top.service + "): " + top.email_otp);
+        toast("OTP Baru (" + top.service + "): " + top.email_otp);
       }
     }
   } catch {
@@ -1973,9 +1982,9 @@ function renderMatrix(){
       <div class="mx-id">
         <div class="mx-addr-line">
           <button type="button" class="mx-copy-addr" data-mx-copy-val="${escAttr(a.address)}" data-mx-copy-lbl="Email" title="Klik untuk salin email">${esc(a.address)}</button>
-          <button type="button" class="mx-mini-btn" data-mx-open-inbox="${escAttr(a.address)}" title="Buka inbox email ini">Inbox (${a.message_count || 0})</button>
         </div>
         <div class="mx-cred-line">
+          <button type="button" class="mx-mini-btn" data-mx-open-inbox="${escAttr(a.address)}" title="Buka inbox email ini">Inbox (${a.message_count || 0})</button>
           ${a.username ? `<button type="button" class="mx-mini-btn" data-mx-copy-val="${escAttr(a.username)}" data-mx-copy-lbl="Username" title="Klik untuk salin username">${icUser} ${esc(a.username)}</button>` : ""}
           ${pwBtnHtml}
           ${a.api_key ? `<button type="button" class="mx-mini-btn" data-mx-copy-val="${escAttr(a.api_key)}" data-mx-copy-lbl="API Key" title="Klik untuk salin API Key / Token">API Key</button>` : ""}
@@ -2072,7 +2081,7 @@ async function genMatrixPasswordQuick(id){
     }
     if (acc && acc.password) {
       try { await navigator.clipboard.writeText(acc.password); } catch {}
-      toast("🔑 Password 18-char dibuat & disalin: " + acc.password);
+      toast("Password 18-char dibuat & disalin: " + acc.password);
     }
   } catch (e) {
     toast("Gagal membuat password: " + e.message, true);
@@ -2191,7 +2200,7 @@ async function spawnMatrixAccount(presetService, presetDays){
     store.address = state.address; store.expires = state.expires; store.pinned = state.pinned;
     render();
     connectSSE();
-    toast("⚡ Spawn " + acc.service + " sukses! Email disalin: " + acc.address);
+    toast("Spawn " + acc.service + " sukses! Email disalin: " + acc.address);
     await loadMatrix();
     loadAddresses();
   } catch (e) {
@@ -2211,7 +2220,7 @@ async function pullMatrixOtp(id){
     }
     if (j.email_otp) {
       try { await navigator.clipboard.writeText(j.email_otp); } catch {}
-      toast("🔑 OTP ditemukan & disalin: " + j.email_otp);
+      toast("OTP ditemukan & disalin: " + j.email_otp);
     } else if (j.magic_link) {
       toast("🔗 Link verifikasi ditemukan! Klik tombol Link di baris akun.");
     } else {
@@ -3271,10 +3280,27 @@ function bindAppShellEvents(){
     setTheme(next);
     toast(next === "dark" ? "Mode gelap aktif" : "Mode terang aktif");
   });
+  const applySidebarCollapsed = (collapsed) => {
+    const shell = $("appShell"), btn = $("sidebarCollapseBtn");
+    if (shell) shell.dataset.collapsed = collapsed ? "true" : "false";
+    if (btn) {
+      btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      btn.title = collapsed ? "Perluas sidebar" : "Ciutkan sidebar";
+      btn.setAttribute("aria-label", btn.title);
+    }
+  };
+  try { applySidebarCollapsed(localStorage.getItem("menyurat.sidebarCollapsed") === "1"); } catch {}
+  on("sidebarCollapseBtn", "click", () => {
+    const shell = $("appShell");
+    const next = !(shell && shell.dataset.collapsed === "true");
+    applySidebarCollapsed(next);
+    try { localStorage.setItem("menyurat.sidebarCollapsed", next ? "1" : "0"); } catch {}
+  });
   on("themeToggle", "change", (e) => setTheme(e.target.checked ? "dark" : "light"));
   on("qrBtn", "click", () => { if (state.address) openQr(state.address); });
   on("noteBtn", "click", () => { if (state.address) openNoteDialog(state.address, state.note || ""); });
   on("openMatrixBtn", "click", () => { if (state.address) jumpToMatrixForAddress(state.address); });
+  on("addrMoreMenu", "click", (e) => { if (e.target.closest(".menu-item")) e.currentTarget.open = false; });
   on("noteCancel", "click", () => { const d = $("noteDlg"); if (d) d.close(); });
   on("noteSave", "click", async () => {
     const d = $("noteDlg"); if (!d) return;

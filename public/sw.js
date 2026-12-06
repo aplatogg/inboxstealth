@@ -1,5 +1,5 @@
 /* menyurat service worker - cache aset statis, jaringan utama untuk HTML/API */
-const CACHE = "menyurat-v23";
+const CACHE = "menyurat-v28";
 const ASSETS = ["/icon.svg", "/manifest.webmanifest", "/qrcode.js", "/app.js"];
 
 self.addEventListener("install", (e) => {
@@ -33,6 +33,21 @@ self.addEventListener("fetch", (e) => {
           return res;
         })
         .catch(() => caches.match(url.pathname === "/" ? "/" : req))
+    );
+    return;
+  }
+
+  if (url.pathname === "/app.js") {
+    e.respondWith(
+      fetch(req)
+        .then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(() => caches.match(req))
     );
     return;
   }
