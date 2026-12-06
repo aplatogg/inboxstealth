@@ -14,15 +14,41 @@ export const APP_SHELL_HTML = `
     </div>
 
     <nav aria-label="Navigasi utama">
-      <a class="nav-item" href="#/inbox" data-nav="inbox">Inbox <span class="n" id="navCount">0</span></a>
-      <a class="nav-item" href="#/all" data-nav="all">All Inbox <span class="n" id="navAllCount">0</span></a>
-      <a class="nav-item" href="#/addresses" data-nav="addresses">Alamat <span class="n" id="navAddr">0</span></a>
-      <a class="nav-item" href="#/matrix" data-nav="matrix">Matrix <span class="n" id="navMatrix">0</span></a>
-      <a class="nav-item" href="#/domains" data-nav="domains">Domain <span class="n" id="navDomains">0</span></a>
-      <a class="nav-item" href="#/dashboard" data-nav="dashboard" id="navDash" hidden>Ringkasan</a>
-      <a class="nav-item" href="#/audit" data-nav="audit" id="navAudit" hidden>Log</a>
+      <div class="nav-section">Surat</div>
+      <a class="nav-item" href="#/inbox" data-nav="inbox">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2" y="3.5" width="12" height="9" rx="1.5" stroke="currentColor" stroke-width="1.35"/><path d="m2.5 4.5 5.5 4 5.5-4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
+        <span>Inbox</span><span class="n" id="navCount">0</span>
+      </a>
+      <a class="nav-item" href="#/all" data-nav="all">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h7" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
+        <span>All Inbox</span><span class="n" id="navAllCount">0</span>
+      </a>
+      <a class="nav-item" href="#/addresses" data-nav="addresses">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="2.2" stroke="currentColor" stroke-width="1.35"/><path d="M10.2 8v.8a1.6 1.6 0 0 0 3.2 0V8a5.4 5.4 0 1 0-2.1 4.3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
+        <span>Alamat</span><span class="n" id="navAddr">0</span>
+      </a>
+
+      <div class="nav-section">Vault</div>
+      <a class="nav-item" href="#/matrix" data-nav="matrix">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.2" y="2.2" width="4.8" height="4.8" rx="1" stroke="currentColor" stroke-width="1.35"/><rect x="9" y="2.2" width="4.8" height="4.8" rx="1" stroke="currentColor" stroke-width="1.35"/><rect x="2.2" y="9" width="4.8" height="4.8" rx="1" stroke="currentColor" stroke-width="1.35"/><rect x="9" y="9" width="4.8" height="4.8" rx="1" stroke="currentColor" stroke-width="1.35"/></svg>
+        <span>Matrix</span><span class="n" id="navMatrix">0</span>
+      </a>
+      <a class="nav-item" href="#/domains" data-nav="domains">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.35"/><path d="M2.8 8h10.4M8 2.5c1.6 1.5 2.4 3.4 2.4 5.5S9.6 12 8 13.5M8 2.5C6.4 4 5.6 5.9 5.6 8s.8 4 2.4 5.5" stroke="currentColor" stroke-width="1.2"/></svg>
+        <span>Domain</span><span class="n" id="navDomains">0</span>
+      </a>
+
+      <a class="nav-item" href="#/dashboard" data-nav="dashboard" id="navDash" hidden>
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 13V8.5M8 13V4M13 13V6.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        <span>Ringkasan</span>
+      </a>
+      <a class="nav-item" href="#/audit" data-nav="audit" id="navAudit" hidden>
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="3" y="2.5" width="10" height="11" rx="1.4" stroke="currentColor" stroke-width="1.35"/><path d="M5.5 6h5M5.5 8.5h5M5.5 11h3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+        <span>Log</span>
+      </a>
       <a class="nav-item" href="#/users" data-nav="users" id="navUsers" hidden>
-        Pengguna <span class="n" id="navPending">0</span>
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="6.2" cy="5.5" r="2.2" stroke="currentColor" stroke-width="1.35"/><path d="M2.5 12.8c.4-2 1.8-3 3.7-3s3.3 1 3.7 3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/><path d="M11 5.8c1 .3 1.7 1.1 1.7 2.2M13.5 12.8c-.2-1.2-.9-2.1-2-2.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+        <span>Pengguna</span><span class="n" id="navPending">0</span>
       </a>
     </nav>
 
@@ -49,6 +75,10 @@ export const APP_SHELL_HTML = `
       <input id="searchInput" type="search" placeholder="Cari pengirim atau subjek" aria-label="Cari pesan">
     </div>
     <button class="btn btn-quiet" id="refreshBtn">Muat ulang</button>
+    <button class="btn btn-quiet theme-icon-btn" id="quickThemeBtn" type="button" title="Ganti tema terang / gelap" aria-label="Ganti tema">
+      <svg class="ic-sun" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
+      <svg class="ic-moon" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13 9.7A5.3 5.3 0 0 1 6.3 3a5.3 5.3 0 1 0 6.7 6.7Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+    </button>
 
     <div class="acct" id="acctWrap">
       <button class="acct-btn" id="acctBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="acctMenu">
@@ -110,7 +140,10 @@ export const APP_SHELL_HTML = `
           <button class="btn" id="extendBtn" title="Perpanjang masa aktif alamat">Perpanjang</button>
           <button class="btn" id="copyBtn">Salin</button>
           <button class="btn" id="noteBtn" title="Catatan / label alamat">Label</button>
-          <button class="btn" id="openMatrixBtn" title="Buka &amp; kelola alamat ini di Account Matrix">⚡ Matrix</button>
+          <button class="btn" id="openMatrixBtn" title="Buka &amp; kelola alamat ini di Account Matrix">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.3"/><rect x="9" y="2" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.3"/><rect x="2" y="9" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.3"/><rect x="9" y="9" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.3"/></svg>
+            Matrix
+          </button>
           <button class="btn" id="qrBtn">QR</button>
           <button class="btn" id="exportBtn">Ekspor</button>
         </div>
@@ -300,26 +333,25 @@ export const APP_SHELL_HTML = `
     </section>
 
     <section id="matrixView" hidden>
-      <div class="panel">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:4px">
-          <h2 class="panel-title" style="margin:0">⚡ 1-Click Auto-Spawn &amp; Auto-Detected Vault</h2>
-          <span class="chip ok">Otomatis mendeteksi layanan dari setiap email masuk</span>
+      <div class="panel mx-composer">
+        <div class="mx-composer-head">
+          <h2 class="panel-title">Spawn Identitas</h2>
+          <span class="mx-composer-meta">Auto-detect dari email masuk · sandi acak 18-karakter</span>
         </div>
-        <p class="hint" style="margin:0 0 8px">Klik salah satu tombol layanan di bawah untuk langsung membuat email permanen + username + password 18-karakter dalam 1 klik (tanpa ketik manual), atau biarkan sistem mendeteksi otomatis saat ada email verifikasi masuk.</p>
 
         <div class="mx-presets" id="mxPresetBar">
-          <span class="mx-presets-lbl">1-Klik Instan:</span>
-          <button type="button" class="mx-preset-btn" data-mx-quick="Auto-Detect" data-mx-days="0" title="Buat email + password sekarang, nama layanan otomatis terdeteksi saat email pertama masuk">🔍 + Auto-Detect (Bebas)</button>
-          <button type="button" class="mx-preset-btn" data-mx-quick="Claude (Anthropic)" data-mx-days="0">⚡ + Claude</button>
-          <button type="button" class="mx-preset-btn" data-mx-quick="OpenAI" data-mx-days="0">⚡ + OpenAI</button>
-          <button type="button" class="mx-preset-btn" data-mx-quick="Cursor" data-mx-days="14">⚡ + Cursor (14d)</button>
-          <button type="button" class="mx-preset-btn" data-mx-quick="Mistral AI" data-mx-days="0">⚡ + Mistral AI</button>
-          <button type="button" class="mx-preset-btn" data-mx-quick="AWS" data-mx-days="0">⚡ + AWS</button>
-          <button type="button" class="mx-preset-btn" data-mx-quick="Qwen AI" data-mx-days="0">⚡ + Qwen AI</button>
-          <button type="button" class="mx-preset-btn" data-mx-quick="GitHub" data-mx-days="0">⚡ + GitHub</button>
-          <button type="button" class="mx-preset-btn" data-mx-quick="Steam" data-mx-days="0">⚡ + Steam</button>
-          <button type="button" class="mx-preset-btn" data-mx-quick="Vercel" data-mx-days="0">⚡ + Vercel</button>
-          <button type="button" class="mx-preset-btn" data-mx-quick="Supabase" data-mx-days="0">⚡ + Supabase</button>
+          <span class="mx-presets-lbl">Preset</span>
+          <button type="button" class="mx-preset-btn" data-mx-quick="Auto-Detect" data-mx-days="0" title="Buat email + sandi sekarang, nama layanan terdeteksi saat email pertama masuk">Auto-Detect</button>
+          <button type="button" class="mx-preset-btn" data-mx-quick="Claude (Anthropic)" data-mx-days="0">Claude</button>
+          <button type="button" class="mx-preset-btn" data-mx-quick="OpenAI" data-mx-days="0">OpenAI</button>
+          <button type="button" class="mx-preset-btn" data-mx-quick="Cursor" data-mx-days="14">Cursor · 14d</button>
+          <button type="button" class="mx-preset-btn" data-mx-quick="Mistral AI" data-mx-days="0">Mistral</button>
+          <button type="button" class="mx-preset-btn" data-mx-quick="AWS" data-mx-days="0">AWS</button>
+          <button type="button" class="mx-preset-btn" data-mx-quick="Qwen AI" data-mx-days="0">Qwen</button>
+          <button type="button" class="mx-preset-btn" data-mx-quick="GitHub" data-mx-days="0">GitHub</button>
+          <button type="button" class="mx-preset-btn" data-mx-quick="Steam" data-mx-days="0">Steam</button>
+          <button type="button" class="mx-preset-btn" data-mx-quick="Vercel" data-mx-days="0">Vercel</button>
+          <button type="button" class="mx-preset-btn" data-mx-quick="Supabase" data-mx-days="0">Supabase</button>
         </div>
 
         <div class="mx-grid-form mx-spawn-main">
@@ -332,13 +364,16 @@ export const APP_SHELL_HTML = `
             <option value="30">Trial 30 hari</option>
             <option value="90">Trial 90 hari</option>
           </select>
-          <input id="mxService" placeholder="Ketik judul sendiri / web baru (kosongkan = Auto-Detect)…" maxlength="60" autocomplete="off" aria-label="Layanan">
-          <button class="btn btn-primary" id="mxSpawnBtn" type="button">⚡ Spawn Akun</button>
+          <input id="mxService" placeholder="Nama layanan (kosong = Auto-Detect)" maxlength="60" autocomplete="off" aria-label="Layanan">
+          <button class="btn btn-primary" id="mxSpawnBtn" type="button">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            <span>Spawn Akun</span>
+          </button>
         </div>
 
         <details class="mx-adv">
-          <summary>⚙️ Opsi Kustom / Input Manual (Tag, Nama Email, Username, Password, 2FA TOTP, Catatan OPSEC)</summary>
-          <div class="mx-grid-form" style="margin-top:8px">
+          <summary>Opsi kustom (tag, email, sandi, 2FA, catatan)</summary>
+          <div class="mx-grid-form" style="margin-top:10px">
             <input id="mxTag" placeholder="Tag (mis. #Alt-01, #Trial)" maxlength="40" autocomplete="off" aria-label="Tag">
             <input id="mxLocal" placeholder="Nama email (kosong = acak natural)" maxlength="64" autocomplete="off" aria-label="Nama lokal email">
             <input id="mxUser" placeholder="Username (kosong = otomatis)" maxlength="80" autocomplete="off" aria-label="Username">
@@ -350,22 +385,41 @@ export const APP_SHELL_HTML = `
         <div class="auth-msg" id="mxSpawnMsg" hidden></div>
       </div>
 
-      <div class="searchaddr" style="margin-top:16px">
-        <input id="mxSearch" type="search" placeholder="Cari layanan, tag, email, username, atau catatan OPSEC…" aria-label="Cari di Matrix">
+      <div class="mx-toolbar">
+        <input id="mxSearch" class="mx-search" type="search" placeholder="Cari layanan, tag, email, atau catatan…" aria-label="Cari di Matrix">
         <div class="mx-filter-pills" id="mxFilterPills" role="group" aria-label="Filter status akun"></div>
-        <span style="flex:1 1 auto"></span>
-        <button class="btn" id="mxSyncBtn" type="button" style="height:34px" title="Pindai semua inbox &amp; email masuk untuk mendeteksi akun secara otomatis">⚡ Auto-Sync dari Inbox</button>
-        <button class="btn" id="mxRefreshAllBtn" type="button" style="height:34px">🔄 Refresh OTP</button>
-        <details class="rowmenu">
-          <summary class="btn" style="height:34px">📥 Export Vault</summary>
-          <div class="menu-pop">
-            <button type="button" class="menu-item" id="mxExportJson">Export JSON (Full Vault)</button>
-            <button type="button" class="menu-item" id="mxExportCsv">Export CSV (Bitwarden / KeePass)</button>
-          </div>
-        </details>
+        <div class="mx-toolbar-acts">
+          <button class="btn btn-sm" id="mxSyncBtn" type="button" title="Pindai semua inbox untuk mendeteksi akun secara otomatis">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 8a5.5 5.5 0 0 1 9.4-3.9M13.5 8a5.5 5.5 0 0 1-9.4 3.9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M12.2 2.2v2.4H9.8M3.8 13.8v-2.4h2.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>Sync Inbox</span>
+          </button>
+          <button class="btn btn-sm" id="mxRefreshAllBtn" type="button">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.4"/><path d="M8 5v3.2l2 1.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+            <span>Refresh OTP</span>
+          </button>
+          <details class="rowmenu">
+            <summary class="btn btn-sm">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5v7.5M5 7.5 8 10.5l3-3M3 13h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Export</span>
+            </summary>
+            <div class="menu-pop">
+              <button type="button" class="menu-item" id="mxExportJson">Export JSON (Full Vault)</button>
+              <button type="button" class="menu-item" id="mxExportCsv">Export CSV (Bitwarden / KeePass)</button>
+            </div>
+          </details>
+        </div>
       </div>
 
-      <div class="mx-list" id="matrixRows"></div>
+      <div class="mx-table-wrap">
+        <div class="mx-thead">
+          <span>Layanan</span>
+          <span>Identitas &amp; Kredensial</span>
+          <span>2FA TOTP</span>
+          <span style="text-align:right">Email OTP</span>
+          <span></span>
+        </div>
+        <div class="mx-list" id="matrixRows"></div>
+      </div>
     </section>
 
     <section id="accountView" hidden>

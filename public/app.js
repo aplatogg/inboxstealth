@@ -1457,7 +1457,7 @@ function render(){
     $("addrNoteChip").textContent = state.note || "";
     $("addrNoteChip").hidden = !hasAddr || !state.note;
   }
-  $("copyTop").disabled = !hasAddr;
+  $("copyTop").hidden = true;
   renderAddrSwitcher();
   tick(); renderTitle(); renderList(); renderEmptyRead();
 }
@@ -1472,9 +1472,11 @@ function tick(){
   const live = state.address && (left > 0 || state.pinned);
   const text = state.pinned ? "disimpan permanen" : (left > 0 ? fmtLeft(left) : "kedaluwarsa");
   if ($("ttlInline")) $("ttlInline").textContent = state.pinned ? "disimpan permanen" : (left > 0 ? "sisa " + text : "kedaluwarsa");
-  if ($("ttlK")) $("ttlK").textContent = state.pinned ? "Disimpan permanen" : (live ? "Alamat aktif" : (state.address ? "Alamat kedaluwarsa" : "Belum ada alamat aktif"));
-  if ($("ttlV")) $("ttlV").textContent = state.pinned ? "Permanen" : (left > 0
-    ? new Date(state.expires).toLocaleTimeString("id-ID", {hour:"2-digit", minute:"2-digit"}) : "—");
+  if ($("ttlK")) {
+    $("ttlK").textContent = state.address || "Belum ada alamat aktif";
+    $("ttlK").title = state.address || "";
+  }
+  if ($("ttlV")) $("ttlV").textContent = !state.address ? "—" : (state.pinned ? "Disimpan permanen" : (left > 0 ? "sisa " + fmtLeft(left) : "Kedaluwarsa"));
   if ($("addrDomain") && state.address) $("addrDomain").textContent = state.address.split("@")[1] || "—";
   if (state.view === "matrix") tickMatrixTotp();
 }
@@ -1858,7 +1860,7 @@ async function syncMatrixNow(){
     renderMatrix();
     renderTitle();
     if (j.added > 0) {
-      toast("⚡ " + j.added + " akun baru ditemukan otomatis dari inbox");
+      toast(j.added + " akun baru ditemukan otomatis dari inbox");
     } else {
       toast("Semua akun dari inbox sudah tersinkron (" + state.matrixList.length + " akun)");
     }
@@ -1876,11 +1878,10 @@ function mxStatusBadge(a){
     const left = a.expires_at - Date.now();
     remTxt = left > 0 ? " · sisa " + fmtLeft(left) : " · expired";
   }
-  let chip = `<span class="chip ok">🟢 Active${esc(remTxt)}</span>`;
-  if (st === "trial") chip = `<span class="chip wait">🟡 Trial${esc(remTxt)}</span>`;
-  else if (st === "cooldown") chip = `<span class="chip">🔵 Cooldown${esc(remTxt)}</span>`;
-  else if (st === "burned") chip = `<span class="chip no">🔴 Burned</span>`;
-  return `<button type="button" class="mx-st-btn" data-mx-cycle-st="${escAttr(a.id)}" title="Klik untuk mengganti status akun (Active → Trial → Cooldown → Burned)">${chip}</button>`;
+  const labels = { active: "Active", trial: "Trial", cooldown: "Cooldown", burned: "Burned" };
+  const label = labels[st] || "Active";
+  const txt = st === "burned" ? label : label + remTxt;
+  return `<button type="button" class="mx-st-btn" data-mx-cycle-st="${escAttr(a.id)}" title="Klik untuk mengganti status akun (Active -> Trial -> Cooldown -> Burned)"><span class="mx-st-chip is-${escAttr(st)}"><i class="st-dot"></i>${esc(txt)}</span></button>`;
 }
 
 function renderMatrixFilterPills(all){
@@ -1893,15 +1894,15 @@ function renderMatrixFilterPills(all){
   const cooCnt = all.filter((a) => a.status === "cooldown").length;
   const burCnt = all.filter((a) => a.status === "burned").length;
   const items = [
-    ["all", `Semua (${all.length})`],
-    ["otp", `🔑 Ada OTP (${otpCnt})`],
-    ["active", `🟢 Active (${actCnt})`],
-    ["trial", `🟡 Trial (${triCnt})`],
-    ["cooldown", `🔵 Cooldown (${cooCnt})`],
-    ["burned", `🔴 Burned (${burCnt})`],
+    ["all", "Semua", all.length, ""],
+    ["otp", "Ada OTP", otpCnt, "otp"],
+    ["active", "Active", actCnt, "active"],
+    ["trial", "Trial", triCnt, "trial"],
+    ["cooldown", "Cooldown", cooCnt, "cooldown"],
+    ["burned", "Burned", burCnt, "burned"],
   ];
-  bar.innerHTML = items.map(([val, lbl]) =>
-    `<button type="button" class="mx-fpill" data-mx-filter="${escAttr(val)}" aria-pressed="${cur === val}">${esc(lbl)}</button>`
+  bar.innerHTML = items.map(([val, lbl, cnt, dot]) =>
+    `<button type="button" class="mx-fpill" data-mx-filter="${escAttr(val)}" aria-pressed="${cur === val}">${dot ? `<i class="st-dot is-${dot}"></i>` : ""}${esc(lbl)} <span class="n">${cnt}</span></button>`
   ).join("");
   bar.querySelectorAll("[data-mx-filter]").forEach((btn) =>
     btn.addEventListener("click", () => {
@@ -1925,11 +1926,15 @@ function renderMatrix(){
     return hay.includes(q);
   });
   if (!rows.length) {
-    wrap.innerHTML = '<div class="empty-box" style="margin:12px">' +
-      (q || sf !== "all" ? "Tidak ada akun yang cocok dengan filter." : "Belum ada akun di Account Matrix. Klik tombol 1-Klik Instan di atas untuk membuat identitas baru.") +
+    wrap.innerHTML = '<div class="empty-box" style="margin:16px">' +
+      (q || sf !== "all" ? "Tidak ada akun yang cocok dengan filter." : "Belum ada akun di Account Matrix. Pilih preset atau klik Spawn Akun di atas.") +
       "</div>";
     return;
   }
+  const icRefresh = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 8a5.5 5.5 0 0 1 9.4-3.9M13.5 8a5.5 5.5 0 0 1-9.4 3.9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M12.2 2.2v2.4H9.8M3.8 13.8v-2.4h2.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const icKey = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="5.5" cy="8" r="2.8" stroke="currentColor" stroke-width="1.4"/><path d="M8.3 8H14M12 8v2.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
+  const icUser = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="5.5" r="2.3" stroke="currentColor" stroke-width="1.35"/><path d="M3.5 13c.6-2.2 2.1-3.3 4.5-3.3s3.9 1.1 4.5 3.3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>';
+  const icLink = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6.5 9.5 9.5 6.5M6 4.5H4.5a3 3 0 0 0 0 6H6M10 4.5h1.5a3 3 0 0 1 0 6H10" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>';
   wrap.innerHTML = rows.map((a) => {
     const totpFmt = a.totp_code ? (a.totp_code.slice(0, 3) + " " + a.totp_code.slice(3)) : "—";
     const totpCell = a.totp_secret
@@ -1941,19 +1946,19 @@ function renderMatrix(){
 
     let otpCellHtml = "";
     if (a.email_otp) {
-      otpCellHtml += `<button type="button" class="mx-otp-pill" data-mx-copy-val="${escAttr(a.email_otp)}" data-mx-copy-lbl="Kode OTP Email" title="Klik untuk salin OTP dari: ${escAttr(a.latest_subject || "")}">🔑 ${esc(a.email_otp)}</button>`;
+      otpCellHtml += `<button type="button" class="mx-otp-pill" data-mx-copy-val="${escAttr(a.email_otp)}" data-mx-copy-lbl="Kode OTP Email" title="Klik untuk salin OTP dari: ${escAttr(a.latest_subject || "")}">${icKey} ${esc(a.email_otp)}</button>`;
     }
     if (a.magic_link) {
-      otpCellHtml += `<a class="mx-link-pill" href="${escAttr(a.magic_link)}" target="_blank" rel="noopener noreferrer" title="Buka link verifikasi dari: ${escAttr(a.latest_subject || "")}">🔗 Link</a>`;
+      otpCellHtml += `<a class="mx-link-pill" href="${escAttr(a.magic_link)}" target="_blank" rel="noopener noreferrer" title="Buka link verifikasi dari: ${escAttr(a.latest_subject || "")}">${icLink} Link</a>`;
     }
     if (!a.email_otp && !a.magic_link) {
-      otpCellHtml += `<span class="hint" style="font-size:11.5px">${a.message_count ? (a.message_count + " email") : "Belum ada OTP"}</span>`;
+      otpCellHtml += `<span class="mx-otp-empty">${a.message_count ? (a.message_count + " email") : "Belum ada OTP"}</span>`;
     }
-    otpCellHtml += `<button type="button" class="mx-pull-btn" data-mx-pull="${escAttr(a.id)}" title="Tarik OTP &amp; cek email terbaru dari menyurat.me">🔄</button>`;
+    otpCellHtml += `<button type="button" class="mx-pull-btn" data-mx-pull="${escAttr(a.id)}" title="Tarik OTP &amp; cek email terbaru" aria-label="Tarik OTP">${icRefresh}</button>`;
 
     const pwBtnHtml = a.password
-      ? `<button type="button" class="mx-mini-btn" data-mx-copy-val="${escAttr(a.password)}" data-mx-copy-lbl="Password" title="Klik untuk salin password">🔑 Sandi</button>`
-      : `<button type="button" class="mx-mini-btn" data-mx-gen-pw="${escAttr(a.id)}" title="Generate &amp; salin password kuat 18-karakter dalam 1 klik">⚡ +Sandi</button>`;
+      ? `<button type="button" class="mx-mini-btn" data-mx-copy-val="${escAttr(a.password)}" data-mx-copy-lbl="Password" title="Klik untuk salin password">${icKey} Sandi</button>`
+      : `<button type="button" class="mx-mini-btn" data-mx-gen-pw="${escAttr(a.id)}" title="Generate &amp; salin password kuat 18-karakter">+ Sandi</button>`;
 
     return `<div class="mx-row" data-mx-id="${escAttr(a.id)}">
       <div class="mx-svc">
@@ -1962,18 +1967,18 @@ function renderMatrix(){
           ${a.tag ? `<span class="chip note-chip">${esc(a.tag)}</span>` : ""}
         </div>
         <div>${mxStatusBadge(a)}</div>
-        ${a.opsec_note ? `<div class="mx-opsec" title="${escAttr(a.opsec_note)}">🛡 ${esc(a.opsec_note)}</div>` : ""}
+        ${a.opsec_note ? `<div class="mx-opsec" title="${escAttr(a.opsec_note)}">${esc(a.opsec_note)}</div>` : ""}
       </div>
 
       <div class="mx-id">
         <div class="mx-addr-line">
           <button type="button" class="mx-copy-addr" data-mx-copy-val="${escAttr(a.address)}" data-mx-copy-lbl="Email" title="Klik untuk salin email">${esc(a.address)}</button>
-          <button type="button" class="mx-mini-btn" data-mx-open-inbox="${escAttr(a.address)}" title="Buka inbox email ini">↗ Inbox (${a.message_count || 0})</button>
+          <button type="button" class="mx-mini-btn" data-mx-open-inbox="${escAttr(a.address)}" title="Buka inbox email ini">Inbox (${a.message_count || 0})</button>
         </div>
         <div class="mx-cred-line">
-          ${a.username ? `<button type="button" class="mx-mini-btn" data-mx-copy-val="${escAttr(a.username)}" data-mx-copy-lbl="Username" title="Klik untuk salin username">👤 ${esc(a.username)}</button>` : ""}
+          ${a.username ? `<button type="button" class="mx-mini-btn" data-mx-copy-val="${escAttr(a.username)}" data-mx-copy-lbl="Username" title="Klik untuk salin username">${icUser} ${esc(a.username)}</button>` : ""}
           ${pwBtnHtml}
-          ${a.api_key ? `<button type="button" class="mx-mini-btn" data-mx-copy-val="${escAttr(a.api_key)}" data-mx-copy-lbl="API Key" title="Klik untuk salin API Key / Token">⚡ API Key</button>` : ""}
+          ${a.api_key ? `<button type="button" class="mx-mini-btn" data-mx-copy-val="${escAttr(a.api_key)}" data-mx-copy-lbl="API Key" title="Klik untuk salin API Key / Token">API Key</button>` : ""}
         </div>
       </div>
 
@@ -3257,6 +3262,11 @@ function bindAppShellEvents(){
     } catch (e){ toast("Gagal: " + e.message, true); }
   });
   on("acctTheme", "click", () => {
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    toast(next === "dark" ? "Mode gelap aktif" : "Mode terang aktif");
+  });
+  on("quickThemeBtn", "click", () => {
     const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
     setTheme(next);
     toast(next === "dark" ? "Mode gelap aktif" : "Mode terang aktif");
