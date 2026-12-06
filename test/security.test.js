@@ -18,6 +18,7 @@ import worker, {
   encryptVaultField,
   decryptVaultField,
   extractOtpServer,
+  detectServiceFromEmail,
   ensureInbox,
   inboxRowOrRestoreFromMatrix,
 } from "../src/index.js";
@@ -695,5 +696,15 @@ describe("6. Hardening Regressions (Atomic hitRate, CSP Hash Key, Schema Complet
     expect(whSrc).toContain('if (!isVaultConfigured(env)) return json({ error: "vault_unconfigured" }, 503);');
     expect(whSrc).not.toContain("(await encryptVaultField(env, secret)) || secret");
     expect(whSrc).toContain("if (!whHost || ownDom || !(await resolveAndValidateWebhookHost(h.url)))");
+  });
+
+  it("strips HTML payloads in detectServiceFromEmail and revokes API keys on password change", () => {
+    const svc = detectServiceFromEmail("alert@example.com", "<img src=x onerror=alert(1)>", "Verify");
+    expect(svc).toBe("Example");
+    expect(svc).not.toMatch(/[<>"'&`]|onerror/i);
+
+    const authSrc = fs.readFileSync(path.resolve("src/routes/auth.js"), "utf8");
+    const pwSection = authSrc.slice(authSrc.indexOf('p === "/api/auth/password"'));
+    expect(pwSection).toContain("UPDATE api_keys SET revoked_at = ?2 WHERE user_id = ?1 AND revoked_at IS NULL");
   });
 });

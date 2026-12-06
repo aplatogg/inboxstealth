@@ -320,6 +320,7 @@ export async function handleAuth(request, env, url) {
       env.DB.prepare(`UPDATE users SET pass_hash = ?2 WHERE id = ?1`).bind(me.id, await hashPassword(next)),
       env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?1`).bind(me.id),
       env.DB.prepare(`DELETE FROM login_tickets WHERE user_id = ?1`).bind(me.id),
+      env.DB.prepare(`UPDATE api_keys SET revoked_at = ?2 WHERE user_id = ?1 AND revoked_at IS NULL`).bind(me.id, now()),
     ]);
     await audit(env, me, "password.change", me.email, null, request);
     return json({ ok: true }, 200, { "set-cookie": sessionCookie(await createSession(env, me.id, request)) });

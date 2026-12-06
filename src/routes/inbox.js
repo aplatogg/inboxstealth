@@ -306,13 +306,17 @@ export function detectServiceFromEmail(fromAddr, fromName, subject) {
   for (const r of MATRIX_SERVICE_RULES) {
     if (r.re.test(combined)) return r.name;
   }
+  const cleanText = (s) => String(s || "").replace(/<[^>]*>/g, "").replace(/[<>"'&`]/g, "").replace(/\s+/g, " ").trim();
   if (name) {
-    const fromMatch = name.match(/\bfrom\s+([A-Za-z0-9 ._-]{2,36})$/i);
-    if (fromMatch) return fromMatch[1].trim();
-    const cleaned = name
-      .replace(/\b(customer\s+service|support|team|auth|notifications?|no-?reply|security|account|verify|mail)\b/gi, "")
-      .replace(/\s+/g, " ")
-      .trim();
+    const safeName = cleanText(name);
+    const fromMatch = safeName.match(/\bfrom\s+([A-Za-z0-9 ._-]{2,36})$/i);
+    if (fromMatch) {
+      const m = cleanText(fromMatch[1]);
+      if (m.length >= 2) return m;
+    }
+    const cleaned = cleanText(
+      safeName.replace(/\b(customer\s+service|support|team|auth|notifications?|no-?reply|security|account|verify|mail)\b/gi, "")
+    );
     if (cleaned.length >= 2 && cleaned.length <= 32 && !/^[A-Z][a-z]+\s+[A-Z][a-z]+$/.test(cleaned)) {
       return cleaned;
     }
@@ -321,7 +325,7 @@ export function detectServiceFromEmail(fromAddr, fromName, subject) {
     const host = addr.split("@")[1]
       .replace(/^(mail|email|emails|notifications?|updates?|tm|auth|account|service|login|signin|app|txn-email|email\d+)\./gi, "")
       .replace(/^(mail|app|account)\./gi, "");
-    const base = host.split(".")[0] || "";
+    const base = cleanText(host.split(".")[0] || "");
     if (base.length >= 2) {
       return base.charAt(0).toUpperCase() + base.slice(1);
     }
