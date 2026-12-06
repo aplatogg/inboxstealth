@@ -18,6 +18,8 @@ import worker, {
   encryptVaultField,
   decryptVaultField,
   extractOtpServer,
+  ensureInbox,
+  inboxRowOrRestoreFromMatrix,
 } from "../src/index.js";
 import { parseEmail } from "../src/mime.js";
 import { hashPassword, sha256Hex } from "../src/auth.js";
@@ -495,5 +497,104 @@ describe("6. Hardening Regressions (Atomic hitRate, CSP Hash Key, Schema Complet
     expect(inboxSrc).toContain("JOIN inboxes i ON i.address = m.inbox");
     expect(inboxSrc).toContain("WHERE m.inbox = ?1 AND i.user_id = ?2");
     expect(utilsSrc).toContain("UPDATE matrix_accounts SET status = 'archived', updated_at = ?3 WHERE address = ?1 AND user_id != ?2 AND status != 'archived'");
+  });
+
+  it("enforces permanent address tombstones in ensureInbox (prevents expired address takeover)", async () => {
+    const expiredBox = {
+      address: "alice@moffe.eu.cc",
+      domain: "moffe.eu.cc",
+      user_id: "user-a",
+      created_at: Date.now() - 86400_000 * 14,
+      expires_at: Date.now() - 1000,
+      pinned: 0,
+      note: "Old owner note",
+    };
+    const queries = [];
+    const mockEnv = {
+      INBOX_TTL_SECONDS: "604800",
+      DB: {
+        prepare(sql) {
+          return {
+            bind(...args) {
+              return {
+                async first() {
+                  queries.push({ sql, args });
+                  if (sql.includes("FROM inboxes WHERE address")) return { ...expiredBox };
+                  return null;
+                },
+                async all() {
+                  queries.push({ sql, args });
+                  return { results: [] };
+                },
+                async run() {
+                  queries.push({ sql, args });
+                  return { meta: { changes: 1 } };
+                },
+              };
+            },
+          };
+        },
+        async batch(stmts) {
+          for (const s of stmts) await s.run();
+          return [];
+        },
+      },
+    };
+
+    const takeover = await ensureInbox(mockEnv, "alice@moffe.eu.cc", "moffe.eu.cc", "user-b");
+    expect(takeover).toEqual({ conflict: true, address: "alice@moffe.eu.cc", domain: "moffe.eu.cc" });
+    expect(queries.some((q) => q.sql.includes("UPDATE inboxes"))).toBe(false);
+
+    const ownerRenew = await ensureInbox(mockEnv, "alice@moffe.eu.cc", "moffe.eu.cc", "user-a");
+    expect(ownerRenew.conflict).toBeUndefined();
+    expect(ownerRenew.address).toBe("alice@moffe.eu.cc");
+    expect(queries.some((q) => q.sql.includes("UPDATE inboxes SET last_seen"))).toBe(true);
+  });
+
+  it("blocks unauthorized users from auto-restoring or pinning another user's expired inbox via Matrix", async () => {
+    const writes = [];
+    const mockEnv = {
+      DB: {
+        prepare(sql) {
+          return {
+            bind(...args) {
+              return {
+                async first() {
+                  if (sql.includes("FROM inboxes WHERE address")) {
+                    return {
+                      address: "alice@moffe.eu.cc",
+                      domain: "moffe.eu.cc",
+                      user_id: "user-a",
+                      expires_at: Date.now() - 5000,
+                      pinned: 0,
+                    };
+                  }
+                  if (sql.includes("FROM matrix_accounts")) {
+                    return { user_id: "user-a", service: "Claude", tag: "#VIP" };
+                  }
+                  return null;
+                },
+                async run() {
+                  writes.push({ sql, args });
+                  return { meta: { changes: 1 } };
+                },
+              };
+            },
+          };
+        },
+      },
+    };
+
+    const res = await inboxRowOrRestoreFromMatrix(mockEnv, "alice@moffe.eu.cc", { id: "user-b", role: "member" });
+    expect(res.user_id).toBe("user-a");
+    expect(writes.length).toBe(0);
+  });
+
+  it("enforces fail-closed 2FA TOTP setup and owner-scoped SSE single-inbox polling", () => {
+    const authSrc = fs.readFileSync(path.resolve("src/routes/auth.js"), "utf8");
+    const inboxSrc = fs.readFileSync(path.resolve("src/routes/inbox.js"), "utf8");
+    expect(authSrc).toContain('if (!isVaultConfigured(env)) return json({ error: "vault_unconfigured" }, 503);');
+    expect(authSrc).not.toContain("(await encryptVaultField(env, secret)) || secret");
+    expect(inboxSrc).toContain("WHERE m.inbox = ?1 AND i.user_id = ?2 ORDER BY m.received_at DESC LIMIT 200");
   });
 });

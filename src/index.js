@@ -11,13 +11,15 @@ import { handleScheduled } from "./cron.js";
 import {
   now, json, corsFor, isValidCsrfRequest, currentUser,
   cspForHtml, harden, hitRate, hitLogin, failLogin, clearLogin, safeAttachmentMime,
-  canSee, isVaultConfigured, encryptVaultField, decryptVaultField
+  canSee, isVaultConfigured, encryptVaultField, decryptVaultField,
+  ensureInbox, inboxRowOrRestoreFromMatrix
 } from "./utils.js";
 
 export {
   isValidCsrfRequest, isSafeWebhookUrl, isSafePublicIpv6, resolveAndValidateWebhookHost, safeAttachmentMime,
   cspForHtml, hitRate, hitLogin, failLogin, clearLogin, canSee, isVaultConfigured, encryptVaultField, decryptVaultField,
-  extractOtpServer, extractMagicLinkServer, detectServiceFromEmail, ingest
+  extractOtpServer, extractMagicLinkServer, detectServiceFromEmail, ingest,
+  ensureInbox, inboxRowOrRestoreFromMatrix
 };
 
 async function handleApi(request, env, url, user) {

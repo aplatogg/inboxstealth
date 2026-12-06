@@ -20,7 +20,7 @@ export async function handleEvents(request, env, url, user) {
   const isAll = address === "__all__";
   let box = null;
   if (!isAll) {
-    box = await inboxRowOrRestoreFromMatrix(env, address);
+    box = await inboxRowOrRestoreFromMatrix(env, address, user);
     if (!box) return json({ error: "not_found" }, 404);
     if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
   }
@@ -43,6 +43,7 @@ export async function handleEvents(request, env, url, user) {
       send({ type: "open", address });
 
       const isPinned = box && box.pinned === 1;
+      const boxOwnerId = box ? box.user_id : null;
       let prevSig = "";
       const timer = setInterval(async () => {
         ticks++;
@@ -59,6 +60,17 @@ export async function handleEvents(request, env, url, user) {
                   AND (m.expires_at > ?2 OR i.pinned = 1)
                 ORDER BY m.received_at DESC LIMIT 300`
             ).bind(user.id, t);
+          } else if (boxOwnerId) {
+            stmt = isPinned
+              ? env.DB.prepare(
+                  `SELECT m.id, m.received_at FROM messages m JOIN inboxes i ON i.address = m.inbox
+                    WHERE m.inbox = ?1 AND i.user_id = ?2 ORDER BY m.received_at DESC LIMIT 200`
+                ).bind(address, boxOwnerId)
+              : env.DB.prepare(
+                  `SELECT m.id, m.received_at FROM messages m JOIN inboxes i ON i.address = m.inbox
+                    WHERE m.inbox = ?1 AND i.user_id = ?2 AND (m.expires_at > ?3 OR i.pinned = 1)
+                    ORDER BY m.received_at DESC LIMIT 200`
+                ).bind(address, boxOwnerId, Date.now());
           } else {
             stmt = isPinned
               ? env.DB.prepare(`SELECT id, received_at FROM messages WHERE inbox = ?1 ORDER BY received_at DESC LIMIT 200`).bind(address)
@@ -1172,7 +1184,7 @@ export async function handleInboxRoutes(request, env, url, user) {
   const mExport = p.match(/^\/api\/inbox\/([^/]+)\/export$/);
   if (mExport && method === "GET") {
     const address = decodeURIComponent(mExport[1]).toLowerCase();
-    const box = await inboxRowOrRestoreFromMatrix(env, address);
+    const box = await inboxRowOrRestoreFromMatrix(env, address, user);
     if (!box) return json({ error: "not_found" }, 404);
     if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
     const fmt = (url.searchParams.get("format") || "json").toLowerCase();
@@ -1230,7 +1242,7 @@ export async function handleInboxRoutes(request, env, url, user) {
   const mInbox = p.match(/^\/api\/inbox\/([^/]+)$/);
   if (mInbox && method === "GET") {
     const address = decodeURIComponent(mInbox[1]).toLowerCase();
-    const box = await inboxRowOrRestoreFromMatrix(env, address);
+    const box = await inboxRowOrRestoreFromMatrix(env, address, user);
     if (!box) return json({ error: "not_found" }, 404);
     if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
     return json({ address, domain: box.domain, expires_at: box.expires_at, pinned: box.pinned, note: box.note || null, messages: await listMessages(env, address) });
@@ -1267,7 +1279,7 @@ export async function handleInboxRoutes(request, env, url, user) {
 
   if (mInbox && method === "PATCH") {
     const address = decodeURIComponent(mInbox[1]).toLowerCase();
-    const box = await inboxRowOrRestoreFromMatrix(env, address);
+    const box = await inboxRowOrRestoreFromMatrix(env, address, user);
     if (!box) return json({ error: "not_found" }, 404);
     // Prinsip Owner = Dewa: Admin tidak boleh mengubah label, pin, atau TTL inbox milik Owner/Admin lain
     if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
@@ -1342,7 +1354,7 @@ export async function handleInboxRoutes(request, env, url, user) {
   if (mMsg) {
     const address = decodeURIComponent(mMsg[1]).toLowerCase();
     const id = decodeURIComponent(mMsg[2]);
-    const box = await inboxRowOrRestoreFromMatrix(env, address);
+    const box = await inboxRowOrRestoreFromMatrix(env, address, user);
     if (!box) return json({ error: "not_found" }, 404);
     if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
 
@@ -1374,7 +1386,7 @@ export async function handleInboxRoutes(request, env, url, user) {
     if (!store(env)) return json({ error: "storage_unavailable" }, 503);
     const address = decodeURIComponent(mEml[1]).toLowerCase();
     const id = decodeURIComponent(mEml[2]);
-    const box = await inboxRowOrRestoreFromMatrix(env, address);
+    const box = await inboxRowOrRestoreFromMatrix(env, address, user);
     if (!box) return json({ error: "not_found" }, 404);
     if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
     const msg = await getMessage(env, address, id);
@@ -1397,7 +1409,7 @@ export async function handleInboxRoutes(request, env, url, user) {
     const address = decodeURIComponent(mAtt[1]).toLowerCase();
     const messageId = decodeURIComponent(mAtt[2]);
     const attId = decodeURIComponent(mAtt[3]);
-    const box = await inboxRowOrRestoreFromMatrix(env, address);
+    const box = await inboxRowOrRestoreFromMatrix(env, address, user);
     if (!box) return json({ error: "not_found" }, 404);
     if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
     const att = await env.DB.prepare(

@@ -450,8 +450,7 @@ export async function ensureInbox(env, address, domain, userId = null, ttlSec = 
   const cleanNote = note ? String(note).trim().slice(0, 120) : null;
   const existing = await inboxRow(env, address);
   if (existing) {
-    const active = existing.expires_at > t || existing.pinned === 1;
-    if (active && existing.user_id !== userId) {
+    if (existing.user_id && existing.user_id !== userId) {
       return { conflict: true, address, domain };
     }
     if (existing.user_id && existing.user_id === userId) {
@@ -480,7 +479,7 @@ export async function ensureInbox(env, address, domain, userId = null, ttlSec = 
   return { address, domain, created_at: t, expires_at: exp, note: cleanNote };
 }
 
-export async function inboxRowOrRestoreFromMatrix(env, address) {
+export async function inboxRowOrRestoreFromMatrix(env, address, actingUser = null) {
   let box = await inboxRow(env, address);
   const t = now();
   if (box && (box.expires_at > t || box.pinned === 1)) return box;
@@ -489,6 +488,7 @@ export async function inboxRowOrRestoreFromMatrix(env, address) {
       `SELECT user_id, service, tag FROM matrix_accounts WHERE address = ?1 AND status != 'archived' ORDER BY updated_at DESC LIMIT 1`
     ).bind(address).first();
     if (!mx || !mx.user_id) return box;
+    if (actingUser && mx.user_id !== actingUser.id) return box;
     const domain = address.split("@")[1] || "";
     const u = await env.DB.prepare(`SELECT role FROM users WHERE id = ?1`).bind(mx.user_id).first();
     const role = u ? u.role : "member";

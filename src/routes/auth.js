@@ -7,7 +7,7 @@ import { newSecret, verifyTotp, otpauthUri, recoveryCodes } from "../totp.js";
 import {
   now, isStaff, json, normalizeEmail, EMAIL_RE, ipOf,
   verifyTurnstile, hitRate, audit, currentUser, hitLogin, failLogin, clearLogin,
-  encryptVaultField, decryptVaultField
+  encryptVaultField, decryptVaultField, isVaultConfigured
 } from "../utils.js";
 
 export async function handleAuth(request, env, url) {
@@ -123,8 +123,10 @@ export async function handleAuth(request, env, url) {
     if (me.authType !== "session") return json({ error: "session_required" }, 403);
     const rl = await hitRate(env, "2fa-set|" + me.id, 10, 15 * 60_000);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
+    if (!isVaultConfigured(env)) return json({ error: "vault_unconfigured" }, 503);
     const secret = newSecret();
-    const storedSecret = (await encryptVaultField(env, secret)) || secret;
+    const storedSecret = await encryptVaultField(env, secret);
+    if (!storedSecret) return json({ error: "vault_unconfigured" }, 503);
     await env.DB.prepare(`UPDATE users SET totp_secret = ?2, totp_enabled = 0 WHERE id = ?1`)
       .bind(me.id, storedSecret).run();
     await audit(env, me, "2fa.setup", me.email, null, request);
