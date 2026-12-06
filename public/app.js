@@ -8,7 +8,7 @@ const store = {
   get pinned(){ return localStorage.getItem("menyurat.pinned") === "1" },
   set pinned(v){ v ? localStorage.setItem("menyurat.pinned", "1") : localStorage.removeItem("menyurat.pinned") },
   get read(){ try { return new Set(JSON.parse(localStorage.getItem("menyurat.read") || "[]")) } catch { return new Set() } },
-  set read(s){ localStorage.setItem("menyurat.read", JSON.stringify([...s])) },
+  set read(s){ localStorage.setItem("menyurat.read", JSON.stringify([...s].slice(-2000))) },
   get domain(){ return localStorage.getItem("menyurat.domain") || "" },
   set domain(v){ v ? localStorage.setItem("menyurat.domain", v) : localStorage.removeItem("menyurat.domain") }
 };
@@ -673,9 +673,9 @@ async function createInbox(local, domain, ttlSec, note, region){
     }
     state.address = j.address; state.expires = j.expires_at; state.pinned = !!j.pinned; state.note = j.note || null;
     state.persona = j.persona || null;
-    state.messages = []; state.selected = null; state.read = new Set(); state.seen = null; state.seenReady = false;
+    state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
     store.address = j.address; store.expires = j.expires_at; store.pinned = state.pinned;
-    store.domain = j.domain || domain; store.read = state.read;
+    store.domain = j.domain || domain;
     render(); loadInbox(); connectSSE(); loadAddresses(); loadMatrix({ silent: true });
     toast("Alamat dibuat: " + j.address);
   } catch (e){
@@ -728,8 +728,7 @@ async function loadInbox(){
     if (e.status === 404 || e.status === 403 || e.code === "inbox_not_found" || e.code === "forbidden"){
       state.address = ""; store.address = ""; state.note = null; state.pinned = false; store.pinned = false;
       state.expires = 0; store.expires = 0;
-      state.messages = []; state.selected = null; state.read = new Set(); state.seen = null; state.seenReady = false;
-      store.read = state.read;
+      state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
       if (evtSource) { try { evtSource.close(); } catch {} evtSource = null; }
       render();
     }
@@ -1610,6 +1609,7 @@ function route(){
   if (ta) ta.hidden = state.view !== "inbox";
 
   if (state.view === "all") {
+    state.allAddrFilter = "";
     loadAllInbox();
     connectAllSSE();
   } else {
@@ -1674,8 +1674,8 @@ function renderAddrSwitcher(){
       state.expires = item.expires_at || 0;
       state.pinned = !!item.pinned;
       state.note = item.note || null;
-      state.messages = []; state.selected = null; state.read = new Set(); state.seen = null; state.seenReady = false;
-      store.address = state.address; store.expires = state.expires; store.pinned = state.pinned; store.read = state.read;
+      state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
+      store.address = state.address; store.expires = state.expires; store.pinned = state.pinned;
       render(); loadInbox(); connectSSE();
       toast("Beralih ke: " + targetAddr);
     });
@@ -1766,8 +1766,8 @@ function renderAddresses(){
       state.expires = item.expires_at || 0;
       state.pinned = !!item.pinned;
       state.note = item.note || null;
-      state.messages = []; state.selected = null; state.read = new Set(); state.seen = null; state.seenReady = false;
-      store.address = state.address; store.expires = state.expires; store.pinned = state.pinned; store.read = state.read;
+      state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
+      store.address = state.address; store.expires = state.expires; store.pinned = state.pinned;
       location.hash = "#/inbox";
       render(); loadInbox(); connectSSE();
     }));
@@ -2122,7 +2122,7 @@ function renderMatrix(){
       state.expires = item.expires_at || (Date.now() + 14 * 86400_000);
       state.pinned  = item.pinned !== undefined ? !!item.pinned : true;
       state.note    = item.note || null;
-      state.messages = []; state.selected = null; state.read = new Set(); state.seen = null; state.seenReady = false;
+      state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
       store.address = state.address; store.expires = state.expires; store.pinned = state.pinned;
       location.hash = "#/inbox";
       render(); loadInbox(); connectSSE();
@@ -2278,7 +2278,7 @@ async function spawnMatrixAccount(presetService, presetDays){
     state.expires = Date.now() + 14 * 86400_000;
     state.pinned  = true;
     state.note    = acc.tag ? `${acc.service} (${acc.tag})` : acc.service;
-    state.messages = []; state.selected = null; state.read = new Set(); state.seen = null; state.seenReady = false;
+    state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
     store.address = state.address; store.expires = state.expires; store.pinned = state.pinned;
     render();
     connectSSE();
@@ -2457,8 +2457,8 @@ async function openUserInbox(user){
         state.address = b.dataset.peekBox;
         state.expires = Number(b.dataset.exp) || 0;
         state.pinned = b.dataset.pinned === "1";
-        state.messages = []; state.selected = null; state.read = new Set(); state.seen = null; state.seenReady = false;
-        store.address = state.address; store.expires = state.expires; store.pinned = state.pinned; store.read = state.read;
+        state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
+        store.address = state.address; store.expires = state.expires; store.pinned = state.pinned;
         dlg.close();
         location.hash = "#/inbox";
         render(); loadInbox(); connectSSE();
@@ -3727,10 +3727,10 @@ function bindAppShellEvents(){
     if (!confirm("Kosongkan semua (" + state.messages.length + ") pesan di " + state.address + "? Alamat inbox tetap aktif.")) return;
     try {
       await api("/api/inbox/" + encodeURIComponent(state.address) + "/messages", { method: "DELETE" });
+      for (const m of state.messages) state.read.delete(m.id);
+      store.read = state.read;
       state.messages = [];
       state.selected = null;
-      state.read = new Set();
-      store.read = state.read;
       renderList(); renderTitle(); renderEmptyRead();
       loadAddresses();
       loadMatrix({ silent: true });

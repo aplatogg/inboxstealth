@@ -341,7 +341,7 @@
   .inbox{
     margin-top:16px;display:grid;grid-template-columns:minmax(310px,380px) minmax(0,1fr);gap:0;
     border:1px solid var(--border);border-radius:var(--radius-card);background:var(--surface);
-    min-height:calc(100dvh - 236px);overflow:hidden;align-items:stretch;
+    height:calc(100dvh - 220px);min-height:460px;overflow:hidden;align-items:stretch;
   }
   #inboxView,#allInboxView{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
   #inboxBody,#allInboxBody{flex:1 1 auto}
@@ -352,8 +352,8 @@
   .all-to-line{grid-column:1 / -1;display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;margin:2px 0}
   .all-to-chip{display:inline-flex;align-items:center;gap:4px;max-width:100%;height:20px;padding:0 7px;border-radius:999px;background:var(--active);color:var(--accent);font-family:var(--mono);font-size:11px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .all-note-chip{display:inline-flex;align-items:center;height:20px;padding:0 6px;border-radius:999px;background:var(--raised);border:1px solid var(--border);color:var(--muted);font-size:10.5px;white-space:nowrap;max-width:160px;overflow:hidden;text-overflow:ellipsis}
-  .list-col{min-width:0;border-right:1px solid var(--border);background:var(--raised);display:flex;flex-direction:column}
-  .list-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;overflow:hidden;border-bottom:1px solid var(--border);padding:6px 12px;background:var(--surface)}
+  .list-col{min-width:0;min-height:0;overflow:hidden;border-right:1px solid var(--border);background:var(--raised);display:flex;flex-direction:column}
+  .list-toolbar{display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap;overflow:visible;border-bottom:1px solid var(--border);padding:8px 12px;background:var(--surface);flex:none}
   .list-toolbar .btn-sm{height:24px;padding:0 8px;font-size:11.5px;flex:none}
   .list-toolbar .list-ic-btn{width:26px;height:26px;padding:0;justify-content:center;color:var(--muted)}
   .list-toolbar .list-ic-btn:hover{color:var(--text)}
@@ -366,10 +366,10 @@
   .sess-main{min-width:0;flex:1}
   .sess-ua{font-size:13px;font-weight:500;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .sess-meta{font-size:11.5px;color:var(--muted);margin-top:2px;font-family:var(--mono)}
-  .tab{border:0;background:none;padding:7px 2px 8px;margin-bottom:-7px;font-size:12.5px;color:var(--muted);border-bottom:2px solid transparent;white-space:nowrap;flex:none}
+  .tab{border:0;background:none;padding:4px 2px 5px;font-size:12.5px;color:var(--muted);border-bottom:2px solid transparent;white-space:nowrap;flex:none}
   .tab[aria-selected="true"]{color:var(--text);border-bottom-color:var(--accent);font-weight:600}
   .list-count{margin-left:auto;color:var(--faint);font-size:11.5px;white-space:nowrap;flex:none}
-  .msg-list{list-style:none;margin:0;padding:0}
+  .msg-list{list-style:none;margin:0;padding:0;flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch}
   .msg-row{
     display:grid;grid-template-columns:1fr auto;gap:2px 12px;width:100%;text-align:left;
     border:0;background:none;padding:12px 10px 12px 12px;border-bottom:1px solid var(--rule);
@@ -384,7 +384,7 @@
   .msg-row .from-line{display:flex;align-items:center;gap:6px;min-width:0}
   .unread-dot{width:6px;height:6px;border-radius:50%;background:var(--accent);flex:none}
 
-  .read-col{border:0;border-radius:0;background:var(--surface);min-height:0;min-width:0;display:flex;flex-direction:column}
+  .read-col{border:0;border-radius:0;background:var(--surface);min-height:0;min-width:0;display:flex;flex-direction:column;overflow-y:auto;-webkit-overflow-scrolling:touch}
   .read-empty{padding:24px;color:var(--muted)}
   .read-empty h2{margin:0 0 12px;font-family:var(--display);font-size:18px;line-height:24px;font-weight:700;color:var(--text)}
   .read-empty p{margin:0 0 12px;font-size:13px;line-height:20px;max-width:52ch}
@@ -752,9 +752,10 @@
       padding:16px 14px calc(20px + env(safe-area-inset-bottom,0px));
       min-width:0;max-width:100vw;overflow-x:hidden;
     }
-    .inbox{grid-template-columns:1fr;min-height:auto}
-    .list-col{border-right:0;border-bottom:1px solid var(--border)}
-    .read-col{min-height:280px;scroll-margin-top:12px}
+    .inbox{grid-template-columns:1fr;height:auto;min-height:auto;overflow:visible}
+    .list-col{border-right:0;border-bottom:1px solid var(--border);overflow:visible}
+    .msg-list{max-height:65dvh;overflow-y:auto}
+    .read-col{min-height:280px;scroll-margin-top:12px;overflow-y:visible}
     .mobile-back-btn{display:inline-flex;align-items:center;gap:4px;min-height:44px;padding:0 14px}
     .title-actions{margin-left:0;width:100%;flex-wrap:wrap}
     .title-actions .btn{flex:1 1 auto;min-height:44px}
