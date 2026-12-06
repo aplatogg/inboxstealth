@@ -27,26 +27,29 @@ export async function handleEvents(request, env, url, user) {
   }
 
   const encoder = new TextEncoder();
+  let closed = false;
+  let timer = null;
+  let ctrl = null;
+  const finish = () => {
+    if (closed) return;
+    closed = true;
+    if (timer) clearInterval(timer);
+    try { ctrl?.close(); } catch {}
+  };
   const stream = new ReadableStream({
     start(controller) {
+      ctrl = controller;
       let ticks = 0;
-      let closed = false;
       const send = (obj) => {
         if (closed) return;
-        try { controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`)); } catch { closed = true; }
-      };
-      const finish = () => {
-        if (closed) return;
-        closed = true;
-        clearInterval(timer);
-        try { controller.close(); } catch {}
+        try { controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`)); } catch { finish(); }
       };
       send({ type: "open", address });
 
       const isPinned = box && box.pinned === 1;
       const boxOwnerId = box ? box.user_id : null;
       let prevSig = "";
-      const timer = setInterval(async () => {
+      timer = setInterval(async () => {
         ticks++;
         try {
           let stmt;
@@ -94,6 +97,9 @@ export async function handleEvents(request, env, url, user) {
       }, 3000);
 
       request.signal?.addEventListener?.("abort", finish);
+    },
+    cancel() {
+      finish();
     },
   });
 
@@ -451,7 +457,7 @@ export async function syncMatrixFromInboxes(env, userId, nowMs = now()) {
        FROM messages m
        JOIN inboxes i ON i.address = m.inbox
       WHERE i.user_id = ?1
-      ORDER BY m.received_at ASC`
+      ORDER BY m.received_at DESC LIMIT 1000`
   ).bind(userId).all();
 
   const { results: existingRows } = await env.DB.prepare(
@@ -468,7 +474,7 @@ export async function syncMatrixFromInboxes(env, userId, nowMs = now()) {
   }
   const groups = new Map();
 
-  for (const m of msgs || []) {
+  for (const m of (msgs || []).slice().reverse()) {
     const svc = detectServiceFromEmail(m.from_addr, m.from_name, m.subject);
     if (!svc) continue;
     const key = `${m.inbox.toLowerCase()}||${svc.toLowerCase()}`;
@@ -730,6 +736,8 @@ async function handleMatrixApi(request, env, url, user, p, method) {
   const t = now();
 
   if (p === "/api/matrix/sync" && method === "POST") {
+    const rl = await hitRate(env, "mx-sync|" + user.id, 10, 5 * 60_000);
+    if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const added = await syncMatrixFromInboxes(env, user.id, t);
     const { results } = await env.DB.prepare(
       `SELECT * FROM matrix_accounts WHERE user_id = ?1 AND status != 'archived' ORDER BY updated_at DESC, created_at DESC LIMIT 300`
@@ -747,6 +755,10 @@ async function handleMatrixApi(request, env, url, user, p, method) {
       ? await env.DB.prepare(`SELECT COUNT(*) AS n FROM matrix_accounts WHERE user_id = ?1`).bind(user.id).first()
       : { n: results.length };
     if ((totalRow ? totalRow.n : 0) === 0 || url.searchParams.get("sync") === "1") {
+      if (url.searchParams.get("sync") === "1") {
+        const rl = await hitRate(env, "mx-sync|" + user.id, 10, 5 * 60_000);
+        if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
+      }
       autoSynced = await syncMatrixFromInboxes(env, user.id, t);
       if (autoSynced > 0) {
         const res2 = await env.DB.prepare(
@@ -1179,6 +1191,8 @@ export async function handleInboxRoutes(request, env, url, user) {
   }
 
   if (p === "/api/my/messages/read-all" && method === "POST") {
+    const rl = await hitRate(env, "read-all|" + user.id, 30, 5 * 60_000);
+    if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const t = now();
     await env.DB.prepare(
       `UPDATE messages SET read_at = ?2
@@ -1189,6 +1203,8 @@ export async function handleInboxRoutes(request, env, url, user) {
 
   const mInboxReadAll = p.match(/^\/api\/inbox\/([^/]+)\/read-all$/);
   if (mInboxReadAll && method === "POST") {
+    const rl = await hitRate(env, "read-all|" + user.id, 30, 5 * 60_000);
+    if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const address = decodeURIComponent(mInboxReadAll[1]).toLowerCase();
     const box = await inboxRowOrRestoreFromMatrix(env, address, user);
     if (!box) return json({ error: "not_found" }, 404);
@@ -1222,6 +1238,8 @@ export async function handleInboxRoutes(request, env, url, user) {
 
   const mExport = p.match(/^\/api\/inbox\/([^/]+)\/export$/);
   if (mExport && method === "GET") {
+    const rl = await hitRate(env, "export|" + user.id, 10, 15 * 60_000);
+    if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const address = decodeURIComponent(mExport[1]).toLowerCase();
     const box = await inboxRowOrRestoreFromMatrix(env, address, user);
     if (!box) return json({ error: "not_found" }, 404);
@@ -1233,7 +1251,7 @@ export async function handleInboxRoutes(request, env, url, user) {
          FROM messages m
          LEFT JOIN inboxes i ON i.address = m.inbox
         WHERE m.inbox = ?1 AND (m.expires_at > ?2 OR i.pinned = 1)
-        ORDER BY m.received_at DESC`
+        ORDER BY m.received_at DESC LIMIT 500`
     ).bind(address, now()).all();
     const rows = msgs || [];
     await audit(env, user, "inbox.export", address, { format: fmt, count: rows.length }, request);
@@ -1248,6 +1266,9 @@ export async function handleInboxRoutes(request, env, url, user) {
       });
     }
     if (fmt === "zip") {
+      const MAX_EML_ZIP_BYTES = 25 * 1024 * 1024;
+      let totalEmlBytes = 0;
+      let truncated = 0;
       const files = [
         { name: "messages.csv", bytes: "\uFEFF" + [HEADER.join(",")].concat(rows.map(csvLine)).join("\r\n") },
         { name: "messages.json", bytes: JSON.stringify(rows.map(({ raw_key, ...m }) => ({ ...m, has_eml: !!raw_key })), null, 2) },
@@ -1259,7 +1280,15 @@ export async function handleInboxRoutes(request, env, url, user) {
         const buf = obj.body instanceof Uint8Array
           ? obj.body
           : new Uint8Array(await new Response(obj.body).arrayBuffer());
+        if (totalEmlBytes + buf.byteLength > MAX_EML_ZIP_BYTES) {
+          truncated++;
+          continue;
+        }
+        totalEmlBytes += buf.byteLength;
         files.push({ name: `eml/${m.id}.eml`, bytes: buf });
+      }
+      if (truncated > 0) {
+        files.push({ name: "TRUNCATED.txt", bytes: `${truncated} older .eml file(s) omitted to stay within the 25 MB archive limit.` });
       }
       return new Response(zipStore(files), {
         headers: { "content-type": "application/zip", "content-disposition": `attachment; filename="${base}.zip"`, "cache-control": "no-store" },
@@ -1281,6 +1310,8 @@ export async function handleInboxRoutes(request, env, url, user) {
   const mInboxPersona = p.match(/^\/api\/inbox\/([^/]+)\/persona$/);
   if (mInboxPersona && method === "POST") {
     if (!user) return json({ error: "auth_required" }, 401);
+    const rl = await hitRate(env, "persona|" + user.id, 30, 5 * 60_000);
+    if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const address = decodeURIComponent(mInboxPersona[1]).toLowerCase();
     const box = await inboxRowOrRestoreFromMatrix(env, address, user);
     if (!box) return json({ error: "not_found" }, 404);

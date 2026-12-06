@@ -53,6 +53,8 @@ CREATE INDEX IF NOT EXISTS idx_inboxes_expiry
   ON inboxes(expires_at);
 CREATE INDEX IF NOT EXISTS idx_inboxes_domain
   ON inboxes(domain);
+CREATE INDEX IF NOT EXISTS idx_inboxes_user
+  ON inboxes(user_id, pinned DESC, last_seen DESC);
 
 -- Seed domain dipisah ke seed.sql (dibuat otomatis oleh deploy.ps1 / diisi manual).
 
