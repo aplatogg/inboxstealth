@@ -81,7 +81,7 @@ function qpToBytes(input) {
       i += 2;
     } else {
       const code = s.charCodeAt(i);
-      if (code < 128) tmp.push(code);
+      if (code <= 0xff) tmp.push(code);
       else {
         for (const b of new TextEncoder().encode(s[i])) tmp.push(b);
       }
@@ -108,8 +108,14 @@ function bytesToText(bytes, charset) {
 
 function decodeWord(input) {
   if (!input) return "";
+  let s = String(input);
+  if (/[\x80-\xff]/.test(s)) {
+    const raw = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) raw[i] = s.charCodeAt(i) & 0xff;
+    s = bytesToText(raw, "utf-8");
+  }
   // Merge adjacent RFC 2047 encoded-words separated only by linear whitespace
-  const joined = String(input).replace(/\?=\s+=\?/g, "?==?");
+  const joined = s.replace(/\?=\s+=\?/g, "?==?");
   return joined.replace(/=\?([^?]+)\?([BbQq])\?([^?]+)\?=/g, (_, charset, enc, text) => {
     try {
       if (enc.toUpperCase() === "B") return bytesToText(b64ToBytes(text), charset);

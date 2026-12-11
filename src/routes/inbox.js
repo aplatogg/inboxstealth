@@ -381,7 +381,7 @@ export async function ensureMatrixForInbox(env, userId, address, note = null, no
     const cleanSvc = (note && String(note).trim()) ? String(note).trim().slice(0, 60) : "Auto-Detect";
     const localPart = address.split("@")[0] || "user";
     const username = localPart.replace(/[._-]/g, "");
-    const encPw = isVaultConfigured(env) ? await encryptVaultField(env, generateStrongPassword(18)) : null;
+    const encPw = isVaultConfigured(env) ? await encryptVaultField(env, generateStrongPassword(18), `matrix:${userId}:password`) : null;
     await env.DB.prepare(
       `INSERT INTO matrix_accounts
          (id, user_id, service, tag, address, username, password, totp_secret,
@@ -562,7 +562,7 @@ export async function syncMatrixFromInboxes(env, userId, nowMs = now()) {
     const localPart = addr.split("@")[0] || "user";
     const username = localPart.replace(/[._-]/g, "");
     const t = b.created_at || nowMs;
-    const encPw = isVaultConfigured(env) ? await encryptVaultField(env, generateStrongPassword(18)) : null;
+    const encPw = isVaultConfigured(env) ? await encryptVaultField(env, generateStrongPassword(18), `matrix:${userId}:password`) : null;
     await env.DB.prepare(
       `INSERT INTO matrix_accounts
          (id, user_id, service, tag, address, username, password, totp_secret,
@@ -1421,6 +1421,16 @@ export async function handleInboxRoutes(request, env, url, user) {
       return json({ error: "nothing_to_update" }, 400);
     }
 
+    const wantPinTrue = hasPinned && (body.pinned === true || body.pinned === 1 || body.pinned === "1");
+    if (wantPinTrue && user.role === "member") {
+      return json({ error: "pin_requires_vip", note: "Fitur pin inbox khusus untuk VIP ke atas." }, 403);
+    }
+    const wasActive = box.expires_at > now() || box.pinned === 1;
+    if (!wasActive && (hasTtl || wantPinTrue)) {
+      const q = await quotaCheck(env, user, box.domain);
+      if (q) return json(q, 429);
+    }
+
     const out = { ok: true, address };
     if (hasNote) {
       const cleanNote = String(body.note || "").trim().slice(0, 120) || null;
@@ -1440,16 +1450,6 @@ export async function handleInboxRoutes(request, env, url, user) {
       }
       await audit(env, user, "inbox.note", address, { note: cleanNote }, request);
       out.note = cleanNote;
-    }
-
-    const wantPinTrue = hasPinned && (body.pinned === true || body.pinned === 1 || body.pinned === "1");
-    if (wantPinTrue && user.role === "member") {
-      return json({ error: "pin_requires_vip", note: "Fitur pin inbox khusus untuk VIP ke atas." }, 403);
-    }
-    const wasActive = box.expires_at > now() || box.pinned === 1;
-    if (!wasActive && (hasTtl || wantPinTrue)) {
-      const q = await quotaCheck(env, user, box.domain);
-      if (q) return json(q, 429);
     }
 
     if (hasTtl) {

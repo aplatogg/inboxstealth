@@ -13,7 +13,7 @@ use wry::{WebContext, WebViewBuilder};
 const ICON_RGBA: &[u8] = include_bytes!("../assets/icon.rgba");
 const DEFAULT_URL: &str = "https://menyurat.me";
 
-fn is_internal_url(parsed: &Url) -> bool {
+fn is_internal_url(parsed: &Url, custom_origin: Option<&(String, String)>) -> bool {
     let scheme = parsed.scheme();
     let Some(host) = parsed.host_str() else {
         return false;
@@ -25,6 +25,11 @@ fn is_internal_url(parsed: &Url) -> bool {
     if is_prod {
         return scheme == "https";
     }
+    if let Some((c_scheme, c_host)) = custom_origin {
+        if scheme == c_scheme && h == *c_host {
+            return true;
+        }
+    }
     #[cfg(debug_assertions)]
     if (h == "localhost" || h == "127.0.0.1") && (scheme == "http" || scheme == "https") {
         return true;
@@ -33,12 +38,28 @@ fn is_internal_url(parsed: &Url) -> bool {
 }
 
 fn sanitize_filename(name: &str) -> String {
-    name.chars()
+    let cleaned: String = name
+        .chars()
+        .filter(|c| !c.is_control())
         .map(|c| match c {
             '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
             _ => c,
         })
-        .collect()
+        .collect();
+    let trimmed = cleaned.trim().trim_end_matches(|c| c == '.' || c == ' ');
+    let base = if trimmed.is_empty() { "menyurat-download" } else { trimmed };
+    let stem = base.split('.').next().unwrap_or("");
+    let is_reserved = matches!(
+        stem.to_ascii_uppercase().as_str(),
+        "CON" | "PRN" | "AUX" | "NUL"
+            | "COM1" | "COM2" | "COM3" | "COM4" | "COM5" | "COM6" | "COM7" | "COM8" | "COM9"
+            | "LPT1" | "LPT2" | "LPT3" | "LPT4" | "LPT5" | "LPT6" | "LPT7" | "LPT8" | "LPT9"
+    );
+    if is_reserved {
+        format!("_{base}")
+    } else {
+        base.to_string()
+    }
 }
 
 fn suggest_download_path(url_str: &str, default_path: &std::path::Path) -> PathBuf {
@@ -87,7 +108,16 @@ fn suggest_download_path(url_str: &str, default_path: &std::path::Path) -> PathB
 }
 
 fn main() -> wry::Result<()> {
-    let target_url = std::env::var("MENYURAT_URL").unwrap_or_else(|_| DEFAULT_URL.to_string());
+    let custom_env_url = std::env::var("MENYURAT_URL").ok();
+    let custom_origin = custom_env_url.as_deref().and_then(|u| {
+        Url::parse(u).ok().and_then(|p| {
+            p.host_str()
+                .map(|h| (p.scheme().to_string(), h.to_ascii_lowercase()))
+        })
+    });
+    let nav_custom_origin = custom_origin.clone();
+    let win_custom_origin = custom_origin.clone();
+    let target_url = custom_env_url.unwrap_or_else(|| DEFAULT_URL.to_string());
 
     let data_dir = dirs::data_local_dir()
         .unwrap_or_else(std::env::temp_dir)
@@ -111,12 +141,12 @@ fn main() -> wry::Result<()> {
     let _webview = WebViewBuilder::with_web_context(&mut web_context)
         .with_url(&target_url)
         .with_clipboard(true)
-        .with_navigation_handler(|nav_url: String| {
+        .with_navigation_handler(move |nav_url: String| {
             if nav_url == "about:blank" || nav_url.starts_with("blob:") || nav_url.starts_with("data:") {
                 return true;
             }
             if let Ok(parsed) = Url::parse(&nav_url) {
-                if is_internal_url(&parsed) {
+                if is_internal_url(&parsed, nav_custom_origin.as_ref()) {
                     return true;
                 }
                 if matches!(parsed.scheme(), "http" | "https" | "mailto") {
@@ -125,9 +155,9 @@ fn main() -> wry::Result<()> {
             }
             false
         })
-        .with_new_window_req_handler(|req_url: String| {
+        .with_new_window_req_handler(move |req_url: String| {
             if let Ok(parsed) = Url::parse(&req_url) {
-                if is_internal_url(&parsed) {
+                if is_internal_url(&parsed, win_custom_origin.as_ref()) {
                     return true;
                 }
                 if matches!(parsed.scheme(), "http" | "https" | "mailto") {

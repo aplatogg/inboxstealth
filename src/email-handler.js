@@ -36,13 +36,22 @@ export function classifyEmail(parsed, hasOtp = false) {
   return { category: "primary", spam_score: spamScore };
 }
 
+function bytesToBinaryString(bytes) {
+  const u = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const chunks = [];
+  for (let i = 0; i < u.length; i += 8192) {
+    chunks.push(String.fromCharCode(...u.subarray(i, i + 8192)));
+  }
+  return chunks.join("");
+}
+
 export async function ingest(env, to, bytes, preloadedBox = null) {
   const box = preloadedBox || await inboxRow(env, to);
   if (!box) return null;
   const t = now();
   if (box.expires_at <= t && !box.pinned) return null;
 
-  const raw = new TextDecoder("latin1").decode(bytes);
+  const raw = bytesToBinaryString(bytes);
   const parsed = parseEmail(raw);
   parsed.to = to;
   const boundedAttachments = parsed.attachments.slice(0, 20);

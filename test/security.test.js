@@ -967,4 +967,153 @@ describe("9. Post-Audit Security Regressions (Vault AAD, MIME, WebAuthn UV, 2FA,
     const bodyPin = await resPin.json();
     expect(bodyPin.error).toBe("pin_requires_vip");
   });
+
+  it("POST /api/webhook/:address executes hitRate without ReferenceError", async () => {
+    const token = "wh-session-token-123";
+    const tokenHash = await sha256Hex(token);
+    const db = {
+      prepare(sql) {
+        return {
+          _args: [],
+          bind(...args) { this._args = args; return this; },
+          async first() {
+            if (sql.includes("FROM sessions s") && sql.includes("JOIN users u")) {
+              if (this._args[0] === tokenHash) {
+                return {
+                  id: "u1",
+                  email: "vip@example.com",
+                  name: "VIP",
+                  role: "vip",
+                  status: "approved",
+                  totp_enabled: 0,
+                  expires_at: Date.now() + 60_000,
+                };
+              }
+              return null;
+            }
+            if (sql.includes("FROM inboxes WHERE address")) {
+              return { address: "a@menyurat.me", user_id: "u1", pinned: 1, expires_at: Date.now() + 60_000 };
+            }
+            if (sql.includes("INSERT INTO rate_limits") && sql.includes("RETURNING")) {
+              return { count: 1, window_start: Date.now() };
+            }
+            return null;
+          },
+          async run() { return { success: true }; },
+          async all() { return { results: [] }; },
+        };
+      },
+      async batch() {},
+    };
+    const env = { DB: db, VAULT_SECRET: "test-vault-secret-32bytes-minimum!!" };
+    const res = await worker.fetch(new Request("https://menyurat.me/api/webhook/a%40menyurat.me", {
+      method: "POST",
+      headers: {
+        Origin: "https://menyurat.me",
+        Cookie: `mn_session=${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ url: "http://127.0.0.1/hook" }),
+    }), env);
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toBe("invalid_url");
+  });
+
+  it("src/cron.js excludes pinned inboxes from orphan attachments and filters dead attachments by inbox+message_id", () => {
+    const cronSrc = fs.readFileSync(path.resolve("src/cron.js"), "utf8");
+    expect(cronSrc).toContain("SELECT id, r2_key FROM attachments");
+    expect(cronSrc).toContain("AND inbox NOT IN (SELECT address FROM inboxes WHERE pinned = 1)");
+    expect(cronSrc).toContain("deadKeySet.has");
+  });
+
+  it("parseEmail decodes latin1 raw UTF-8 headers (RFC 6532) and raw UTF-8 QP bodies cleanly", () => {
+    const rawUtf8 =
+      "From: \"Budi 😊\" <budi@example.com>\r\n" +
+      "To: test@menyurat.me\r\n" +
+      "Subject: Halo Dunia 🚀\r\n" +
+      "MIME-Version: 1.0\r\n" +
+      "Content-Type: text/plain; charset=utf-8\r\n" +
+      "Content-Transfer-Encoding: quoted-printable\r\n\r\n" +
+      "Pesan emoji: 🎉\r\n";
+    const latin1Bytes = new TextEncoder().encode(rawUtf8);
+    let latin1Raw = "";
+    for (let i = 0; i < latin1Bytes.length; i++) latin1Raw += String.fromCharCode(latin1Bytes[i]);
+    const parsed = parseEmail(latin1Raw);
+    expect(parsed.subject).toBe("Halo Dunia 🚀");
+    expect(parsed.from.name).toBe("Budi 😊");
+    expect(parsed.text).toContain("Pesan emoji: 🎉");
+  });
+
+  it("blocks POST /api/auth/2fa/enable when totp_enabled = 1 and avoids partial note update on rejected PATCH", async () => {
+    const token = "reg2-session-token-123";
+    const tokenHash = await sha256Hex(token);
+    let updatedNote = false;
+    const db = {
+      prepare(sql) {
+        return {
+          _args: [],
+          bind(...args) { this._args = args; return this; },
+          async first() {
+            if (sql.includes("FROM sessions s") && sql.includes("JOIN users u")) {
+              if (this._args[0] === tokenHash) {
+                return {
+                  id: "u1",
+                  email: "m@example.com",
+                  name: "Member",
+                  role: "member",
+                  status: "approved",
+                  totp_enabled: 1,
+                  expires_at: Date.now() + 60_000,
+                };
+              }
+              return null;
+            }
+            if (sql.includes("SELECT totp_secret, totp_enabled FROM users")) {
+              return { totp_secret: "enc:v1:dummy", totp_enabled: 1 };
+            }
+            if (sql.includes("FROM inboxes WHERE address")) {
+              return { address: "a@menyurat.me", user_id: "u1", pinned: 0, expires_at: Date.now() + 60_000 };
+            }
+            if (sql.includes("INSERT INTO rate_limits") && sql.includes("RETURNING")) {
+              return { count: 1, window_start: Date.now() };
+            }
+            return null;
+          },
+          async run() {
+            if (sql.includes("UPDATE inboxes SET note")) updatedNote = true;
+            return { success: true };
+          },
+          async all() { return { results: [] }; },
+        };
+      },
+      async batch() {},
+    };
+    const env = { DB: db, VAULT_SECRET: "test-vault-secret-32bytes-minimum!!" };
+
+    const resEnable = await worker.fetch(new Request("https://menyurat.me/api/auth/2fa/enable", {
+      method: "POST",
+      headers: {
+        Origin: "https://menyurat.me",
+        Cookie: `mn_session=${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ code: "123456" }),
+    }), env);
+    expect(resEnable.status).toBe(403);
+    const bodyEnable = await resEnable.json();
+    expect(bodyEnable.error).toBe("totp_already_enabled");
+
+    const resPatch = await worker.fetch(new Request("https://menyurat.me/api/inbox/a%40menyurat.me", {
+      method: "PATCH",
+      headers: {
+        Origin: "https://menyurat.me",
+        Cookie: `mn_session=${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ note: "should-not-save", pinned: true }),
+    }), env);
+    expect(resPatch.status).toBe(403);
+    expect(updatedNote).toBe(false);
+  });
 });

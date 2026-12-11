@@ -1,7 +1,7 @@
 // src/routes/webhooks.js — Webhook SSRF guard, HMAC signing, dispatch, and CRUD routes
 import { randomToken } from "../auth.js";
 import {
-  now, json, rank, audit, inboxRowOrRestoreFromMatrix,
+  now, json, rank, audit, hitRate, inboxRowOrRestoreFromMatrix,
   isVaultConfigured, encryptVaultField, decryptVaultField
 } from "../utils.js";
 

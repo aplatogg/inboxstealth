@@ -329,7 +329,7 @@ async function enterApp(){
   render();
   nsInit();
   nsEnsureCustomLoaded().catch(() => {});
-  if (state.address) { loadInbox(); connectSSE(); }
+  if (state.address && state.view !== "all") { loadInbox(); connectSSE(); }
 }
 
 function closeAcct(){
@@ -1140,6 +1140,7 @@ async function loadAllInbox(opts = {}){
       renderAllEmptyRead();
     }
   } catch (e) {
+    if (!state.me || reqSeq !== _allInboxReqSeq) return;
     if (!silent) toast("Gagal memuat All Inbox: " + e.message, true);
   }
 }
@@ -1653,6 +1654,7 @@ function route(){
     state.allAddrFilter = "";
     clearTimeout(sseReconnectTimer);
     if (evtSource) { try { evtSource.close(); } catch {} evtSource = null; }
+    setSseLive(false);
     loadAllInbox();
     connectAllSSE();
   } else {
@@ -2964,7 +2966,7 @@ function fireDesktopNotify(msg, isTest){
         if (targetAddr && (state.address || "").toLowerCase() !== targetAddr.toLowerCase()) {
           const item = (state.addressList || []).find((x) => x.address.toLowerCase() === targetAddr.toLowerCase()) || {};
           state.address = targetAddr;
-          state.expires = item.expires_at || 0;
+          state.expires = item.expires_at || (Date.now() + 86400_000);
           state.pinned = !!item.pinned;
           state.note = item.note || null;
           state.persona = null;
@@ -3560,7 +3562,7 @@ function connectSSE(){
 
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && state.me) {
-    if (state.address) {
+    if (state.address && state.view !== "all") {
       loadInbox();
       if (!evtSource) connectSSE();
     }
@@ -3599,10 +3601,10 @@ function bindAppShellEvents(){
 
   on("acctLogout", "click", async () => {
     try { await api("/api/auth/logout", { method: "POST" }); } catch {}
-    state.me = null; state.address = ""; state.pinned = false; state.note = null; state.persona = null;
+    state.me = null; state.address = ""; state.expires = 0; state.pinned = false; state.note = null; state.persona = null;
     state.messages = []; state.selected = null; state.read = new Set();
     try { localStorage.removeItem("menyurat.read"); } catch {}
-    state.allMessages = []; state.allSelected = null; state.allSelectedAddr = ""; state.allSeen = null; state.allSeenReady = false;
+    state.allMessages = []; state.allTotal = 0; state.allSelected = null; state.allSelectedAddr = ""; state.allSeen = null; state.allSeenReady = false;
     state.matrixList = []; state.addressList = []; state.mxSeenOtps = null; state.mxSeenReady = false;
     state.lastReset = null; state.users = []; state.audit = []; state.adminDomains = [];
     if ($("navMatrix")) $("navMatrix").textContent = "0";
@@ -3619,6 +3621,7 @@ function bindAppShellEvents(){
     store.address = ""; store.expires = 0; store.pinned = false;
     clearTimeout(sseReconnectTimer);
     if (evtSource) { try { evtSource.close(); } catch {} evtSource = null; }
+    setSseLive(false);
     setSseLive(false);
     disconnectAllSSE();
     if ($("appShell")) $("appShell").hidden = true;
@@ -4196,6 +4199,7 @@ async function bulkDelete(){
     clearTimeout(sseReconnectTimer);
     if (evtSource) { try { evtSource.close(); } catch {} evtSource = null; }
     setSseLive(false);
+    setSseLive(false);
     render();
   }
   state.sel.clear();
@@ -4312,7 +4316,7 @@ function initRegionPickers(){
   ["pointerdown","keydown","touchstart"].forEach((ev) =>
     document.addEventListener(ev, nsUnlock, { once: true, passive: true }));
   setInterval(tick, 1000);
-  setInterval(() => { if (state.me && state.address && !evtSource) loadInbox(); }, 15000);
+  setInterval(() => { if (state.me && state.address && state.view !== "all" && !evtSource && !document.hidden) loadInbox(); }, 15000);
   setInterval(() => { if (state.me && state.view === "all" && !allEvtSource && !document.hidden) loadAllInbox({ silent: true }); }, 10000);
   setInterval(() => { if (state.me && state.view === "matrix" && !document.hidden) loadMatrix({ silent: true }); }, 8000);
   setInterval(() => { if (state.me && isStaff() && state.view === "users") loadUsers(); }, 20000);

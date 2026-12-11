@@ -172,7 +172,8 @@ export async function handleAuth(request, env, url) {
     const rl = await hitRate(env, "2fa-en|" + me.id, 10, 15 * 60_000);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const b = await request.json().catch(() => ({}));
-    const row = await env.DB.prepare(`SELECT totp_secret FROM users WHERE id = ?1`).bind(me.id).first();
+    const row = await env.DB.prepare(`SELECT totp_secret, totp_enabled FROM users WHERE id = ?1`).bind(me.id).first();
+    if (row && row.totp_enabled) return json({ error: "totp_already_enabled", note: "2FA sudah aktif." }, 403);
     if (!row || !row.totp_secret) return json({ error: "setup_required" }, 400);
     const plainSecret = await decryptVaultField(env, row.totp_secret);
     const cleanCode = String(b.code || "").replace(/\D/g, "");

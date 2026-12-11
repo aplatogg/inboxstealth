@@ -19,12 +19,13 @@ export async function handleScheduled(event, env) {
       }
       if (store(env)) {
         const msgIds = deadRows.map((m) => m.id);
+        const deadKeySet = new Set(deadRows.map((m) => `${m.inbox}\0${m.id}`));
         const placeholders = msgIds.map((_, idx) => `?${idx + 1}`).join(",");
         const { results: atts } = await env.DB.prepare(
-          `SELECT r2_key FROM attachments WHERE message_id IN (${placeholders})`
+          `SELECT inbox, message_id, r2_key FROM attachments WHERE message_id IN (${placeholders})`
         ).bind(...msgIds).all();
         for (const a of atts || []) {
-          if (a.r2_key) kvKeys.push(a.r2_key);
+          if (a.r2_key && deadKeySet.has(`${a.inbox}\0${a.message_id}`)) kvKeys.push(a.r2_key);
         }
         if (kvKeys.length) {
           await Promise.allSettled(kvKeys.slice(0, 25).map((k) => fileDel(env, k)));
@@ -41,7 +42,10 @@ export async function handleScheduled(event, env) {
 
   try {
     const { results: orphanAtts } = await env.DB.prepare(
-      `SELECT id, r2_key FROM attachments WHERE expires_at <= ?1 LIMIT 20`
+      `SELECT id, r2_key FROM attachments
+        WHERE expires_at <= ?1
+          AND inbox NOT IN (SELECT address FROM inboxes WHERE pinned = 1)
+        LIMIT 20`
     ).bind(t).all();
     if ((orphanAtts || []).length) {
       if (store(env)) {
