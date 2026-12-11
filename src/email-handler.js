@@ -42,9 +42,10 @@ export async function ingest(env, to, bytes, preloadedBox = null) {
   const t = now();
   if (box.expires_at <= t && !box.pinned) return null;
 
-  const raw = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+  const raw = new TextDecoder("latin1").decode(bytes);
   const parsed = parseEmail(raw);
   parsed.to = to;
+  const boundedAttachments = parsed.attachments.slice(0, 20);
 
   const msgId = parsed.messageId ? await sha256Hex(parsed.messageId) : crypto.randomUUID();
 
@@ -68,7 +69,7 @@ export async function ingest(env, to, bytes, preloadedBox = null) {
   ).bind(
     msgId, to, parsed.from?.address || null, parsed.from?.name || null,
     to, parsed.subject || "(no subject)", clipBody(parsed.text) || null, clipBody(parsed.html) || null,
-    bytes.length, t, exp, rawKey, parsed.attachments.length, category, spam_score
+    bytes.length, t, exp, rawKey, boundedAttachments.length, category, spam_score
   ).run();
   if (ins && ins.meta && ins.meta.changes === 0) return msgId;
 
@@ -78,7 +79,7 @@ export async function ingest(env, to, bytes, preloadedBox = null) {
   ).bind(to, to.split("@")[1] || null, parsed.from?.address || null, parsed.from?.name || null,
     parsed.subject || null, msgId, t).run();
 
-  for (const a of parsed.attachments) {
+  for (const a of boundedAttachments) {
     const attId = crypto.randomUUID();
     const key = `att/${to}/${msgId}/${attId}`;
     if (store(env)) {
@@ -89,13 +90,6 @@ export async function ingest(env, to, bytes, preloadedBox = null) {
       ).bind(attId, msgId, to, a.filename.slice(0, 180), a.mime, a.bytes.length, key, t, exp).run();
     }
   }
-  await fireWebhook(env, to, {
-    id: msgId,
-    from: parsed.from?.address || null,
-    subject: parsed.subject || "(no subject)",
-    received_at: t,
-    attachments: parsed.attachments.length,
-  });
   if (box.user_id) {
     try {
       await autoRegisterMatrixFromEmail(
@@ -109,6 +103,13 @@ export async function ingest(env, to, bytes, preloadedBox = null) {
       );
     } catch {}
   }
+  await fireWebhook(env, to, {
+    id: msgId,
+    from: parsed.from?.address || null,
+    subject: parsed.subject || "(no subject)",
+    received_at: t,
+    attachments: boundedAttachments.length,
+  });
   return msgId;
 }
 

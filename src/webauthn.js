@@ -74,7 +74,12 @@ export function verifyClientData(clientDataBytes, expectedType, expectedChalleng
   return { ok: false, error: "origin_mismatch" };
 }
 
-export async function verifyAuthenticatorData(authDataBytes, expectedRpId, expectedCredIdBytes = null) {
+export async function verifyAuthenticatorData(
+  authDataBytes,
+  expectedRpId,
+  expectedCredIdBytes = null,
+  options = {},
+) {
   const u = authDataBytes instanceof Uint8Array ? authDataBytes : new Uint8Array(authDataBytes);
   if (u.length < 37) return { ok: false, error: "auth_data_too_short" };
   const expectedRpHash = new Uint8Array(
@@ -86,6 +91,9 @@ export async function verifyAuthenticatorData(authDataBytes, expectedRpId, expec
 
   const flags = u[32];
   if ((flags & 0x01) === 0) return { ok: false, error: "user_not_present" };
+  if (options && options.requireUV && (flags & 0x04) === 0) {
+    return { ok: false, error: "user_not_verified" };
+  }
 
   const view = new DataView(u.buffer, u.byteOffset, u.byteLength);
   const signCount = view.getUint32(33, false);

@@ -90,11 +90,15 @@ function qpToBytes(input) {
   return new Uint8Array(tmp);
 }
 
+const SAFE_CID_IMAGE_RE = /^image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon)$/i;
+
 function decodeToBytes(body, cte) {
   const enc = (cte || "").toLowerCase().trim();
   if (enc === "base64") return b64ToBytes(body);
   if (enc === "quoted-printable") return qpToBytes(body);
-  return new TextEncoder().encode(body);
+  const out = new Uint8Array(body.length);
+  for (let i = 0; i < body.length; i++) out[i] = body.charCodeAt(i) & 0xff;
+  return out;
 }
 
 function bytesToText(bytes, charset) {
@@ -181,7 +185,7 @@ function walk(headerText, body, out, depth) {
   const charset = param(ct, "charset") || "utf-8";
   const bytes = decodeToBytes(body, cte);
 
-  if (cid && /^image\//i.test(type) && bytes.length > 0 && bytes.length <= 1024 * 1024) {
+  if (cid && SAFE_CID_IMAGE_RE.test(type) && bytes.length > 0 && bytes.length <= 1024 * 1024) {
     const dataUri = `data:${type};base64,${bytesToB64(bytes)}`;
     out.cids[cid] = dataUri;
     const shortCid = cid.split("@")[0];

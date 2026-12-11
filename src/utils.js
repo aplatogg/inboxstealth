@@ -439,14 +439,19 @@ export const tombstoneRow = (env, address) =>
 export async function purgeInboxContents(env, address) {
   const { results: msgs } = await env.DB.prepare(`SELECT raw_key FROM messages WHERE inbox = ?1`).bind(address).all();
   const { results: atts } = await env.DB.prepare(`SELECT r2_key FROM attachments WHERE inbox = ?1`).bind(address).all();
-  for (const m of msgs || []) if (m.raw_key) await fileDel(env, m.raw_key);
-  for (const a of atts || []) if (a.r2_key) await fileDel(env, a.r2_key);
   await env.DB.batch([
     env.DB.prepare(`DELETE FROM attachments WHERE inbox = ?1`).bind(address),
     env.DB.prepare(`DELETE FROM messages WHERE inbox = ?1`).bind(address),
     env.DB.prepare(`DELETE FROM inbox_log WHERE inbox = ?1`).bind(address),
     env.DB.prepare(`DELETE FROM webhooks WHERE address = ?1`).bind(address),
   ]);
+  const keys = [
+    ...(msgs || []).map((m) => m.raw_key),
+    ...(atts || []).map((a) => a.r2_key),
+  ].filter(Boolean).slice(0, 25);
+  if (keys.length) {
+    await Promise.allSettled(keys.map((k) => fileDel(env, k)));
+  }
 }
 
 export async function ensureInbox(env, address, domain, userId = null, ttlSec = null, note = null, personaJson = null) {
@@ -508,6 +513,11 @@ export async function inboxRowOrRestoreFromMatrix(env, address, actingUser = nul
   const t = now();
   if (box && (box.expires_at > t || box.pinned === 1)) return box;
   try {
+    // If the inbox row was explicitly deleted (tombstoned and absent), never resurrect it.
+    if (!box) {
+      const tomb = await tombstoneRow(env, address);
+      if (tomb) return null;
+    }
     const mx = await env.DB.prepare(
       `SELECT user_id, service, tag FROM matrix_accounts WHERE address = ?1 AND status != 'archived' ORDER BY updated_at DESC LIMIT 1`
     ).bind(address).first();
@@ -516,6 +526,10 @@ export async function inboxRowOrRestoreFromMatrix(env, address, actingUser = nul
     const domain = address.split("@")[1] || "";
     const u = await env.DB.prepare(`SELECT role FROM users WHERE id = ?1`).bind(mx.user_id).first();
     const role = u ? u.role : "member";
+    if (role === "member") {
+      const qErr = await quotaCheck(env, { id: mx.user_id, role }, domain);
+      if (qErr) return box;
+    }
     const ttl = TTL_ROLE[role] || 14 * 86400;
     const note = (mx.tag && mx.tag !== "#Auto" && mx.tag !== "#Inbox") ? `${mx.service} (${mx.tag})` : mx.service;
     await ensureInbox(env, address, domain, mx.user_id, ttl, note);
@@ -586,13 +600,21 @@ export async function userFromApiKey(env, request) {
 
   const hash = await sha256Hex(raw);
   const row = await env.DB.prepare(
-    `SELECT k.id AS key_id, u.id, u.email, u.name, u.role, u.status
+    `SELECT k.id AS key_id, u.id, u.email, u.name, u.role, u.status, u.totp_enabled
        FROM api_keys k JOIN users u ON u.id = k.user_id
       WHERE k.key_hash = ?1 AND k.revoked_at IS NULL`
   ).bind(hash).first();
   if (!row || row.status !== "approved") return null;
   await env.DB.prepare(`UPDATE api_keys SET last_used = ?2 WHERE id = ?1`).bind(row.key_id, now()).run();
-  return { id: row.id, email: row.email, name: row.name, role: row.role, status: row.status, authType: "api_key" };
+  return {
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    role: row.role,
+    status: row.status,
+    totp_enabled: Boolean(row.totp_enabled),
+    authType: "api_key",
+  };
 }
 
 export async function currentUser(env, request) {
@@ -611,21 +633,31 @@ export async function hitLogin(env, ip, email) {
   return { key, row, blocked: false };
 }
 
-export async function failLogin(env, key, row) {
+export async function failLogin(env, key) {
   const t = now();
   const WINDOW = 15 * 60 * 1000, MAX = 5, LOCK = 15 * 60 * 1000;
-  if (!row || t - row.window_start > WINDOW) {
-    await env.DB.prepare(
-      `INSERT INTO login_attempts (rl_key, count, window_start, locked_until) VALUES (?1,1,?2,0)
-       ON CONFLICT(rl_key) DO UPDATE SET count = 1, window_start = ?2, locked_until = 0`
-    ).bind(key, t).run();
-    return { remaining: MAX - 1 };
-  }
-  const count = row.count + 1;
-  const locked = count >= MAX ? t + LOCK : 0;
-  await env.DB.prepare(`UPDATE login_attempts SET count = ?2, locked_until = ?3 WHERE rl_key = ?1`)
-    .bind(key, count, locked).run();
-  return locked ? { locked_for: LOCK / 1000 } : { remaining: MAX - count };
+  const row = await env.DB.prepare(
+    `INSERT INTO login_attempts (rl_key, count, window_start, locked_until)
+     VALUES (?1, 1, ?2, 0)
+     ON CONFLICT(rl_key) DO UPDATE SET
+       count = CASE
+         WHEN (?2 - window_start) > ?3 THEN 1
+         ELSE count + 1
+       END,
+       window_start = CASE
+         WHEN (?2 - window_start) > ?3 THEN ?2
+         ELSE window_start
+       END,
+       locked_until = CASE
+         WHEN (?2 - window_start) > ?3 THEN 0
+         WHEN count + 1 >= ?4 THEN ?2 + ?5
+         ELSE locked_until
+       END
+     RETURNING count, locked_until`
+  ).bind(key, t, WINDOW, MAX, LOCK).first();
+  const count = row ? Number(row.count) : 1;
+  const lockedUntil = row ? Number(row.locked_until) : 0;
+  return lockedUntil > t ? { locked_for: LOCK / 1000 } : { remaining: Math.max(0, MAX - count) };
 }
 
 export const clearLogin = (env, key) =>
@@ -657,22 +689,27 @@ function unb64Buf(str) {
   return u;
 }
 
-export async function encryptVaultField(env, plaintext) {
+export async function encryptVaultField(env, plaintext, aad = "") {
   if (plaintext === null || plaintext === undefined || plaintext === "") return null;
   const s = String(plaintext);
-  if (s.startsWith("enc:v1:")) return s;
   const key = await getVaultCryptoKey(env);
   if (!key) return null;
   const iv = new Uint8Array(12);
   crypto.getRandomValues(iv);
-  const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(s));
-  return `enc:v1:${b64(iv)}:${b64(cipher)}`;
+  const aadStr = aad ? String(aad) : "";
+  const algo = aadStr
+    ? { name: "AES-GCM", iv, additionalData: new TextEncoder().encode(aadStr) }
+    : { name: "AES-GCM", iv };
+  const cipher = await crypto.subtle.encrypt(algo, key, new TextEncoder().encode(s));
+  return `${aadStr ? "enc:v2:" : "enc:v1:"}${b64(iv)}:${b64(cipher)}`;
 }
 
-export async function decryptVaultField(env, stored) {
+export async function decryptVaultField(env, stored, aad = "") {
   if (stored === null || stored === undefined || stored === "") return null;
   const s = String(stored);
-  if (!s.startsWith("enc:v1:")) return s;
+  const isV2 = s.startsWith("enc:v2:");
+  const isV1 = s.startsWith("enc:v1:");
+  if (!isV2 && !isV1) return s;
   try {
     const key = await getVaultCryptoKey(env);
     if (!key) return null;
@@ -681,7 +718,10 @@ export async function decryptVaultField(env, stored) {
     if (sep < 0) return null;
     const iv = unb64Buf(rest.slice(0, sep));
     const cipher = unb64Buf(rest.slice(sep + 1));
-    const plainBuf = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, cipher);
+    const algo = isV2
+      ? { name: "AES-GCM", iv, additionalData: new TextEncoder().encode(String(aad || "")) }
+      : { name: "AES-GCM", iv };
+    const plainBuf = await crypto.subtle.decrypt(algo, key, cipher);
     return new TextDecoder().decode(plainBuf);
   } catch {
     return null;

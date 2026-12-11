@@ -330,7 +330,6 @@ async function enterApp(){
   nsInit();
   nsEnsureCustomLoaded().catch(() => {});
   if (state.address) { loadInbox(); connectSSE(); }
-  if (state.view === "all") connectAllSSE();
 }
 
 function closeAcct(){
@@ -542,8 +541,10 @@ function openNewDialog(){
     o.disabled = locked;
     sel.appendChild(o);
   }
+  const opts = [...sel.options].filter((o) => !o.disabled);
   const preferred = (state.address && state.address.split("@")[1]) || store.domain || "";
-  if (preferred && [...sel.options].some((o) => o.value === preferred && !o.disabled)) sel.value = preferred;
+  if (preferred && opts.some((o) => o.value === preferred)) sel.value = preferred;
+  else if (opts.length) sel.value = opts[0].value;
   $("dlgLocal").value = "";
   if ($("dlgNote")) $("dlgNote").value = "";
   if ($("dlgTtlWrap")) $("dlgTtlWrap").hidden = !canPickTtl();
@@ -637,21 +638,21 @@ function extractVerifyLink(textBody, htmlBody){
 
 function hasExternalImages(html){
   if (!html) return false;
-  return /<img\b[^>]*?\bsrc\s*=\s*["']https?:\/\//i.test(html);
+  return /<img\b[^>]*?\bsrc\s*=\s*(?:["']?(?:https?:)?\/\/)|\bsrcset\s*=\s*["'][^"']*(?:https?:)?\/\//i.test(html);
 }
 
 function prepareEmailHtml(rawHtml, allowExternalImages){
-  let html = String(rawHtml || "");
+  let html = String(rawHtml || "").replace(/<base\b[^>]*>/gi, "");
   if (!allowExternalImages) {
-    html = html.replace(/(<img\b[^>]*?)\bsrc\s*=\s*(["']https?:\/\/[^"']+["'])/gi,
-      '$1src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-blocked-src=$2');
+    const blank = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+    html = html
+      .replace(/(<img\b[^>]*?)\bsrc\s*=\s*(["'])((?:https?:)?\/\/[^"']*)\2/gi, `$1src="${blank}" data-blocked-src="$3"`)
+      .replace(/(<img\b[^>]*?)\bsrc\s*=\s*((?:https?:)?\/\/[^\s>]+)/gi, `$1src="${blank}" data-blocked-src="$2"`)
+      .replace(/(<img\b[^>]*?)\bsrcset\s*=\s*(["'])([^"']*(?:https?:)?\/\/[^"']*)\2/gi, `$1data-blocked-srcset="$3"`);
   }
   const frameCsp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src ${allowExternalImages ? "data: https:" : "data:"}; font-src data:;">`;
   const headInject = frameCsp + '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base target="_blank" rel="noopener noreferrer">' +
     '<style>html,body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.5;margin:12px;color:#142126;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;box-sizing:border-box}a{word-break:break-word}img{max-width:100%!important;height:auto!important}table{max-width:100%!important}img[data-blocked-src]{opacity:0;pointer-events:none}</style>';
-  if (/<head\b[^>]*>/i.test(html)) {
-    return html.replace(/(<head\b[^>]*>)/i, "$1" + headInject);
-  }
   return "<!doctype html><html><head>" + headInject + "</head><body>" + html + "</body></html>";
 }
 
@@ -738,7 +739,9 @@ async function loadInbox(){
       state.address = ""; store.address = ""; state.note = null; state.pinned = false; store.pinned = false;
       state.expires = 0; store.expires = 0;
       state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
+      clearTimeout(sseReconnectTimer);
       if (evtSource) { try { evtSource.close(); } catch {} evtSource = null; }
+      setSseLive(false);
       render();
     }
   }
@@ -762,9 +765,10 @@ function renderPersonaGrid(p){
   const grid = $("personaGrid");
   if (!grid || !p) return;
   if ($("personaAddrLabel")) $("personaAddrLabel").textContent = state.address || "—";
-  if ($("personaRegPick") && p.region) {
-    $("personaRegPick").value = p.region;
-    if (typeof $("personaRegPick")._syncRegionUi === "function") $("personaRegPick")._syncRegionUi();
+  const rp = $("personaRegPick");
+  if (rp && p.region && rp.value !== "random" && rp.value !== "eu") {
+    rp.value = p.region;
+    if (typeof rp._syncRegionUi === "function") rp._syncRegionUi();
   }
   if ($("personaMapsLink")) $("personaMapsLink").href = p.maps_url || "#";
   const fields = [
@@ -972,7 +976,8 @@ async function renderMessageIntoColumn(col, listColId, targetAddress, id, opts =
         store.address = targetAddress; store.expires = state.expires; store.pinned = state.pinned;
         location.hash = "#/inbox";
         render();
-        loadInbox().then(() => openMessage(id));
+        const targetLower = targetAddress.toLowerCase();
+        loadInbox().then(() => { if (state.me && (state.address || "").toLowerCase() === targetLower) openMessage(id); });
         connectSSE();
       });
     }
@@ -1073,6 +1078,7 @@ async function renderMessageIntoColumn(col, listColId, targetAddress, id, opts =
       loadAddresses(); loadMatrix({ silent: true });
     });
   } catch (e){
+    if (!state.me) return;
     col.innerHTML = '<div class="read-empty">Pesan gagal dimuat: ' + esc(e.message) + "</div>";
   }
 }
@@ -1095,10 +1101,13 @@ async function openMessage(id){
 }
 
 /* ---------- All Inbox (unified mix inbox across all user addresses) ---------- */
+let _allInboxReqSeq = 0;
 async function loadAllInbox(opts = {}){
   const silent = !!(opts && opts.silent);
+  const reqSeq = ++_allInboxReqSeq;
   try {
     const j = await api("/api/my/messages?limit=300");
+    if (!state.me || reqSeq !== _allInboxReqSeq) return;
     const next = j.messages || [];
     let readChanged = false;
     for (const m of next) {
@@ -1642,10 +1651,13 @@ function route(){
 
   if (state.view === "all") {
     state.allAddrFilter = "";
+    clearTimeout(sseReconnectTimer);
+    if (evtSource) { try { evtSource.close(); } catch {} evtSource = null; }
     loadAllInbox();
     connectAllSSE();
   } else {
     disconnectAllSSE();
+    if (state.view === "inbox" && state.address && !evtSource) connectSSE();
   }
   if (state.view === "addresses") loadAddresses();
   if (state.view === "matrix") loadMatrix();
@@ -1706,6 +1718,7 @@ function renderAddrSwitcher(){
       state.expires = item.expires_at || 0;
       state.pinned = !!item.pinned;
       state.note = item.note || null;
+      state.persona = null;
       state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
       store.address = state.address; store.expires = state.expires; store.pinned = state.pinned;
       render(); loadInbox(); connectSSE();
@@ -1903,7 +1916,9 @@ function renderAddresses(){
           state.address = ""; store.address = ""; state.expires = 0; store.expires = 0;
           state.pinned = false; store.pinned = false; state.note = null; state.persona = null;
           state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
+          clearTimeout(sseReconnectTimer);
           if (evtSource) { try { evtSource.close(); } catch {} evtSource = null; }
+          setSseLive(false);
           render();
         }
         renderAllList(); renderAllEmptyRead();
@@ -2205,6 +2220,7 @@ function renderMatrix(){
       state.expires = item.expires_at || (Date.now() + 14 * 86400_000);
       state.pinned  = item.pinned !== undefined ? !!item.pinned : true;
       state.note    = item.note || null;
+      state.persona = null;
       state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
       store.address = state.address; store.expires = state.expires; store.pinned = state.pinned;
       location.hash = "#/inbox";
@@ -2361,9 +2377,11 @@ async function spawnMatrixAccount(presetService, presetDays){
     state.expires = Date.now() + 14 * 86400_000;
     state.pinned  = true;
     state.note    = acc.tag ? `${acc.service} (${acc.tag})` : acc.service;
+    state.persona = null;
     state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
     store.address = state.address; store.expires = state.expires; store.pinned = state.pinned;
     render();
+    loadInbox();
     connectSSE();
     toast("Spawn " + acc.service + " sukses! Email disalin: " + acc.address);
     await loadMatrix();
@@ -2540,6 +2558,7 @@ async function openUserInbox(user){
         state.address = b.dataset.peekBox;
         state.expires = Number(b.dataset.exp) || 0;
         state.pinned = b.dataset.pinned === "1";
+        state.persona = null;
         state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
         store.address = state.address; store.expires = state.expires; store.pinned = state.pinned;
         dlg.close();
@@ -2931,7 +2950,8 @@ function fireDesktopNotify(msg, isTest){
     const subj = (msg && msg.subject) || "(tanpa subjek)";
     const otp = msg ? extractOtp(msg.subject, msg.snippet || "", "") : null;
     const title = otp ? ("OTP: " + otp + " · " + who) : ("Email baru · " + who);
-    const body = subj + (state.address ? " (" + state.address + ")" : "");
+    const targetAddr = (msg && msg.inbox) || state.address || "";
+    const body = subj + (targetAddr ? " (" + targetAddr + ")" : "");
     const n = new Notification(title, {
       body,
       icon: "/icon.svg",
@@ -2941,7 +2961,22 @@ function fireDesktopNotify(msg, isTest){
       try { window.focus(); } catch {}
       if (msg && msg.id) {
         location.hash = "#/inbox";
-        openMessage(msg.id);
+        if (targetAddr && (state.address || "").toLowerCase() !== targetAddr.toLowerCase()) {
+          const item = (state.addressList || []).find((x) => x.address.toLowerCase() === targetAddr.toLowerCase()) || {};
+          state.address = targetAddr;
+          state.expires = item.expires_at || 0;
+          state.pinned = !!item.pinned;
+          state.note = item.note || null;
+          state.persona = null;
+          state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
+          store.address = state.address; store.expires = state.expires; store.pinned = state.pinned;
+          render();
+          const addrLower = targetAddr.toLowerCase();
+          loadInbox().then(() => { if (state.me && (state.address || "").toLowerCase() === addrLower) openMessage(msg.id); });
+          connectSSE();
+        } else {
+          openMessage(msg.id);
+        }
       }
       n.close();
     };
@@ -3298,11 +3333,11 @@ async function totpDisable(){
 
 /* ---------- kelola domain ---------- */
 async function loadAdminDomains(){
+  if ($("domainForm")) $("domainForm").hidden = !isStaff();
+  if ($("domainAdmin")) $("domainAdmin").hidden = !isStaff();
   if (!isStaff()) return;
   try { const j = await api("/api/admin/domains"); state.adminDomains = j.domains || []; }
   catch { state.adminDomains = []; }
-  $("domainForm").hidden = !isStaff();
-  $("domainAdmin").hidden = !isStaff();
   renderAdminDomains();
 }
 
@@ -3564,14 +3599,27 @@ function bindAppShellEvents(){
 
   on("acctLogout", "click", async () => {
     try { await api("/api/auth/logout", { method: "POST" }); } catch {}
-    state.me = null; state.address = ""; state.pinned = false; state.messages = []; state.selected = null;
+    state.me = null; state.address = ""; state.pinned = false; state.note = null; state.persona = null;
+    state.messages = []; state.selected = null; state.read = new Set();
+    try { localStorage.removeItem("menyurat.read"); } catch {}
     state.allMessages = []; state.allSelected = null; state.allSelectedAddr = ""; state.allSeen = null; state.allSeenReady = false;
     state.matrixList = []; state.addressList = []; state.mxSeenOtps = null; state.mxSeenReady = false;
+    state.lastReset = null; state.users = []; state.audit = []; state.adminDomains = [];
     if ($("navMatrix")) $("navMatrix").textContent = "0";
     if ($("navAllCount")) $("navAllCount").textContent = "0";
     if ($("navAddr")) $("navAddr").textContent = "0";
+    if ($("keyMsg")) { $("keyMsg").textContent = ""; $("keyMsg").hidden = true; }
+    if ($("totpCodesList")) $("totpCodesList").innerHTML = "";
+    if ($("totpSecret")) $("totpSecret").textContent = "";
+    if ($("totpCodes")) $("totpCodes").hidden = true;
+    if ($("totpSetup")) $("totpSetup").hidden = true;
+    if ($("resetQueue")) $("resetQueue").innerHTML = "";
+    if ($("readCol")) $("readCol").innerHTML = "";
+    if ($("allReadCol")) $("allReadCol").innerHTML = "";
     store.address = ""; store.expires = 0; store.pinned = false;
+    clearTimeout(sseReconnectTimer);
     if (evtSource) { try { evtSource.close(); } catch {} evtSource = null; }
+    setSseLive(false);
     disconnectAllSSE();
     if ($("appShell")) $("appShell").hidden = true;
     $("authScreen").hidden = false;
@@ -3817,8 +3865,6 @@ function bindAppShellEvents(){
       if (msg) showMsg(msg, "Gagal mencabut sesi: " + e.message, "err");
     }
   });
-  if ($("passkeyLoginBtn") && window.PublicKeyCredential) $("passkeyLoginBtn").hidden = false;
-  on("passkeyLoginBtn", "click", loginWithPasskey);
   on("passkeyAddBtn", "click", registerPasskey);
   on("markAllReadBtn", "click", () => {
     if (!state.messages.length) return;
@@ -4129,11 +4175,12 @@ async function bulkDelete(){
   if (!list.length) return;
   if (!confirm("Hapus " + list.length + " alamat terpilih?")) return;
   let ok = 0, fail = 0;
+  const deletedList = [];
   for (const address of list) {
-    try { await api("/api/inbox/" + encodeURIComponent(address), { method: "DELETE" }); ok++; }
+    try { await api("/api/inbox/" + encodeURIComponent(address), { method: "DELETE" }); ok++; deletedList.push(address); }
     catch { fail++; }
   }
-  const delSet = new Set(list.map((a) => a.toLowerCase()));
+  const delSet = new Set(deletedList.map((a) => a.toLowerCase()));
   const beforeAll = (state.allMessages || []).length;
   state.allMessages = (state.allMessages || []).filter((m) => !delSet.has((m.inbox || "").toLowerCase()));
   const removedAll = beforeAll - state.allMessages.length;
@@ -4142,11 +4189,13 @@ async function bulkDelete(){
     state.allSelected = null;
     state.allSelectedAddr = "";
   }
-  if (state.address && list.includes(state.address)) {
+  if (state.address && deletedList.includes(state.address)) {
     state.address = ""; store.address = ""; state.expires = 0; store.expires = 0;
     state.pinned = false; store.pinned = false; state.note = null; state.persona = null;
     state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
+    clearTimeout(sseReconnectTimer);
     if (evtSource) { try { evtSource.close(); } catch {} evtSource = null; }
+    setSseLive(false);
     render();
   }
   state.sel.clear();
@@ -4256,11 +4305,17 @@ function initRegionPickers(){
 /* ---------- boot ---------- */
 (async function boot(){
   initTurnstile();
+  if ($("passkeyLoginBtn") && window.PublicKeyCredential) $("passkeyLoginBtn").hidden = false;
+  on("passkeyLoginBtn", "click", loginWithPasskey);
   if ("serviceWorker" in navigator) { navigator.serviceWorker.register("/sw.js").catch(() => {}); }
   // izin audio dibuka pada interaksi pertama di halaman mana pun
   ["pointerdown","keydown","touchstart"].forEach((ev) =>
     document.addEventListener(ev, nsUnlock, { once: true, passive: true }));
   setInterval(tick, 1000);
+  setInterval(() => { if (state.me && state.address && !evtSource) loadInbox(); }, 15000);
+  setInterval(() => { if (state.me && state.view === "all" && !allEvtSource && !document.hidden) loadAllInbox({ silent: true }); }, 10000);
+  setInterval(() => { if (state.me && state.view === "matrix" && !document.hidden) loadMatrix({ silent: true }); }, 8000);
+  setInterval(() => { if (state.me && isStaff() && state.view === "users") loadUsers(); }, 20000);
   const rm = location.hash.match(/#\/reset\?token=(.+)$/);
   if (rm){
     $("resetToken").value = decodeURIComponent(rm[1]);
@@ -4278,8 +4333,4 @@ function initRegionPickers(){
   } catch {
     authTab("login");
   }
-  setInterval(() => { if (state.me && state.address && !evtSource) loadInbox(); }, 15000);
-  setInterval(() => { if (state.me && state.view === "all" && !allEvtSource && !document.hidden) loadAllInbox({ silent: true }); }, 10000);
-  setInterval(() => { if (state.me && state.view === "matrix" && !document.hidden) loadMatrix({ silent: true }); }, 8000);
-  setInterval(() => { if (state.me && isStaff() && state.view === "users") loadUsers(); }, 20000);
 })();

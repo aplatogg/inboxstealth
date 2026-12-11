@@ -13,37 +13,55 @@ use wry::{WebContext, WebViewBuilder};
 const ICON_RGBA: &[u8] = include_bytes!("../assets/icon.rgba");
 const DEFAULT_URL: &str = "https://menyurat.me";
 
-fn is_internal_host(host: &str) -> bool {
+fn is_internal_url(parsed: &Url) -> bool {
+    let scheme = parsed.scheme();
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
     let h = host.to_ascii_lowercase();
-    h == "menyurat.me"
+    let is_prod = h == "menyurat.me"
         || h.ends_with(".menyurat.me")
-        || h == "challenges.cloudflare.com"
-        || h == "localhost"
-        || h == "127.0.0.1"
+        || h == "challenges.cloudflare.com";
+    if is_prod {
+        return scheme == "https";
+    }
+    #[cfg(debug_assertions)]
+    if (h == "localhost" || h == "127.0.0.1") && (scheme == "http" || scheme == "https") {
+        return true;
+    }
+    false
 }
 
-fn suggest_download_path(url_str: &str) -> PathBuf {
-    let base_dir = dirs::download_dir()
-        .or_else(dirs::desktop_dir)
-        .unwrap_or_else(|| PathBuf::from("."));
-
-    let filename = Url::parse(url_str)
-        .ok()
-        .and_then(|u| {
-            u.path_segments()
-                .and_then(|mut s| s.next_back())
-                .map(|seg| seg.trim().to_string())
-        })
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "menyurat-download".to_string());
-
-    let safe_name: String = filename
-        .chars()
+fn sanitize_filename(name: &str) -> String {
+    name.chars()
         .map(|c| match c {
             '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
             _ => c,
         })
-        .collect();
+        .collect()
+}
+
+fn suggest_download_path(url_str: &str, default_path: &std::path::Path) -> PathBuf {
+    let base_dir = dirs::download_dir()
+        .or_else(dirs::desktop_dir)
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    let filename = default_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            Url::parse(url_str).ok().and_then(|u| {
+                u.path_segments()
+                    .and_then(|mut s| s.next_back())
+                    .map(|seg| seg.trim().to_string())
+                    .filter(|s| !s.is_empty())
+            })
+        })
+        .unwrap_or_else(|| "menyurat-download".to_string());
+
+    let safe_name = sanitize_filename(&filename);
 
     let mut target = base_dir.join(&safe_name);
     if target.exists() {
@@ -93,19 +111,33 @@ fn main() -> wry::Result<()> {
     let _webview = WebViewBuilder::with_web_context(&mut web_context)
         .with_url(&target_url)
         .with_clipboard(true)
-        .with_new_window_req_handler(|req_url: String| {
-            if let Ok(parsed) = Url::parse(&req_url) {
-                if let Some(host) = parsed.host_str() {
-                    if is_internal_host(host) {
-                        return true;
-                    }
+        .with_navigation_handler(|nav_url: String| {
+            if nav_url == "about:blank" || nav_url.starts_with("blob:") || nav_url.starts_with("data:") {
+                return true;
+            }
+            if let Ok(parsed) = Url::parse(&nav_url) {
+                if is_internal_url(&parsed) {
+                    return true;
+                }
+                if matches!(parsed.scheme(), "http" | "https" | "mailto") {
+                    let _ = open::that(&nav_url);
                 }
             }
-            let _ = open::that(&req_url);
+            false
+        })
+        .with_new_window_req_handler(|req_url: String| {
+            if let Ok(parsed) = Url::parse(&req_url) {
+                if is_internal_url(&parsed) {
+                    return true;
+                }
+                if matches!(parsed.scheme(), "http" | "https" | "mailto") {
+                    let _ = open::that(&req_url);
+                }
+            }
             false
         })
         .with_download_started_handler(|req_url, default_path| {
-            *default_path = suggest_download_path(&req_url);
+            *default_path = suggest_download_path(&req_url, default_path);
             true
         })
         .build(&window)?;

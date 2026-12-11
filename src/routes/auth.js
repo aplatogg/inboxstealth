@@ -149,6 +149,10 @@ export async function handleAuth(request, env, url) {
     const me = await currentUser(env, request);
     if (!me) return json({ error: "unauthorized" }, 401);
     if (me.authType !== "session") return json({ error: "session_required" }, 403);
+    const existing2fa = await env.DB.prepare(`SELECT totp_enabled FROM users WHERE id = ?1`).bind(me.id).first();
+    if (existing2fa && existing2fa.totp_enabled) {
+      return json({ error: "totp_already_enabled", note: "Nonaktifkan 2FA dengan password terlebih dahulu." }, 403);
+    }
     const rl = await hitRate(env, "2fa-set|" + me.id, 10, 15 * 60_000);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     if (!isVaultConfigured(env)) return json({ error: "vault_unconfigured" }, 503);
@@ -554,7 +558,7 @@ export async function handleAuth(request, env, url) {
       challenge,
       rpId: rpIdFor(request),
       timeout: 60000,
-      userVerification: "preferred",
+      userVerification: "required",
       allowCredentials,
     });
   }
@@ -608,7 +612,7 @@ export async function handleAuth(request, env, url) {
     ).bind(pk.user_id).first();
     if (!u || u.status !== "approved") return json({ error: "account_unavailable" }, 403);
 
-    const ad = await verifyAuthenticatorData(authDataBytes, rpId);
+    const ad = await verifyAuthenticatorData(authDataBytes, rpId, null, { requireUV: true });
     if (!ad.ok) return json({ error: ad.error }, 401);
 
     const sigOk = await verifyAssertionSignature(pk.public_key, pk.alg, authDataBytes, clientDataBytes, sigBytes);
@@ -617,7 +621,7 @@ export async function handleAuth(request, env, url) {
       return json({ error: "invalid_signature" }, 401);
     }
 
-    if (pk.sign_count > 0 && ad.signCount > 0 && ad.signCount <= pk.sign_count) {
+    if ((pk.sign_count > 0 || ad.signCount > 0) && ad.signCount <= pk.sign_count) {
       await audit(env, u, "login.passkey_cloned", u.email, { stored: pk.sign_count, got: ad.signCount }, request);
       return json({ error: "passkey_sign_count_anomaly" }, 401);
     }

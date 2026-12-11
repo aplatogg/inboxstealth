@@ -105,11 +105,12 @@ export async function handleAdmin(request, env, url, user) {
     if (!canManage(user, target)) return json({ error: "not_permitted", reason: "target_rank_higher_or_equal" }, 403);
 
     const { results: boxes } = await env.DB.prepare(`SELECT address FROM inboxes WHERE user_id = ?1`).bind(id).all();
-    for (const b of boxes || []) {
-      const { results: msgs } = await env.DB.prepare(`SELECT raw_key FROM messages WHERE inbox = ?1`).bind(b.address).all();
-      for (const m of msgs || []) if (m.raw_key) await fileDel(env, m.raw_key);
-      const { results: atts } = await env.DB.prepare(`SELECT r2_key FROM attachments WHERE inbox = ?1`).bind(b.address).all();
-      for (const a of atts || []) if (a.r2_key) await fileDel(env, a.r2_key);
+    const kvKeys = [];
+    for (const b of (boxes || []).slice(0, 20)) {
+      const { results: msgs } = await env.DB.prepare(`SELECT raw_key FROM messages WHERE inbox = ?1 LIMIT 25`).bind(b.address).all();
+      for (const m of msgs || []) if (m.raw_key) kvKeys.push(m.raw_key);
+      const { results: atts } = await env.DB.prepare(`SELECT r2_key FROM attachments WHERE inbox = ?1 LIMIT 25`).bind(b.address).all();
+      for (const a of atts || []) if (a.r2_key) kvKeys.push(a.r2_key);
     }
 
     await env.DB.batch([
@@ -130,6 +131,9 @@ export async function handleAdmin(request, env, url, user) {
       env.DB.prepare(`DELETE FROM webauthn_challenges WHERE user_id = ?1`).bind(id),
       env.DB.prepare(`DELETE FROM users WHERE id = ?1`).bind(id),
     ]);
+    if (kvKeys.length) {
+      await Promise.allSettled(kvKeys.slice(0, 25).map((k) => fileDel(env, k)));
+    }
     await audit(env, user, "user.delete", target.email, { role: target.role }, request);
     return json({ ok: true, deleted: target.email });
   }
@@ -214,12 +218,16 @@ export async function handleAdmin(request, env, url, user) {
           return json({ error: "forbidden", reason: "target_rank_higher_or_equal" }, 403);
         }
       }
-      await ensureInbox(env, to, domain, user.id);
+      const ensured = await ensureInbox(env, to, domain, user.id);
+      if (ensured && ensured.conflict) {
+        return json({ error: "inbox_conflict", note: "Alamat inbox dimiliki atau ditombstone oleh akun lain." }, 409);
+      }
     }
     const enc = new TextEncoder().encode(String(b.raw));
     if (enc.length > maxMailBytes(env))
       return json({ error: "message_too_large", max_bytes: maxMailBytes(env) }, 413);
     const id = await ingest(env, to, enc);
+    if (!id) return json({ error: "ingest_rejected" }, 409);
     await audit(env, user, "message.inject", to, null, request);
     return json({ ok: true, id, address: to }, 201);
   }

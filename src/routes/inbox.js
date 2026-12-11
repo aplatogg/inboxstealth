@@ -15,7 +15,7 @@ import {
 
 /* ---------------- SSE ---------------- */
 export async function handleEvents(request, env, url, user) {
-  const rl = await hitRate(env, "sse|" + ipOf(request), 60, 5 * 60_000);
+  const rl = await hitRate(env, "sse|" + ipOf(request), 180, 5 * 60_000);
   if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
   const address = (url.searchParams.get("address") || "").toLowerCase();
   const isAll = address === "__all__";
@@ -591,34 +591,36 @@ async function fetchInboxMessagesForMatrix(env, address, ownerUserId) {
 
 async function enrichMatrixAccount(env, row, nowMs = now(), preloadedMsgs = null, peerServicesOnAddr = null) {
   // Decrypt sensitive vault fields (and auto-migrate legacy plaintext rows in D1 to AES-256-GCM only when VAULT_SECRET is configured)
+  const uid = row.user_id || "";
+  const isEncrypted = (v) => Boolean(v && (String(v).startsWith("enc:v1:") || String(v).startsWith("enc:v2:")));
   const needsEncryptMigration =
     isVaultConfigured(env) && (
-      (row.password && !String(row.password).startsWith("enc:v1:")) ||
-      (row.totp_secret && !String(row.totp_secret).startsWith("enc:v1:")) ||
-      (row.api_key && !String(row.api_key).startsWith("enc:v1:")) ||
-      (row.recovery_codes && !String(row.recovery_codes).startsWith("enc:v1:"))
+      (row.password && !isEncrypted(row.password)) ||
+      (row.totp_secret && !isEncrypted(row.totp_secret)) ||
+      (row.api_key && !isEncrypted(row.api_key)) ||
+      (row.recovery_codes && !isEncrypted(row.recovery_codes))
     );
 
   const [plainPassword, plainTotpSecret, plainApiKey, plainRecovery] = await Promise.all([
-    decryptVaultField(env, row.password),
-    decryptVaultField(env, row.totp_secret),
-    decryptVaultField(env, row.api_key),
-    decryptVaultField(env, row.recovery_codes),
+    decryptVaultField(env, row.password, `matrix:${uid}:password`),
+    decryptVaultField(env, row.totp_secret, `matrix:${uid}:totp_secret`),
+    decryptVaultField(env, row.api_key, `matrix:${uid}:api_key`),
+    decryptVaultField(env, row.recovery_codes, `matrix:${uid}:recovery_codes`),
   ]);
 
   if (needsEncryptMigration) {
     try {
       const [ePw, eTotp, eKey, eRec] = await Promise.all([
-        encryptVaultField(env, plainPassword),
-        encryptVaultField(env, plainTotpSecret),
-        encryptVaultField(env, plainApiKey),
-        encryptVaultField(env, plainRecovery),
+        encryptVaultField(env, plainPassword, `matrix:${uid}:password`),
+        encryptVaultField(env, plainTotpSecret, `matrix:${uid}:totp_secret`),
+        encryptVaultField(env, plainApiKey, `matrix:${uid}:api_key`),
+        encryptVaultField(env, plainRecovery, `matrix:${uid}:recovery_codes`),
       ]);
       const ok =
-        (!plainPassword || (ePw && ePw.startsWith("enc:v1:"))) &&
-        (!plainTotpSecret || (eTotp && eTotp.startsWith("enc:v1:"))) &&
-        (!plainApiKey || (eKey && eKey.startsWith("enc:v1:"))) &&
-        (!plainRecovery || (eRec && eRec.startsWith("enc:v1:")));
+        (!plainPassword || isEncrypted(ePw)) &&
+        (!plainTotpSecret || isEncrypted(eTotp)) &&
+        (!plainApiKey || isEncrypted(eKey)) &&
+        (!plainRecovery || isEncrypted(eRec));
       if (ok) {
         await env.DB.prepare(
           `UPDATE matrix_accounts SET password = ?2, totp_secret = ?3, api_key = ?4, recovery_codes = ?5 WHERE id = ?1`
@@ -724,11 +726,14 @@ async function enrichMatrixAccountList(env, rows, nowMs = now()) {
     peerMap.get(a).push(String(r.service || ""));
   }
   const msgMap = new Map();
-  await Promise.all(
-    [...uniquePairs.entries()].map(async ([key, { uid, addr }]) => {
-      msgMap.set(key, await fetchInboxMessagesForMatrix(env, addr, uid));
-    })
-  );
+  const pairList = [...uniquePairs.entries()];
+  for (let i = 0; i < pairList.length; i += 10) {
+    await Promise.all(
+      pairList.slice(i, i + 10).map(async ([key, { uid, addr }]) => {
+        msgMap.set(key, await fetchInboxMessagesForMatrix(env, addr, uid));
+      }),
+    );
+  }
   return Promise.all(arr.map((r) => enrichMatrixAccount(env, r, nowMs, msgMap.get(`${r.user_id || ""}|${r.address}`), peerMap.get(r.address))));
 }
 
@@ -740,7 +745,7 @@ async function handleMatrixApi(request, env, url, user, p, method) {
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const added = await syncMatrixFromInboxes(env, user.id, t);
     const { results } = await env.DB.prepare(
-      `SELECT * FROM matrix_accounts WHERE user_id = ?1 AND status != 'archived' ORDER BY updated_at DESC, created_at DESC LIMIT 300`
+      `SELECT * FROM matrix_accounts WHERE user_id = ?1 AND status != 'archived' ORDER BY updated_at DESC, created_at DESC LIMIT 100`
     ).bind(user.id).all();
     const list = await enrichMatrixAccountList(env, results || [], t);
     return json({ ok: true, added, accounts: list });
@@ -748,7 +753,7 @@ async function handleMatrixApi(request, env, url, user, p, method) {
 
   if (p === "/api/matrix" && method === "GET") {
     let { results } = await env.DB.prepare(
-      `SELECT * FROM matrix_accounts WHERE user_id = ?1 AND status != 'archived' ORDER BY updated_at DESC, created_at DESC LIMIT 300`
+      `SELECT * FROM matrix_accounts WHERE user_id = ?1 AND status != 'archived' ORDER BY updated_at DESC, created_at DESC LIMIT 100`
     ).bind(user.id).all();
     let autoSynced = 0;
     const totalRow = (!results || results.length === 0)
@@ -762,7 +767,7 @@ async function handleMatrixApi(request, env, url, user, p, method) {
       autoSynced = await syncMatrixFromInboxes(env, user.id, t);
       if (autoSynced > 0) {
         const res2 = await env.DB.prepare(
-          `SELECT * FROM matrix_accounts WHERE user_id = ?1 AND status != 'archived' ORDER BY updated_at DESC, created_at DESC LIMIT 300`
+          `SELECT * FROM matrix_accounts WHERE user_id = ?1 AND status != 'archived' ORDER BY updated_at DESC, created_at DESC LIMIT 100`
         ).bind(user.id).all();
         results = res2.results || [];
       }
@@ -815,6 +820,7 @@ async function handleMatrixApi(request, env, url, user, p, method) {
           if ((!ex || ex.user_id === user.id) && (!tomb || !tomb.user_id || tomb.user_id === user.id)) {
             localPart   = candLocal;
             fullAddress = candAddr;
+            b._matchedPersona = candPersona;
             break;
           }
         }
@@ -822,6 +828,7 @@ async function handleMatrixApi(request, env, url, user, p, method) {
           const candPersona = generatePersona(b.region || "random");
           localPart   = `${localPartFromPersona(candPersona)}${digits(2)}`;
           fullAddress = `${localPart}@${domainName}`;
+          b._matchedPersona = candPersona;
         }
       }
     }
@@ -838,7 +845,7 @@ async function handleMatrixApi(request, env, url, user, p, method) {
     }
 
     const boxNote = tag ? `${service} (${tag})` : service;
-    const matrixPersona = generatePersona(b.region || "random");
+    const matrixPersona = b._matchedPersona || generatePersona(b.region || "random");
     const ensured = await ensureInbox(env, fullAddress, domainName, user.id, ttlFor(user, null), boxNote, JSON.stringify(matrixPersona));
     if (ensured.conflict) {
       return json({ error: "address_taken", note: "Alamat inbox sudah dipakai pengguna lain." }, 409);
@@ -869,10 +876,10 @@ async function handleMatrixApi(request, env, url, user, p, method) {
     }
 
     const [encPassword, encTotp, encApiKey, encRecCodes] = await Promise.all([
-      encryptVaultField(env, password),
-      encryptVaultField(env, totpSecret),
-      encryptVaultField(env, apiKey),
-      encryptVaultField(env, recCodes),
+      encryptVaultField(env, password, `matrix:${user.id}:password`),
+      encryptVaultField(env, totpSecret, `matrix:${user.id}:totp_secret`),
+      encryptVaultField(env, apiKey, `matrix:${user.id}:api_key`),
+      encryptVaultField(env, recCodes, `matrix:${user.id}:recovery_codes`),
     ]);
     if (
       (password && !encPassword) ||
@@ -973,17 +980,18 @@ async function handleMatrixApi(request, env, url, user, p, method) {
         expiresAt = (Number.isFinite(td) && td > 0) ? (t + Math.min(3650, td) * 86400_000) : null;
       }
 
+      const uid = row.user_id || user.id;
       const [encPassword, encTotp, encApiKey, encRecCodes] = await Promise.all([
-        encryptVaultField(env, password),
-        encryptVaultField(env, totpSecret),
-        encryptVaultField(env, apiKey),
-        encryptVaultField(env, recCodes),
+        b.password !== undefined ? encryptVaultField(env, password, `matrix:${uid}:password`) : Promise.resolve(row.password),
+        b.totp_secret !== undefined ? encryptVaultField(env, totpSecret, `matrix:${uid}:totp_secret`) : Promise.resolve(row.totp_secret),
+        b.api_key !== undefined ? encryptVaultField(env, apiKey, `matrix:${uid}:api_key`) : Promise.resolve(row.api_key),
+        b.recovery_codes !== undefined ? encryptVaultField(env, recCodes, `matrix:${uid}:recovery_codes`) : Promise.resolve(row.recovery_codes),
       ]);
       if (
-        (password && !encPassword) ||
-        (totpSecret && !encTotp) ||
-        (apiKey && !encApiKey) ||
-        (recCodes && !encRecCodes)
+        (b.password !== undefined && password && !encPassword) ||
+        (b.totp_secret !== undefined && totpSecret && !encTotp) ||
+        (b.api_key !== undefined && apiKey && !encApiKey) ||
+        (b.recovery_codes !== undefined && recCodes && !encRecCodes)
       ) {
         return json({ error: "vault_unconfigured", note: "Enkripsi vault gagal karena VAULT_SECRET belum dikonfigurasi." }, 503);
       }
@@ -1021,7 +1029,10 @@ async function handleMatrixApi(request, env, url, user, p, method) {
         const box = await inboxRow(env, row.address);
         if (box && box.user_id === user.id) {
           await purgeInboxContents(env, row.address);
-          await env.DB.prepare(`DELETE FROM inboxes WHERE address = ?1`).bind(row.address).run();
+          await env.DB.batch([
+            env.DB.prepare(`INSERT OR IGNORE INTO address_tombstones (address, user_id, created_at) VALUES (?1, ?2, ?3)`).bind(row.address, user.id, t),
+            env.DB.prepare(`DELETE FROM inboxes WHERE address = ?1`).bind(row.address),
+          ]);
         }
       }
       await audit(env, user, "matrix.delete", row.address, { id, service: row.service }, request);
@@ -1244,13 +1255,13 @@ export async function handleInboxRoutes(request, env, url, user) {
     if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
     const { results: msgs } = await env.DB.prepare(`SELECT raw_key FROM messages WHERE inbox = ?1`).bind(address).all();
     const { results: atts } = await env.DB.prepare(`SELECT r2_key FROM attachments WHERE inbox = ?1`).bind(address).all();
-    for (const m of msgs || []) if (m.raw_key) await fileDel(env, m.raw_key);
-    for (const a of atts || []) if (a.r2_key) await fileDel(env, a.r2_key);
     await env.DB.batch([
       env.DB.prepare(`DELETE FROM attachments WHERE inbox = ?1`).bind(address),
       env.DB.prepare(`DELETE FROM messages WHERE inbox = ?1`).bind(address),
       env.DB.prepare(`DELETE FROM inbox_log WHERE inbox = ?1`).bind(address),
     ]);
+    const kvKeys = [...(msgs || []).map((m) => m.raw_key), ...(atts || []).map((a) => a.r2_key)].filter(Boolean).slice(0, 25);
+    if (kvKeys.length) await Promise.allSettled(kvKeys.map((k) => fileDel(env, k)));
     await audit(env, user, "inbox.clear", address, { deleted: (msgs || []).length }, request);
     return json({ ok: true, address, deleted: (msgs || []).length });
   }
@@ -1270,7 +1281,7 @@ export async function handleInboxRoutes(request, env, url, user) {
          FROM messages m
          LEFT JOIN inboxes i ON i.address = m.inbox
         WHERE m.inbox = ?1 AND (m.expires_at > ?2 OR i.pinned = 1)
-        ORDER BY m.received_at DESC LIMIT 500`
+        ORDER BY m.received_at DESC LIMIT 200`
     ).bind(address, now()).all();
     const rows = msgs || [];
     await audit(env, user, "inbox.export", address, { format: fmt, count: rows.length }, request);
@@ -1292,9 +1303,15 @@ export async function handleInboxRoutes(request, env, url, user) {
         { name: "messages.csv", bytes: "\uFEFF" + [HEADER.join(",")].concat(rows.map(csvLine)).join("\r\n") },
         { name: "messages.json", bytes: JSON.stringify(rows.map(({ raw_key, ...m }) => ({ ...m, has_eml: !!raw_key })), null, 2) },
       ];
+      let emlFetched = 0;
       for (const m of rows) {
         if (!m.raw_key) continue;
+        if (emlFetched >= 35 || (m.raw_size && totalEmlBytes + Number(m.raw_size) > MAX_EML_ZIP_BYTES)) {
+          truncated++;
+          continue;
+        }
         const obj = await fileGet(env, m.raw_key);
+        emlFetched++;
         if (!obj) continue;
         const buf = obj.body instanceof Uint8Array
           ? obj.body
@@ -1426,6 +1443,9 @@ export async function handleInboxRoutes(request, env, url, user) {
     }
 
     const wantPinTrue = hasPinned && (body.pinned === true || body.pinned === 1 || body.pinned === "1");
+    if (wantPinTrue && user.role === "member") {
+      return json({ error: "pin_requires_vip", note: "Fitur pin inbox khusus untuk VIP ke atas." }, 403);
+    }
     const wasActive = box.expires_at > now() || box.pinned === 1;
     if (!wasActive && (hasTtl || wantPinTrue)) {
       const q = await quotaCheck(env, user, box.domain);
@@ -1532,8 +1552,12 @@ export async function handleInboxRoutes(request, env, url, user) {
     if (!box) return json({ error: "not_found" }, 404);
     if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
     const att = await env.DB.prepare(
-      `SELECT * FROM attachments WHERE id = ?1 AND message_id = ?2 AND inbox = ?3`
-    ).bind(attId, messageId, address).first();
+      `SELECT a.* FROM attachments a
+         JOIN messages m ON m.id = a.message_id AND m.inbox = a.inbox
+         LEFT JOIN inboxes i ON i.address = a.inbox
+        WHERE a.id = ?1 AND a.message_id = ?2 AND a.inbox = ?3
+          AND (m.expires_at > ?4 OR i.pinned = 1)`
+    ).bind(attId, messageId, address, now()).first();
     if (!att) return json({ error: "attachment_not_found" }, 404);
     const obj = await fileGet(env, att.r2_key);
     if (!obj) return json({ error: "attachment_not_found" }, 404);

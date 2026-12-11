@@ -25,14 +25,7 @@ self.addEventListener("fetch", (e) => {
   if (req.mode === "navigate") {
     e.respondWith(
       fetch(req)
-        .then((res) => {
-          if (url.pathname === "/" && res && res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE).then((c) => c.put("/", copy)).catch(() => {});
-          }
-          return res;
-        })
-        .catch(() => caches.match(url.pathname === "/" ? "/" : req))
+        .catch(() => caches.match("/offline.html").then((hit) => hit || new Response("Offline", { status: 503, headers: { "Content-Type": "text/plain" } })))
     );
     return;
   }
@@ -47,7 +40,7 @@ self.addEventListener("fetch", (e) => {
           }
           return res;
         })
-        .catch(() => caches.match(req))
+        .catch(() => caches.match(req).then((hit) => hit || new Response("Offline", { status: 503, headers: { "Content-Type": "text/plain" } })))
     );
     return;
   }
@@ -62,7 +55,7 @@ self.addEventListener("fetch", (e) => {
           }
           return res;
         })
-        .catch(() => hit);
+        .catch(() => hit || new Response("Offline", { status: 503, headers: { "Content-Type": "text/plain" } }));
       return hit || net;
     })
   );

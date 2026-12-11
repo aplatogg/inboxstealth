@@ -176,42 +176,44 @@ export async function fireWebhook(env, address, msg) {
       `SELECT id, url, secret FROM webhooks WHERE address = ?1 AND active = 1 LIMIT 5`
     ).bind(address).all();
     if (!results || !results.length) return;
-    for (const h of results) {
-      let whHost = "";
-      try { whHost = new URL(h.url).hostname.toLowerCase().replace(/\.$/, ""); } catch {}
-      const ownDom = whHost
-        ? await env.DB.prepare(`SELECT domain FROM domains WHERE domain = ?1 OR ?1 LIKE '%.' || domain LIMIT 1`).bind(whHost).first()
-        : null;
-      if (!whHost || ownDom || !(await resolveAndValidateWebhookHost(h.url))) {
-        await env.DB.prepare(`UPDATE webhooks SET last_status = -2, last_at = ?2 WHERE id = ?1`)
-          .bind(h.id, now()).run();
-        continue;
-      }
-      const payload = JSON.stringify({
-        event: "message.new", inbox: address,
-        id: msg.id, from: msg.from, subject: msg.subject,
-        received_at: msg.received_at, attachments: msg.attachments || 0,
-      });
-      const headers = { "content-type": "application/json", "user-agent": "menyurat-webhook/1" };
-      if (h.secret) {
-        const plainSecret = await decryptVaultField(env, h.secret);
-        if (plainSecret) {
-          const ts = String(now());
-          headers["x-menyurat-timestamp"] = ts;
-          headers["x-menyurat-signature"] = "sha256=" + await hmacHex(plainSecret, ts + "." + payload);
+    await Promise.allSettled(
+      results.map(async (h) => {
+        let whHost = "";
+        try { whHost = new URL(h.url).hostname.toLowerCase().replace(/\.$/, ""); } catch {}
+        const ownDom = whHost
+          ? await env.DB.prepare(`SELECT domain FROM domains WHERE domain = ?1 OR ?1 LIKE '%.' || domain LIMIT 1`).bind(whHost).first()
+          : null;
+        if (!whHost || ownDom || !(await resolveAndValidateWebhookHost(h.url))) {
+          await env.DB.prepare(`UPDATE webhooks SET last_status = -2, last_at = ?2 WHERE id = ?1`)
+            .bind(h.id, now()).run();
+          return;
         }
-      }
-      const ctrl = new AbortController();
-      const to = setTimeout(() => ctrl.abort(), 5000);
-      try {
-        const res = await fetch(h.url, { method: "POST", headers, body: payload, redirect: "manual", signal: ctrl.signal });
-        await env.DB.prepare(`UPDATE webhooks SET last_status = ?2, last_at = ?3 WHERE id = ?1`)
-          .bind(h.id, res.status, now()).run();
-      } catch {
-        await env.DB.prepare(`UPDATE webhooks SET last_status = -1, last_at = ?2 WHERE id = ?1`)
-          .bind(h.id, now()).run();
-      } finally { clearTimeout(to); }
-    }
+        const payload = JSON.stringify({
+          event: "message.new", inbox: address,
+          id: msg.id, from: msg.from, subject: msg.subject,
+          received_at: msg.received_at, attachments: msg.attachments || 0,
+        });
+        const headers = { "content-type": "application/json", "user-agent": "menyurat-webhook/1" };
+        if (h.secret) {
+          const plainSecret = await decryptVaultField(env, h.secret, `webhook:${address}`);
+          if (plainSecret) {
+            const ts = String(now());
+            headers["x-menyurat-timestamp"] = ts;
+            headers["x-menyurat-signature"] = "sha256=" + await hmacHex(plainSecret, ts + "." + payload);
+          }
+        }
+        const ctrl = new AbortController();
+        const to = setTimeout(() => ctrl.abort(), 3500);
+        try {
+          const res = await fetch(h.url, { method: "POST", headers, body: payload, redirect: "manual", signal: ctrl.signal });
+          await env.DB.prepare(`UPDATE webhooks SET last_status = ?2, last_at = ?3 WHERE id = ?1`)
+            .bind(h.id, res.status, now()).run();
+        } catch {
+          await env.DB.prepare(`UPDATE webhooks SET last_status = -1, last_at = ?2 WHERE id = ?1`)
+            .bind(h.id, now()).run();
+        } finally { clearTimeout(to); }
+      }),
+    );
   } catch (e) { console.error("webhook error:", e); }
 }
 
@@ -230,8 +232,13 @@ export async function handleWebhookRoutes(request, env, url, user, address) {
   }
   if (method === "POST") {
     if (rank(user.role) < 2) return json({ error: "vip_required", note: "webhook hanya untuk VIP ke atas" }, 403);
+    const rl = await hitRate(env, "wh-add|" + user.id, 20, 15 * 60_000);
+    if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const b = await request.json().catch(() => ({}));
     const whUrl = String(b.url || "").trim();
+    if (whUrl.length > 500) {
+      return json({ error: "invalid_url", note: "URL webhook maksimal 500 karakter" }, 400);
+    }
     const selfHost = url.hostname.toLowerCase().replace(/^www\./, "");
     if (!isSafeWebhookUrl(whUrl, selfHost))
       return json({ error: "invalid_url", note: "URL harus http(s) publik, bukan alamat internal" }, 400);
@@ -244,7 +251,7 @@ export async function handleWebhookRoutes(request, env, url, user, address) {
     if ((cnt ? cnt.n : 0) >= 3) return json({ error: "webhook_limit", max: 3 }, 400);
     if (!isVaultConfigured(env)) return json({ error: "vault_unconfigured" }, 503);
     const id = crypto.randomUUID(), secret = randomToken(24);
-    const storedSecret = await encryptVaultField(env, secret);
+    const storedSecret = await encryptVaultField(env, secret, `webhook:${address}`);
     if (!storedSecret) return json({ error: "vault_unconfigured" }, 503);
     await env.DB.prepare(`INSERT INTO webhooks (id,address,url,secret,active,created_at) VALUES (?1,?2,?3,?4,1,?5)`)
       .bind(id, address, whUrl, storedSecret, now()).run();

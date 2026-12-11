@@ -47,6 +47,18 @@ function createMockEnv() {
           return this;
         },
         async first() {
+          if (sql.includes("INSERT INTO login_attempts") && sql.includes("RETURNING")) {
+            const [key, t, windowMs, maxAttempts, lockMs] = this._args;
+            const prev = loginAttempts.get(key);
+            if (!prev || (t - prev.window_start) > windowMs) {
+              const row = { count: 1, window_start: t, locked_until: 0 };
+              loginAttempts.set(key, row);
+              return { count: row.count, locked_until: row.locked_until };
+            }
+            prev.count += 1;
+            if (prev.count >= maxAttempts) prev.locked_until = t + lockMs;
+            return { count: prev.count, locked_until: prev.locked_until };
+          }
           if (sql.includes("INSERT INTO rate_limits") && sql.includes("RETURNING")) {
             const [key, t, windowMs] = this._args;
             const prev = rateLimits.get(key);
@@ -476,9 +488,10 @@ describe("6. Hardening Regressions (Atomic hitRate, CSP Hash Key, Schema Complet
     expect(inboxSrc).toContain("if (hasPinned)");
   });
 
-  it("caches '/' only for root pathname in public/sw.js (B2)", () => {
+  it("does not cache '/' HTML and returns explicit 503 offline fallback in public/sw.js (B2)", () => {
     const swSrc = fs.readFileSync(path.resolve("public/sw.js"), "utf8");
-    expect(swSrc).toContain('url.pathname === "/" && res && res.ok');
+    expect(swSrc).not.toContain('caches.open(CACHE).then((c) => c.put("/", copy))');
+    expect(swSrc).toContain('new Response("Offline", { status: 503');
   });
 
   it("hides owner/admin reset requests and owner counts from non-owner staff", () => {
@@ -568,7 +581,10 @@ describe("6. Hardening Regressions (Atomic hitRate, CSP Hash Key, Schema Complet
             bind(...args) {
               return {
                 async first() {
-                  if (sql.includes("FROM inboxes WHERE address")) {
+                  if (sql.includes("SELECT totp_enabled FROM users WHERE id")) {
+              return { totp_enabled: 1 };
+            }
+            if (sql.includes("FROM inboxes WHERE address")) {
                     return {
                       address: "alice@moffe.eu.cc",
                       domain: "moffe.eu.cc",
@@ -643,7 +659,7 @@ describe("6. Hardening Regressions (Atomic hitRate, CSP Hash Key, Schema Complet
   it("enforces TTL message cleanup in cron.js and skips foreign tombstones in Matrix random spawn", () => {
     const cronSrc = fs.readFileSync(path.resolve("src/cron.js"), "utf8");
     const inboxSrc = fs.readFileSync(path.resolve("src/routes/inbox.js"), "utf8");
-    const deadQuery = cronSrc.slice(cronSrc.indexOf("FROM messages"), cronSrc.indexOf("LIMIT 200"));
+    const deadQuery = cronSrc.slice(cronSrc.indexOf("FROM messages"), cronSrc.indexOf("LIMIT 20"));
     expect(deadQuery).not.toContain("matrix_accounts");
     expect(inboxSrc).toContain("tombstoneRow(env, candAddr)");
     expect(inboxSrc).not.toContain("ex.expires_at <= t && ex.pinned !== 1");
@@ -825,5 +841,130 @@ describe("Worldwide Persona Generator", () => {
     const rand = generatePersona("random");
     expect(regions).toContain(rand.region);
     expect(rand.maps_url).toContain("https://www.google.com/maps/search/?api=1&query=");
+  });
+});
+
+describe("9. Post-Audit Security Regressions (Vault AAD, MIME, WebAuthn UV, 2FA, Pin)", () => {
+  it("encryptVaultField does not skip strings prefixed with enc:v1: and enforces enc:v2: AAD", async () => {
+    const env = { VAULT_SECRET: "test-vault-secret-32bytes-minimum!!" };
+    const literal = "enc:v1:not-actually-encrypted";
+    const stored = await encryptVaultField(env, literal, "matrix:u1:pass");
+    expect(stored.startsWith("enc:v2:")).toBe(true);
+    expect(stored).not.toBe(literal);
+
+    const decrypted = await decryptVaultField(env, stored, "matrix:u1:pass");
+    expect(decrypted).toBe(literal);
+
+    expect(await decryptVaultField(env, stored, "matrix:u2:pass")).toBe(null);
+  });
+
+  it("parseEmail rejects image/svg+xml cid: inline parts and preserves 8bit latin1 bytes", async () => {
+    const boundary = "b123";
+    const raw =
+      `From: sender@example.com\r\n` +
+      `To: test@menyurat.me\r\n` +
+      `Subject: CID Test\r\n` +
+      `MIME-Version: 1.0\r\n` +
+      `Content-Type: multipart/related; boundary="${boundary}"\r\n\r\n` +
+      `--${boundary}\r\n` +
+      `Content-Type: text/html; charset=utf-8\r\n\r\n` +
+      `<p>Hi <img src="cid:evil.svg"><img src="cid:ok.png"></p>\r\n` +
+      `--${boundary}\r\n` +
+      `Content-Type: image/svg+xml\r\n` +
+      `Content-ID: <evil.svg>\r\n\r\n` +
+      `<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>\r\n` +
+      `--${boundary}\r\n` +
+      `Content-Type: image/png\r\n` +
+      `Content-ID: <ok.png>\r\n` +
+      `Content-Transfer-Encoding: base64\r\n\r\n` +
+      `iVBORw0KGgo=\r\n` +
+      `--${boundary}--\r\n`;
+
+    const parsed = parseEmail(raw);
+    expect(parsed.html).not.toContain("data:image/svg+xml");
+    expect(parsed.html).toContain("data:image/png;base64,iVBORw0KGgo=");
+  });
+
+  it("verifyAuthenticatorData enforces userVerification (UV) bit when requireUV is true", async () => {
+    const rpId = "menyurat.me";
+    const rpHash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(rpId)));
+    const makeAuthData = (flags, signCount) => {
+      const buf = new Uint8Array(37);
+      buf.set(rpHash, 0);
+      buf[32] = flags;
+      buf[33] = (signCount >>> 24) & 0xff;
+      buf[34] = (signCount >>> 16) & 0xff;
+      buf[35] = (signCount >>> 8) & 0xff;
+      buf[36] = signCount & 0xff;
+      return buf;
+    };
+    const upOnly = makeAuthData(0x01, 5);
+    const upAndUv = makeAuthData(0x05, 5);
+    expect((await verifyAuthenticatorData(upOnly, rpId, null, { requireUV: true })).ok).toBe(false);
+    expect((await verifyAuthenticatorData(upAndUv, rpId, null, { requireUV: true })).ok).toBe(true);
+  });
+
+  it("blocks POST /api/auth/2fa/setup when totp_enabled = 1 and blocks member pinning", async () => {
+    const token = "test-session-token-123";
+    const tokenHash = await sha256Hex(token);
+    const db = {
+      prepare(sql) {
+        return {
+          _args: [],
+          bind(...args) { this._args = args; return this; },
+          async first() {
+            if (sql.includes("FROM sessions s") && sql.includes("JOIN users u")) {
+              if (this._args[0] === tokenHash) {
+                return {
+                  id: "u1",
+                  email: "m@example.com",
+                  name: "Member",
+                  role: "member",
+                  status: "approved",
+                  totp_enabled: 1,
+                  expires_at: Date.now() + 60_000,
+                };
+              }
+              return null;
+            }
+            if (sql.includes("SELECT totp_enabled FROM users WHERE id")) {
+              return { totp_enabled: 1 };
+            }
+            if (sql.includes("FROM inboxes WHERE address")) {
+              return { address: "a@menyurat.me", user_id: "u1", pinned: 0, expires_at: Date.now() + 60_000 };
+            }
+            return null;
+          },
+          async run() { return { success: true }; },
+          async all() { return { results: [] }; },
+        };
+      },
+      async batch() {},
+    };
+    const env = { DB: db, VAULT_SECRET: "test-vault-secret-32bytes-minimum!!" };
+
+    const res2fa = await worker.fetch(new Request("https://menyurat.me/api/auth/2fa/setup", {
+      method: "POST",
+      headers: {
+        Origin: "https://menyurat.me",
+        Cookie: `mn_session=${token}`,
+      },
+    }), env);
+    expect(res2fa.status).toBe(403);
+    const body2fa = await res2fa.json();
+    expect(body2fa.error).toBe("totp_already_enabled");
+
+    const resPin = await worker.fetch(new Request("https://menyurat.me/api/inbox/a%40menyurat.me", {
+      method: "PATCH",
+      headers: {
+        Origin: "https://menyurat.me",
+        Cookie: `mn_session=${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ pinned: true }),
+    }), env);
+    expect(resPin.status).toBe(403);
+    const bodyPin = await resPin.json();
+    expect(bodyPin.error).toBe("pin_requires_vip");
   });
 });
