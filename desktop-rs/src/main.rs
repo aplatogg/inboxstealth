@@ -61,7 +61,39 @@ fn sanitize_filename(name: &str) -> String {
         base.to_string()
     };
     if final_name.chars().count() > 180 {
-        final_name = final_name.chars().take(180).collect();
+        if let Some(dot) = final_name.rfind('.') {
+            let ext = &final_name[dot..];
+            let ext_len = ext.chars().count();
+            if dot > 0 && ext_len <= 16 {
+                let stem_trunc: String = final_name[..dot]
+                    .chars()
+                    .take(180 - ext_len)
+                    .collect();
+                let safe_stem = stem_trunc.trim_end_matches(|c| c == '.' || c == ' ');
+                let prefix = if safe_stem.is_empty() {
+                    "menyurat-download"
+                } else {
+                    safe_stem
+                };
+                final_name = format!("{prefix}{ext}");
+            } else {
+                let trunc: String = final_name.chars().take(180).collect();
+                let safe = trunc.trim_end_matches(|c| c == '.' || c == ' ');
+                final_name = if safe.is_empty() {
+                    "menyurat-download".to_string()
+                } else {
+                    safe.to_string()
+                };
+            }
+        } else {
+            let trunc: String = final_name.chars().take(180).collect();
+            let safe = trunc.trim_end_matches(|c| c == '.' || c == ' ');
+            final_name = if safe.is_empty() {
+                "menyurat-download".to_string()
+            } else {
+                safe.to_string()
+            };
+        }
     }
     final_name
 }
