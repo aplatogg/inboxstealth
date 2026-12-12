@@ -234,7 +234,7 @@ export async function handleAdmin(request, env, url, user) {
 
   if (p === "/api/admin/inboxes" && method === "GET") {
     if (!hasSession) return json({ error: "session_required" }, 403);
-    const limit = Math.min(parseInt(url.searchParams.get("limit") || "200", 10) || 200, 500);
+    const limit = Math.max(1, Math.min(parseInt(url.searchParams.get("limit") || "200", 10) || 200, 500));
     const dom = normalizeDomain(url.searchParams.get("domain") || "");
     let sql = `SELECT i.address, i.domain, i.created_at, i.expires_at, i.pinned, i.user_id, i.note,
                       u.email AS owner_email, u.role AS owner_role,
@@ -298,7 +298,7 @@ export async function handleAdmin(request, env, url, user) {
   }
 
   if (p === "/api/admin/audit" && method === "GET") {
-    const limit = Math.min(parseInt(url.searchParams.get("limit") || "100", 10) || 100, 500);
+    const limit = Math.max(1, Math.min(parseInt(url.searchParams.get("limit") || "100", 10) || 100, 500));
     if (user.role === "owner") {
       const { results } = await env.DB.prepare(
         `SELECT id, actor_email, action, target, meta, ip, created_at FROM audit_log ORDER BY created_at DESC LIMIT ?1`
@@ -328,7 +328,7 @@ export async function handleAdmin(request, env, url, user) {
 
   if (p === "/api/admin/log" && method === "GET") {
     const q = (url.searchParams.get("address") || "").trim().toLowerCase();
-    const limit = Math.min(parseInt(url.searchParams.get("limit") || "200", 10) || 200, 500);
+    const limit = Math.max(1, Math.min(parseInt(url.searchParams.get("limit") || "200", 10) || 200, 500));
     if (user.role === "owner") {
       const sel = `SELECT id, inbox, domain, peer, peer_name, subject, message_id, first_at FROM inbox_log`;
       const rows = q

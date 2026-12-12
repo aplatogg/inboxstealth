@@ -329,7 +329,7 @@ async function enterApp(){
   render();
   nsInit();
   nsEnsureCustomLoaded().catch(() => {});
-  if (state.address && state.view !== "all") { loadInbox(); connectSSE(); }
+  if (state.address && state.view !== "all") { loadInbox(); if (!evtSource) connectSSE(); }
 }
 
 function closeAcct(){
@@ -642,7 +642,7 @@ function hasExternalImages(html){
 }
 
 function prepareEmailHtml(rawHtml, allowExternalImages){
-  let html = String(rawHtml || "").replace(/<base\b[^>]*>/gi, "");
+  let html = String(rawHtml || "").replace(/<(?:base|meta)\b[^>]*>/gi, "");
   if (!allowExternalImages) {
     const blank = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
     html = html
@@ -770,7 +770,8 @@ function renderPersonaGrid(p){
     rp.value = p.region;
     if (typeof rp._syncRegionUi === "function") rp._syncRegionUi();
   }
-  if ($("personaMapsLink")) $("personaMapsLink").href = p.maps_url || "#";
+  const safeMapsUrl = (p.maps_url && /^https?:\/\//i.test(p.maps_url)) ? p.maps_url : "#";
+  if ($("personaMapsLink")) $("personaMapsLink").href = safeMapsUrl;
   const fields = [
     ["Nama Lengkap", p.full_name, false],
     ["Username", p.username || (state.address || "").split("@")[0].replace(/[^a-z0-9]/gi, "") || "user", false],
@@ -1068,17 +1069,25 @@ async function renderMessageIntoColumn(col, listColId, targetAddress, id, opts =
       }
     } else showText();
 
-    q("delBtn").addEventListener("click", async () => {
-      await api("/api/message/" + encodeURIComponent(targetAddress) + "/" + encodeURIComponent(id), { method: "DELETE" });
-      state.messages = state.messages.filter((x) => x.id !== id);
-      const beforeAll = (state.allMessages || []).length;
-      state.allMessages = (state.allMessages || []).filter((x) => x.id !== id);
-      if (state.allMessages.length < beforeAll && state.allTotal > 0) state.allTotal--;
-      if (typeof opts.onDeleted === "function") opts.onDeleted();
-      loadAddresses(); loadMatrix({ silent: true });
+    q("delBtn").addEventListener("click", async (ev) => {
+      const btn = ev.currentTarget;
+      if (btn.disabled) return;
+      btn.disabled = true;
+      try {
+        await api("/api/message/" + encodeURIComponent(targetAddress) + "/" + encodeURIComponent(id), { method: "DELETE" });
+        state.messages = state.messages.filter((x) => x.id !== id);
+        const beforeAll = (state.allMessages || []).length;
+        state.allMessages = (state.allMessages || []).filter((x) => x.id !== id);
+        if (state.allMessages.length < beforeAll && state.allTotal > 0) state.allTotal--;
+        if (typeof opts.onDeleted === "function") opts.onDeleted();
+        loadAddresses(); loadMatrix({ silent: true });
+      } catch (e) {
+        btn.disabled = false;
+        toast("Gagal menghapus pesan: " + e.message, true);
+      }
     });
   } catch (e){
-    if (!state.me) return;
+    if (!state.me || (opts.isAll ? state.allSelected !== id : state.selected !== id)) return;
     col.innerHTML = '<div class="read-empty">Pesan gagal dimuat: ' + esc(e.message) + "</div>";
   }
 }
@@ -1717,7 +1726,7 @@ function renderAddrSwitcher(){
       if (!targetAddr || targetAddr === state.address) return;
       const item = (state.addressList || []).find((x) => x.address === targetAddr) || {};
       state.address = targetAddr;
-      state.expires = item.expires_at || 0;
+      state.expires = item.expires_at || (Date.now() + 86400_000);
       state.pinned = !!item.pinned;
       state.note = item.note || null;
       state.persona = null;
@@ -1848,7 +1857,7 @@ function renderAddresses(){
     b.addEventListener("click", () => {
       const item = (state.addressList || []).find((x) => x.address === b.dataset.open) || {};
       state.address = b.dataset.open;
-      state.expires = item.expires_at || 0;
+      state.expires = item.expires_at || (Date.now() + 86400_000);
       state.pinned = !!item.pinned;
       state.note = item.note || null;
       state.persona = null;
@@ -2138,7 +2147,7 @@ function renderMatrix(){
     if (a.email_otp) {
       otpCellHtml += `<button type="button" class="mx-otp-pill" data-mx-copy-val="${escAttr(a.email_otp)}" data-mx-copy-lbl="Kode OTP Email" title="Klik untuk salin OTP dari: ${escAttr(a.latest_subject || "")}">${icKey} ${esc(a.email_otp)}</button>`;
     }
-    if (a.magic_link) {
+    if (a.magic_link && /^https?:\/\//i.test(a.magic_link)) {
       otpCellHtml += `<a class="mx-link-pill" href="${escAttr(a.magic_link)}" target="_blank" rel="noopener noreferrer" title="Buka link verifikasi dari: ${escAttr(a.latest_subject || "")}">${icLink} Link</a>`;
     }
     if (!a.email_otp && !a.magic_link) {
@@ -3602,11 +3611,13 @@ function bindAppShellEvents(){
   on("acctLogout", "click", async () => {
     try { await api("/api/auth/logout", { method: "POST" }); } catch {}
     state.me = null; state.address = ""; state.expires = 0; state.pinned = false; state.note = null; state.persona = null;
-    state.messages = []; state.selected = null; state.read = new Set();
+    state.messages = []; state.selected = null; state.seen = null; state.seenReady = false; state.read = new Set();
     try { localStorage.removeItem("menyurat.read"); } catch {}
+    if (state.sel) state.sel.clear();
     state.allMessages = []; state.allTotal = 0; state.allSelected = null; state.allSelectedAddr = ""; state.allSeen = null; state.allSeenReady = false;
     state.matrixList = []; state.addressList = []; state.mxSeenOtps = null; state.mxSeenReady = false;
     state.lastReset = null; state.users = []; state.audit = []; state.adminDomains = [];
+    state.totp = null; state.stats = null; state.announcements = [];
     if ($("navMatrix")) $("navMatrix").textContent = "0";
     if ($("navAllCount")) $("navAllCount").textContent = "0";
     if ($("navAddr")) $("navAddr").textContent = "0";
@@ -3616,12 +3627,15 @@ function bindAppShellEvents(){
     if ($("totpCodes")) $("totpCodes").hidden = true;
     if ($("totpSetup")) $("totpSetup").hidden = true;
     if ($("resetQueue")) $("resetQueue").innerHTML = "";
+    if ($("statGrid")) $("statGrid").innerHTML = "";
+    if ($("annList")) $("annList").innerHTML = "";
+    if ($("userTable")) $("userTable").innerHTML = "";
+    if ($("auditRows")) $("auditRows").innerHTML = "";
     if ($("readCol")) $("readCol").innerHTML = "";
     if ($("allReadCol")) $("allReadCol").innerHTML = "";
     store.address = ""; store.expires = 0; store.pinned = false;
     clearTimeout(sseReconnectTimer);
     if (evtSource) { try { evtSource.close(); } catch {} evtSource = null; }
-    setSseLive(false);
     setSseLive(false);
     disconnectAllSSE();
     if ($("appShell")) $("appShell").hidden = true;
@@ -4199,7 +4213,6 @@ async function bulkDelete(){
     clearTimeout(sseReconnectTimer);
     if (evtSource) { try { evtSource.close(); } catch {} evtSource = null; }
     setSseLive(false);
-    setSseLive(false);
     render();
   }
   state.sel.clear();
@@ -4319,7 +4332,7 @@ function initRegionPickers(){
   setInterval(() => { if (state.me && state.address && state.view !== "all" && !evtSource && !document.hidden) loadInbox(); }, 15000);
   setInterval(() => { if (state.me && state.view === "all" && !allEvtSource && !document.hidden) loadAllInbox({ silent: true }); }, 10000);
   setInterval(() => { if (state.me && state.view === "matrix" && !document.hidden) loadMatrix({ silent: true }); }, 8000);
-  setInterval(() => { if (state.me && isStaff() && state.view === "users") loadUsers(); }, 20000);
+  setInterval(() => { if (state.me && isStaff() && state.view === "users" && !document.hidden) loadUsers(); }, 20000);
   const rm = location.hash.match(/#\/reset\?token=(.+)$/);
   if (rm){
     $("resetToken").value = decodeURIComponent(rm[1]);

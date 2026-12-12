@@ -537,7 +537,10 @@ export async function inboxRowOrRestoreFromMatrix(env, address, actingUser = nul
     if (role !== "member") {
       await env.DB.prepare(`UPDATE inboxes SET pinned = 1 WHERE address = ?1`).bind(address).run();
     } else {
-      await env.DB.prepare(`UPDATE messages SET expires_at = ?2 WHERE inbox = ?1 AND expires_at < ?2`).bind(address, newExp).run();
+      await env.DB.batch([
+        env.DB.prepare(`UPDATE messages SET expires_at = ?2 WHERE inbox = ?1 AND expires_at < ?2`).bind(address, newExp),
+        env.DB.prepare(`UPDATE attachments SET expires_at = ?2 WHERE inbox = ?1 AND expires_at < ?2`).bind(address, newExp),
+      ]);
     }
     return await inboxRow(env, address);
   } catch {

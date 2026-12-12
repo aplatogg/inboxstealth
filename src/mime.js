@@ -50,7 +50,7 @@ function param(str, name) {
   const re = new RegExp("(?:^|;\\s*)" + name + '\\s*=\\s*(?:"([^"]*)"|([^;\\s]+))', "i");
   const m = re.exec(str);
   if (!m) return "";
-  return m[1] !== undefined ? m[1] : m[2];
+  return decodeWord(m[1] !== undefined ? m[1] : m[2]);
 }
 
 /* ---------- encoding ---------- */
@@ -185,7 +185,7 @@ function walk(headerText, body, out, depth) {
 
   const disp = h["content-disposition"] || "";
   const isAttachment = /^\s*attachment\b/i.test(disp);
-  const filename = decodeWord(param(disp, "filename") || param(ct, "name") || "");
+  const filename = param(disp, "filename") || param(ct, "name") || "";
   const cid = (h["content-id"] || "").trim().replace(/^<|>$/g, "");
   const cte = h["content-transfer-encoding"] || "7bit";
   const charset = param(ct, "charset") || "utf-8";

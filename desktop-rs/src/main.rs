@@ -13,7 +13,7 @@ use wry::{WebContext, WebViewBuilder};
 const ICON_RGBA: &[u8] = include_bytes!("../assets/icon.rgba");
 const DEFAULT_URL: &str = "https://menyurat.me";
 
-fn is_internal_url(parsed: &Url, custom_origin: Option<&(String, String)>) -> bool {
+fn is_internal_url(parsed: &Url, custom_origin: Option<&(String, String, Option<u16>)>) -> bool {
     let scheme = parsed.scheme();
     let Some(host) = parsed.host_str() else {
         return false;
@@ -25,8 +25,8 @@ fn is_internal_url(parsed: &Url, custom_origin: Option<&(String, String)>) -> bo
     if is_prod {
         return scheme == "https";
     }
-    if let Some((c_scheme, c_host)) = custom_origin {
-        if scheme == c_scheme && h == *c_host {
+    if let Some((c_scheme, c_host, c_port)) = custom_origin {
+        if scheme == c_scheme && h == *c_host && parsed.port_or_known_default() == *c_port {
             return true;
         }
     }
@@ -48,18 +48,22 @@ fn sanitize_filename(name: &str) -> String {
         .collect();
     let trimmed = cleaned.trim().trim_end_matches(|c| c == '.' || c == ' ');
     let base = if trimmed.is_empty() { "menyurat-download" } else { trimmed };
-    let stem = base.split('.').next().unwrap_or("");
+    let stem = base.split('.').next().unwrap_or("").trim_end();
     let is_reserved = matches!(
         stem.to_ascii_uppercase().as_str(),
         "CON" | "PRN" | "AUX" | "NUL"
             | "COM1" | "COM2" | "COM3" | "COM4" | "COM5" | "COM6" | "COM7" | "COM8" | "COM9"
             | "LPT1" | "LPT2" | "LPT3" | "LPT4" | "LPT5" | "LPT6" | "LPT7" | "LPT8" | "LPT9"
     );
-    if is_reserved {
+    let mut final_name = if is_reserved {
         format!("_{base}")
     } else {
         base.to_string()
+    };
+    if final_name.chars().count() > 180 {
+        final_name = final_name.chars().take(180).collect();
     }
+    final_name
 }
 
 fn suggest_download_path(url_str: &str, default_path: &std::path::Path) -> PathBuf {
@@ -108,16 +112,26 @@ fn suggest_download_path(url_str: &str, default_path: &std::path::Path) -> PathB
 }
 
 fn main() -> wry::Result<()> {
-    let custom_env_url = std::env::var("MENYURAT_URL").ok();
-    let custom_origin = custom_env_url.as_deref().and_then(|u| {
+    let env_url = std::env::var("MENYURAT_URL").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let valid_custom = env_url.as_deref().and_then(|u| {
         Url::parse(u).ok().and_then(|p| {
-            p.host_str()
-                .map(|h| (p.scheme().to_string(), h.to_ascii_lowercase()))
+            if matches!(p.scheme(), "http" | "https") {
+                p.host_str().map(|h| (
+                    u.to_string(),
+                    (p.scheme().to_string(), h.to_ascii_lowercase(), p.port_or_known_default()),
+                ))
+            } else {
+                None
+            }
         })
     });
+    let target_url = valid_custom
+        .as_ref()
+        .map(|(u, _)| u.clone())
+        .unwrap_or_else(|| DEFAULT_URL.to_string());
+    let custom_origin = valid_custom.map(|(_, o)| o);
     let nav_custom_origin = custom_origin.clone();
     let win_custom_origin = custom_origin.clone();
-    let target_url = custom_env_url.unwrap_or_else(|| DEFAULT_URL.to_string());
 
     let data_dir = dirs::data_local_dir()
         .unwrap_or_else(std::env::temp_dir)
@@ -142,7 +156,7 @@ fn main() -> wry::Result<()> {
         .with_url(&target_url)
         .with_clipboard(true)
         .with_navigation_handler(move |nav_url: String| {
-            if nav_url == "about:blank" || nav_url.starts_with("blob:") || nav_url.starts_with("data:") {
+            if nav_url == "about:blank" || nav_url.starts_with("blob:") {
                 return true;
             }
             if let Ok(parsed) = Url::parse(&nav_url) {

@@ -844,6 +844,11 @@ async function handleMatrixApi(request, env, url, user, p, method) {
       if (q) return json(q, 429);
     }
 
+    const totpSecret = parseTotpSecretInput(b.totp_secret);
+    if (b.totp_secret && String(b.totp_secret).trim() && !totpSecret) {
+      return json({ error: "invalid_totp_secret", note: "Format secret 2FA TOTP (Base32 / otpauth://) tidak valid." }, 400);
+    }
+
     const boxNote = tag ? `${service} (${tag})` : service;
     const matrixPersona = b._matchedPersona || generatePersona(b.region || "random");
     const ensured = await ensureInbox(env, fullAddress, domainName, user.id, ttlFor(user, null), boxNote, JSON.stringify(matrixPersona));
@@ -858,10 +863,6 @@ async function handleMatrixApi(request, env, url, user, p, method) {
     const password = (b.password && String(b.password).trim())
       ? String(b.password).trim().slice(0, 200)
       : (b.generate_password === false ? null : generateStrongPassword(18));
-    const totpSecret = parseTotpSecretInput(b.totp_secret);
-    if (b.totp_secret && String(b.totp_secret).trim() && !totpSecret) {
-      return json({ error: "invalid_totp_secret", note: "Format secret 2FA TOTP (Base32 / otpauth://) tidak valid." }, 400);
-    }
     const apiKey        = String(b.api_key || "").trim().slice(0, 500) || null;
     const recCodes      = String(b.recovery_codes || "").trim().slice(0, 1000) || null;
     const opsecNote     = String(b.opsec_note || "").trim().slice(0, 300) || null;

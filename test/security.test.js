@@ -1116,4 +1116,39 @@ describe("9. Post-Audit Security Regressions (Vault AAD, MIME, WebAuthn UV, 2FA,
     expect(resPatch.status).toBe(403);
     expect(updatedNote).toBe(false);
   });
+
+  it("parseEmail preserves RFC 5987 filename*= UTF-8 attachment names without double-decoding", () => {
+    const boundary = "att5987";
+    const raw =
+      `From: sender@example.com\r\n` +
+      `To: test@menyurat.me\r\n` +
+      `Subject: Attachments\r\n` +
+      `MIME-Version: 1.0\r\n` +
+      `Content-Type: multipart/mixed; boundary="${boundary}"\r\n\r\n` +
+      `--${boundary}\r\n` +
+      `Content-Type: text/plain; charset=utf-8\r\n\r\n` +
+      `Body\r\n` +
+      `--${boundary}\r\n` +
+      `Content-Type: application/pdf\r\n` +
+      `Content-Disposition: attachment; filename*=UTF-8''caf%C3%A9.pdf\r\n` +
+      `Content-Transfer-Encoding: base64\r\n\r\n` +
+      `JVBERi0=\r\n` +
+      `--${boundary}\r\n` +
+      `Content-Type: text/plain\r\n` +
+      `Content-Disposition: attachment; filename*=UTF-8''%E6%97%A5%E6%9C%AC%E8%AA%9E.txt\r\n` +
+      `Content-Transfer-Encoding: base64\r\n\r\n` +
+      `aGVsbG8=\r\n` +
+      `--${boundary}--\r\n`;
+    const parsed = parseEmail(raw);
+    expect(parsed.attachments.map((a) => a.filename)).toEqual(["café.pdf", "日本語.txt"]);
+  });
+
+  it("prepareEmailHtml strips <meta> tags and admin endpoints clamp limit >= 1", () => {
+    const appSrc = fs.readFileSync(path.resolve("public/app.js"), "utf8");
+    expect(appSrc).toContain(".replace(/<(?:base|meta)\\b[^>]*>/gi");
+
+    const adminSrc = fs.readFileSync(path.resolve("src/routes/admin.js"), "utf8");
+    const matches = adminSrc.match(/Math\.max\(1,\s*Math\.min\(/g) || [];
+    expect(matches.length).toBeGreaterThanOrEqual(3);
+  });
 });
