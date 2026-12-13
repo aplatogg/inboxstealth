@@ -4359,9 +4359,9 @@ function initRegionPickers(){
     const lbl = document.createElement("span");
     lbl.style.cssText = "overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
     const caret = document.createElement("span");
-    caret.textContent = "▾";
     caret.setAttribute("aria-hidden", "true");
-    caret.style.cssText = "font-size:11px;color:var(--muted);flex:none";
+    caret.style.cssText = "display:inline-flex;align-items:center;color:var(--muted);flex:none";
+    caret.innerHTML = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
     btn.append(lbl, caret);
 
     const menu = document.createElement("div");

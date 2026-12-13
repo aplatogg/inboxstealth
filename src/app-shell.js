@@ -434,7 +434,7 @@ export const APP_SHELL_HTML = `
             <option value="30">Trial 30 hari</option>
             <option value="90">Trial 90 hari</option>
           </select>
-          <input id="mxService" placeholder="Nama layanan (kosong = Auto-Detect)" maxlength="60" autocomplete="off" aria-label="Layanan">
+          <input id="mxService" placeholder="Nama layanan (opsional)" maxlength="60" autocomplete="off" aria-label="Layanan">
           <button class="btn btn-primary" id="mxSpawnBtn" type="button">
             <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
             <span>Spawn Akun</span>
@@ -456,28 +456,30 @@ export const APP_SHELL_HTML = `
       </div>
 
       <div class="mx-toolbar">
-        <input id="mxSearch" class="mx-search" type="search" placeholder="Cari layanan, tag, email, atau catatan…" aria-label="Cari di Matrix">
-        <div class="mx-filter-pills" id="mxFilterPills" role="group" aria-label="Filter status akun"></div>
-        <div class="mx-toolbar-acts">
-          <button class="btn btn-sm" id="mxSyncBtn" type="button" title="Pindai semua inbox untuk mendeteksi akun secara otomatis">
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 8a5.5 5.5 0 0 1 9.4-3.9M13.5 8a5.5 5.5 0 0 1-9.4 3.9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M12.2 2.2v2.4H9.8M3.8 13.8v-2.4h2.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            <span>Sync Inbox</span>
-          </button>
-          <button class="btn btn-sm" id="mxRefreshAllBtn" type="button">
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.4"/><path d="M8 5v3.2l2 1.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-            <span>Refresh OTP</span>
-          </button>
-          <details class="rowmenu">
-            <summary class="btn btn-sm">
-              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5v7.5M5 7.5 8 10.5l3-3M3 13h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <span>Export</span>
-            </summary>
-            <div class="menu-pop">
-              <button type="button" class="menu-item" id="mxExportJson">Export JSON (Full Vault)</button>
-              <button type="button" class="menu-item" id="mxExportCsv">Export CSV (Bitwarden / KeePass)</button>
-            </div>
-          </details>
+        <div class="mx-toolbar-top">
+          <input id="mxSearch" class="mx-search" type="search" placeholder="Cari layanan, tag, email, atau catatan…" aria-label="Cari di Matrix">
+          <div class="mx-toolbar-acts">
+            <button class="btn btn-sm" id="mxSyncBtn" type="button" title="Pindai semua inbox untuk mendeteksi akun secara otomatis">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 8a5.5 5.5 0 0 1 9.4-3.9M13.5 8a5.5 5.5 0 0 1-9.4 3.9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M12.2 2.2v2.4H9.8M3.8 13.8v-2.4h2.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Sync Inbox</span>
+            </button>
+            <button class="btn btn-sm" id="mxRefreshAllBtn" type="button">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.4"/><path d="M8 5v3.2l2 1.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+              <span>Refresh OTP</span>
+            </button>
+            <details class="rowmenu">
+              <summary class="btn btn-sm">
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5v7.5M5 7.5 8 10.5l3-3M3 13h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span>Export</span>
+              </summary>
+              <div class="menu-pop">
+                <button type="button" class="menu-item" id="mxExportJson">Export JSON (Full Vault)</button>
+                <button type="button" class="menu-item" id="mxExportCsv">Export CSV (Bitwarden / KeePass)</button>
+              </div>
+            </details>
+          </div>
         </div>
+        <div class="mx-filter-pills" id="mxFilterPills" role="group" aria-label="Filter status akun"></div>
       </div>
 
       <div class="mx-table-wrap">
