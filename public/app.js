@@ -1421,15 +1421,16 @@ function renderUsers(){
   const isOwner = state.me.role === "owner";
 
   wrap.innerHTML = rows.map((u) => {
-    const chip = u.status === "approved" ? "ok" : u.status === "pending" ? "wait" : "no";
+    const statusLabel = u.status === "pending" ? "Menunggu" : u.status === "rejected" ? "Ditolak" : u.status === "suspended" ? "Ditangguhkan" : "";
+    const statusCls = u.status === "pending" ? "wait" : "no";
+    const statusBadge = statusLabel ? `<span class="chip ${statusCls}">${statusLabel}</span>` : "";
     const mine = (RANK[u.role] || 0) < myRank;
     const self = u.id === state.me.id;
-    const head = `<span class="em">${esc(u.email)}<small>${esc(u.name || "tanpa nama")} - daftar ${fmtDate(u.created_at)}</small></span>
-      <span class="chip ${chip}">${u.status}</span>
-      ${roleBadge(u.role)}`;
+    const head = `<span class="em"><span class="em-top"><span class="em-mail">${esc(u.email)}</span>${statusBadge}</span><small>${esc(u.name || "tanpa nama")} · daftar ${fmtDate(u.created_at)}</small></span>
+      <span class="urow-role">${roleBadge(u.role)}</span>`;
 
     if (self || !mine) {
-      return `<div class="urow">${head}<span class="acts">${self ? '<span class="status">akun Anda</span>' : ""}</span></div>`;
+      return `<div class="urow">${head}<span class="acts">${self ? '<span class="status">akun Anda</span>' : '<span class="status">—</span>'}</span></div>`;
     }
 
     const items = [];

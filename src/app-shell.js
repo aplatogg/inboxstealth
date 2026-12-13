@@ -339,14 +339,16 @@ export const APP_SHELL_HTML = `
     </section>
 
     <section id="usersView" hidden>
-      <div class="list-toolbar" role="tablist" aria-label="Filter pengguna">
-        <button class="tab" role="tab" id="uAll" aria-selected="true">Semua</button>
-        <button class="tab" role="tab" id="uPending" aria-selected="false">Menunggu</button>
-        <button class="tab" role="tab" id="uApproved" aria-selected="false">Disetujui</button>
-        <span class="list-count" id="uCount">0</span>
-      </div>
       <div id="resetQueue"></div>
-      <div class="utable" id="userTable"></div>
+      <div class="users-card">
+        <div class="list-toolbar" role="tablist" aria-label="Filter pengguna">
+          <button class="tab" role="tab" id="uAll" aria-selected="true">Semua</button>
+          <button class="tab" role="tab" id="uPending" aria-selected="false">Menunggu</button>
+          <button class="tab" role="tab" id="uApproved" aria-selected="false">Disetujui</button>
+          <span class="list-count" id="uCount">0</span>
+        </div>
+        <div class="utable" id="userTable"></div>
+      </div>
 
       <div class="panel" style="margin-top:24px">
         <h2 class="panel-title">Buat akun tanpa registrasi</h2>
