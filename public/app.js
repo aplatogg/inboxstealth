@@ -4120,7 +4120,17 @@ function renderStats(){
   const yMax = niceChartMax(rawMax);
 
   if (bars) {
-    const W = 760, H = 200, padL = 36, padR = 10, padT = 10, padB = 26;
+    if (!window._statsResizeBound) {
+      window._statsResizeBound = true;
+      let rt = null;
+      window.addEventListener("resize", () => {
+        if (state.view !== "dashboard" || !state.stats) return;
+        clearTimeout(rt);
+        rt = setTimeout(renderStats, 120);
+      });
+    }
+    const W = Math.max(360, Math.round(bars.clientWidth || 760));
+    const H = 220, padL = 36, padR = 10, padT = 10, padB = 26;
     const plotW = W - padL - padR, plotH = H - padT - padB;
     const colW = plotW / series.length;
     const gridLines = [0, 0.333, 0.667, 1].map((f) => {
@@ -4137,7 +4147,7 @@ function renderStats(){
       const inb = Number(d.inboxes || 0), msg = Number(d.messages || 0);
       const hInb = inb > 0 ? Math.max(3, (inb / yMax) * plotH) : 2;
       const hMsg = msg > 0 ? Math.max(3, (msg / yMax) * plotH) : 2;
-      const bw = _statsMode === "all" ? Math.min(14, (colW - 10) / 2) : Math.min(24, colW - 10);
+      const bw = _statsMode === "all" ? Math.min(16, Math.max(6, (colW - 14) / 2)) : Math.min(28, Math.max(10, colW - 16));
       let rects = "";
       if (_statsMode === "all") {
         const gap = 3;
@@ -4159,7 +4169,7 @@ function renderStats(){
         + `<rect x="${x0.toFixed(1)}" y="${padT}" width="${colW.toFixed(1)}" height="${plotH + padB}" class="chart-col-hit"/></g>`;
     }).join("");
 
-    bars.innerHTML = `<svg class="chart-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Grafik aktivitas 14 hari">${gridLines}${cols}</svg>`;
+    bars.innerHTML = `<svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Grafik aktivitas 14 hari">${gridLines}${cols}</svg>`;
     let tip = document.getElementById("chartTip");
     if (!tip) {
       tip = document.createElement("div");
