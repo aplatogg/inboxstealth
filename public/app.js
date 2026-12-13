@@ -913,6 +913,7 @@ function estimateIframeHeight(htmlBody, textBody){
 async function renderMessageIntoColumn(col, listColId, targetAddress, id, opts = {}){
   if (!col) return;
   col.classList.remove("expanded");
+  if (col.parentElement && col.parentElement.classList.contains("inbox")) col.parentElement.classList.add("has-open");
   col.innerHTML = '<div class="read-empty">Memuat pesan.</div>';
   if (window.matchMedia && window.matchMedia("(max-width: 820px)").matches) {
     setTimeout(() => { try { col.scrollIntoView({ behavior: "smooth", block: "start" }); } catch {} }, 40);
@@ -938,7 +939,7 @@ async function renderMessageIntoColumn(col, listColId, targetAddress, id, opts =
     const senderInitial = (senderLabel[0] || "?").toUpperCase();
     col.innerHTML = `
       <div class="read-head">
-        <button type="button" class="btn btn-sm mobile-back-btn" data-role="mobileBackToList">&uarr; Daftar pesan</button>
+        <button type="button" class="btn btn-sm mobile-back-btn" data-role="mobileBackToList">&larr; Daftar pesan</button>
         <div class="read-head-row">
           <span class="read-avatar" aria-hidden="true">${esc(senderInitial)}</span>
           <div class="read-head-main">
@@ -976,6 +977,7 @@ async function renderMessageIntoColumn(col, listColId, targetAddress, id, opts =
 
     if (q("mobileBackToList")) {
       q("mobileBackToList").addEventListener("click", () => {
+        if (col.parentElement) col.parentElement.classList.remove("has-open");
         const lc = $(listColId) || col.parentElement?.querySelector(".list-col");
         if (lc) { try { lc.scrollIntoView({ behavior: "smooth", block: "start" }); } catch {} }
       });
@@ -1317,6 +1319,7 @@ function renderAllEmptyRead(){
   if (state.allSelected) return;
   const col = $("allReadCol");
   if (!col) return;
+  if (col.parentElement) col.parentElement.classList.remove("has-open");
   const total = Math.max((state.allMessages || []).length, state.allTotal || 0);
   const unread = (state.allMessages || []).filter((m) => !state.read.has(m.id)).length;
   col.innerHTML = `
@@ -1339,6 +1342,7 @@ function renderEmptyRead(){
   if (state.selected) return;
   const col = $("readCol");
   if (!col) return;
+  if (col.parentElement) col.parentElement.classList.remove("has-open");
   const live = state.expires > Date.now() || state.pinned;
   const leftText = state.pinned ? "disimpan permanen" : (live ? fmtLeft(state.expires - Date.now()) : "kedaluwarsa");
   col.innerHTML = `
@@ -4161,7 +4165,7 @@ function renderStats(){
         const bx = cx - bw / 2;
         rects += `<rect x="${bx.toFixed(1)}" y="${(padT + plotH - hMsg).toFixed(1)}" width="${bw.toFixed(1)}" height="${hMsg.toFixed(1)}" rx="3" class="${msg > 0 ? "chart-bar-msg" : "chart-bar-zero"}"/>`;
       }
-      const showLbl = series.length <= 14 ? (window.innerWidth > 640 || idx % 2 === 0 || idx === series.length - 1) : idx % 2 === 0;
+      const showLbl = series.length <= 14 ? (window.innerWidth > 640 || (idx % 2 === 0 && idx < series.length - 2) || idx === series.length - 1) : idx % 2 === 0;
       const lbl = showLbl ? `<text x="${cx.toFixed(1)}" y="${H - 6}" text-anchor="middle" class="chart-tick">${esc((d.day || "").slice(5))}</text>` : "";
       return `<g class="chart-col-grp" data-day="${escAttr(d.day)}" data-inb="${inb}" data-msg="${msg}">`
         + `<rect x="${x0.toFixed(1)}" y="${padT}" width="${colW.toFixed(1)}" height="${plotH}" rx="4" class="chart-col-bg"/>`
