@@ -318,6 +318,7 @@ async function enterApp(){
   $("navUsers").hidden = !isStaff();
   $("navAudit").hidden = !isStaff();
   if ($("navDash")) $("navDash").hidden = !isStaff();
+  if ($("navAdminSec")) $("navAdminSec").hidden = !isStaff();
   await loadDomains();
   loadAddresses();
   const curHash = location.hash.replace(/^#\/?/, "");
@@ -506,12 +507,14 @@ function renderDomainCards(){
   const memberOnly = !state.me || state.me.role === "member";
   wrap.innerHTML = state.domains.map((d) => {
     const locked = !!d.is_premium && memberOnly;
+    const title = d.label || d.domain;
+    const subDom = d.label && d.label !== d.domain ? `<div class="dom">${esc(d.domain)}</div>` : "";
     return `<div class="card">
       <div style="display:flex;align-items:center;gap:8px;justify-content:space-between">
-        <h3>${esc(d.label || d.domain)}</h3>
+        <h3>${esc(title)}</h3>
         ${d.is_premium ? '<span class="chip wait">premium</span>' : ""}
       </div>
-      <div class="dom">${esc(d.domain)}</div>
+      ${subDom}
       <div class="acts"><button class="btn" data-new-domain="${escAttr(d.domain)}"${locked ? ' disabled title="Khusus VIP ke atas"' : ""}>Buat alamat</button></div>
     </div>`;
   }).join("");
@@ -1649,12 +1652,12 @@ function toast(msg, bad){
   if (!el){
     el = document.createElement("div");
     el.id = "toast";
+    el.className = "toast-el";
     el.setAttribute("role", "status");
     el.setAttribute("aria-live", "polite");
-    el.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);bottom:max(20px,calc(env(safe-area-inset-bottom,0px) + 14px));z-index:30;background:#1d1f20;color:#fff;padding:10px 14px;border-radius:8px;font-size:13px;max-width:90vw;box-shadow:0 6px 20px rgba(0,0,0,.22)";
     document.body.appendChild(el);
   }
-  el.style.background = bad ? "#c4242a" : "#1d1f20";
+  el.classList.toggle("is-bad", !!bad);
   el.textContent = msg; el.style.display = "block";
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.style.display = "none"; }, 3200);
@@ -4023,7 +4026,7 @@ function applyTheme(t){
   document.documentElement.dataset.theme = t;
   const cb = $("themeToggle"); if (cb) cb.checked = t === "dark";
   const m = document.querySelector('meta[name="theme-color"]');
-  if (m) m.content = t === "dark" ? "#111315" : "#f9fbfc";
+  if (m) m.content = t === "dark" ? "#0f0e0c" : "#efeae0";
 }
 function setTheme(t){ try { localStorage.setItem("menyurat.theme2", t); } catch {} applyTheme(t); }
 applyTheme(document.documentElement.dataset.theme === "dark" ? "dark" : "light");
@@ -4053,38 +4056,143 @@ async function loadDashboard(){
   renderStats();
   loadAnnouncements();
 }
+let _statsMode = "all";
+function niceChartMax(v){
+  if (v <= 5) return 5;
+  if (v <= 10) return 10;
+  const mag = Math.pow(10, Math.floor(Math.log10(v)));
+  const norm = v / mag;
+  const step = norm <= 1.5 ? 1.5 : norm <= 2 ? 2 : norm <= 3 ? 3 : norm <= 5 ? 5 : 10;
+  return Math.ceil(step * mag);
+}
 function renderStats(){
-  const g = $("statGrid"), bars = $("statsBars"), dom = $("statsDomains");
+  const g = $("statGrid"), bars = $("statsBars"), dom = $("statsDomains"), sumEl = $("statsSummary");
   if (!g) return;
   const s = state.stats;
-  if (!s) { g.innerHTML = '<div class="empty-box">Gagal memuat statistik.</div>'; if (bars) bars.innerHTML = ""; if (dom) dom.innerHTML = ""; return; }
+  if (!s) {
+    g.innerHTML = '<div class="empty-box">Gagal memuat statistik.</div>';
+    if (bars) bars.innerHTML = "";
+    if (dom) dom.innerHTML = "";
+    if (sumEl) sumEl.textContent = "";
+    return;
+  }
   const t = s.totals || {};
   g.innerHTML = [
     ["Alamat aktif", t.inboxes ?? 0],
     ["Email tersimpan", t.messages ?? 0],
     ["Pengguna", t.users ?? 0],
     ["Menunggu persetujuan", t.pending ?? 0]
-  ].map(([k, v]) => '<div class="stat"><div class="stat-k">' + k + '</div><div class="stat-v">' + v + "</div></div>").join("");
+  ].map(([k, v]) => '<div class="stat"><div class="stat-k">' + k + '</div><div class="stat-v">' + Number(v).toLocaleString("id-ID") + "</div></div>").join("");
+
+  const tabs = $("statsModeTabs");
+  if (tabs && !tabs.dataset.bound) {
+    tabs.dataset.bound = "1";
+    tabs.querySelectorAll("[data-stats-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        _statsMode = btn.dataset.statsMode || "all";
+        tabs.querySelectorAll("[data-stats-mode]").forEach((b) =>
+          b.setAttribute("aria-pressed", String(b === btn)));
+        renderStats();
+      });
+    });
+  }
+
   const span = Math.max(1, parseInt(s.days || "14", 10) || 14);
   const map = new Map((s.by_day || []).map((d) => [d.day, d]));
   const series = [];
+  let sumInboxes = 0, sumMessages = 0;
   for (let i = span - 1; i >= 0; i--) {
     const dt = new Date(Date.now() - i * 86400000);
     const key = dt.toISOString().slice(0, 10);
     const row = map.get(key) || { day: key, inboxes: 0, messages: 0 };
+    sumInboxes += Number(row.inboxes || 0);
+    sumMessages += Number(row.messages || 0);
     series.push(row);
   }
-  const max = Math.max(1, ...series.map((d) => Math.max(d.inboxes || 0, d.messages || 0)));
+  if (sumEl) sumEl.textContent = `Total ${span}d: ${sumInboxes} inbox · ${sumMessages} email`;
+
+  const rawMax = Math.max(1, ...series.map((d) => {
+    if (_statsMode === "inboxes") return d.inboxes || 0;
+    if (_statsMode === "messages") return d.messages || 0;
+    return Math.max(d.inboxes || 0, d.messages || 0);
+  }));
+  const yMax = niceChartMax(rawMax);
+
   if (bars) {
-    bars.innerHTML = series.map((d) => '<div class="bar-col" title="' + esc(d.day) + ': ' + (d.inboxes || 0) + ' alamat, ' + (d.messages || 0) + ' email">' +
-        '<div class="bar-pair"><span class="bar b1" style="height:' + Math.round(((d.inboxes || 0) / max) * 100) + '%"></span>' +
-        '<span class="bar b2" style="height:' + Math.round(((d.messages || 0) / max) * 100) + '%"></span></div>' +
-        '<span class="bar-lbl">' + esc((d.day || "").slice(5)) + "</span></div>").join("");
+    const W = 760, H = 200, padL = 36, padR = 10, padT = 10, padB = 26;
+    const plotW = W - padL - padR, plotH = H - padT - padB;
+    const colW = plotW / series.length;
+    const gridLines = [0, 0.333, 0.667, 1].map((f) => {
+      const y = (padT + plotH * (1 - f)).toFixed(1);
+      const val = Math.round(yMax * f);
+      const cls = f === 0 ? "chart-axis-line" : "chart-grid-line";
+      return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" class="${cls}"/>`
+        + `<text x="${padL - 8}" y="${Number(y) + 3.5}" text-anchor="end" class="chart-tick">${val}</text>`;
+    }).join("");
+
+    const cols = series.map((d, idx) => {
+      const x0 = padL + idx * colW;
+      const cx = x0 + colW / 2;
+      const inb = Number(d.inboxes || 0), msg = Number(d.messages || 0);
+      const hInb = inb > 0 ? Math.max(3, (inb / yMax) * plotH) : 2;
+      const hMsg = msg > 0 ? Math.max(3, (msg / yMax) * plotH) : 2;
+      const bw = _statsMode === "all" ? Math.min(14, (colW - 10) / 2) : Math.min(24, colW - 10);
+      let rects = "";
+      if (_statsMode === "all") {
+        const gap = 3;
+        const bx1 = cx - bw - gap / 2, bx2 = cx + gap / 2;
+        rects += `<rect x="${bx1.toFixed(1)}" y="${(padT + plotH - hInb).toFixed(1)}" width="${bw.toFixed(1)}" height="${hInb.toFixed(1)}" rx="3" class="${inb > 0 ? "chart-bar-inbox" : "chart-bar-zero"}"/>`;
+        rects += `<rect x="${bx2.toFixed(1)}" y="${(padT + plotH - hMsg).toFixed(1)}" width="${bw.toFixed(1)}" height="${hMsg.toFixed(1)}" rx="3" class="${msg > 0 ? "chart-bar-msg" : "chart-bar-zero"}"/>`;
+      } else if (_statsMode === "inboxes") {
+        const bx = cx - bw / 2;
+        rects += `<rect x="${bx.toFixed(1)}" y="${(padT + plotH - hInb).toFixed(1)}" width="${bw.toFixed(1)}" height="${hInb.toFixed(1)}" rx="3" class="${inb > 0 ? "chart-bar-inbox" : "chart-bar-zero"}"/>`;
+      } else {
+        const bx = cx - bw / 2;
+        rects += `<rect x="${bx.toFixed(1)}" y="${(padT + plotH - hMsg).toFixed(1)}" width="${bw.toFixed(1)}" height="${hMsg.toFixed(1)}" rx="3" class="${msg > 0 ? "chart-bar-msg" : "chart-bar-zero"}"/>`;
+      }
+      const showLbl = series.length <= 14 ? (window.innerWidth > 640 || idx % 2 === 0 || idx === series.length - 1) : idx % 2 === 0;
+      const lbl = showLbl ? `<text x="${cx.toFixed(1)}" y="${H - 6}" text-anchor="middle" class="chart-tick">${esc((d.day || "").slice(5))}</text>` : "";
+      return `<g class="chart-col-grp" data-day="${escAttr(d.day)}" data-inb="${inb}" data-msg="${msg}">`
+        + `<rect x="${x0.toFixed(1)}" y="${padT}" width="${colW.toFixed(1)}" height="${plotH}" rx="4" class="chart-col-bg"/>`
+        + rects + lbl
+        + `<rect x="${x0.toFixed(1)}" y="${padT}" width="${colW.toFixed(1)}" height="${plotH + padB}" class="chart-col-hit"/></g>`;
+    }).join("");
+
+    bars.innerHTML = `<svg class="chart-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Grafik aktivitas 14 hari">${gridLines}${cols}</svg>`;
+    let tip = document.getElementById("chartTip");
+    if (!tip) {
+      tip = document.createElement("div");
+      tip.id = "chartTip";
+      tip.className = "chart-tip";
+      tip.hidden = true;
+      document.body.appendChild(tip);
+    }
+    bars.querySelectorAll(".chart-col-grp").forEach((grp) => {
+      const showTip = (ev) => {
+        tip.innerHTML = `<strong>${esc(grp.dataset.day)}</strong><div>${esc(grp.dataset.inb)} inbox baru · ${esc(grp.dataset.msg)} email masuk</div>`;
+        tip.hidden = false;
+        const r = grp.getBoundingClientRect();
+        const x = ev && ev.clientX ? ev.clientX : (r.left + r.width / 2);
+        const y = ev && ev.clientY ? ev.clientY : r.top;
+        tip.style.left = Math.min(window.innerWidth - tip.offsetWidth - 12, Math.max(12, x + 12)) + "px";
+        tip.style.top = Math.max(12, y - tip.offsetHeight - 10) + "px";
+      };
+      grp.addEventListener("pointerenter", showTip);
+      grp.addEventListener("pointermove", showTip);
+      grp.addEventListener("pointerleave", () => { tip.hidden = true; });
+    });
   }
   if (dom) {
     const ds = s.top_domains || [];
+    const maxDom = Math.max(1, ...ds.map((d) => Number(d.inboxes || 0)));
     dom.innerHTML = ds.length
-      ? ds.map((d) => '<div class="drow2"><span class="name">' + esc(d.domain) + '</span><span class="act"><span class="chip">' + (d.inboxes || 0) + " alamat</span></span></div>").join("")
+      ? ds.map((d) => {
+          const cnt = Number(d.inboxes || 0);
+          const pct = Math.max(4, Math.round((cnt / maxDom) * 100));
+          return '<div class="drow2"><span class="name">@' + esc(d.domain) + '</span>'
+            + '<span class="dom-bar-track" aria-hidden="true"><span class="dom-bar-fill" style="width:' + pct + '%"></span></span>'
+            + '<span class="act"><span class="chip">' + cnt + " alamat</span></span></div>";
+        }).join("")
       : '<div class="empty-box">Belum ada domain.</div>';
   }
 }

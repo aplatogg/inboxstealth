@@ -43,6 +43,7 @@ export const APP_SHELL_HTML = `
         <span>Domain</span><span class="n" id="navDomains">0</span>
       </a>
 
+      <div class="nav-section" id="navAdminSec" hidden>Admin</div>
       <a class="nav-item" href="#/dashboard" data-nav="dashboard" id="navDash" hidden title="Ringkasan">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 13V8.5M8 13V4M13 13V6.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
         <span>Ringkasan</span>
@@ -608,11 +609,24 @@ export const APP_SHELL_HTML = `
     </section>
 
     <section id="dashboardView" hidden>
+      <div class="statgrid" id="statGrid"></div>
       <div class="panel">
-        <h2 class="panel-title">Statistik</h2>
-        <div class="statgrid" id="statGrid"></div>
-        <div class="bars" id="statsBars"></div>
-        <div class="legend"><span><i style="background:var(--accent)"></i>inbox baru</span><span><i style="background:var(--positive)"></i>email masuk</span></div>
+        <div class="chart-head">
+          <h2 class="panel-title">Aktivitas 14 Hari</h2>
+          <div class="chart-controls">
+            <div class="chart-tabs" id="statsModeTabs" role="group" aria-label="Seri grafik">
+              <button type="button" class="chart-tab" data-stats-mode="all" aria-pressed="true">Semua</button>
+              <button type="button" class="chart-tab" data-stats-mode="messages" aria-pressed="false">Email</button>
+              <button type="button" class="chart-tab" data-stats-mode="inboxes" aria-pressed="false">Inbox</button>
+            </div>
+          </div>
+        </div>
+        <div class="chart-wrap" id="statsBars"></div>
+        <div class="legend">
+          <span><i style="background:var(--accent)"></i>Inbox baru</span>
+          <span><i style="background:var(--positive)"></i>Email masuk</span>
+          <span class="legend-summary" id="statsSummary"></span>
+        </div>
       </div>
       <div class="panel panel-wide" style="margin-top:24px">
         <h2 class="panel-title">Domain teratas</h2>
@@ -636,7 +650,10 @@ export const APP_SHELL_HTML = `
     </section>
 
     <section id="auditView" hidden>
-      <div class="dtable" id="auditRows"></div>
+      <div class="panel">
+        <h2 class="panel-title">Log aktivitas terbaru</h2>
+        <div class="dtable" id="auditRows"></div>
+      </div>
     </section>
   </main>
 </div>
@@ -851,7 +868,10 @@ export const APP_SHELL_HTML = `
       <label for="mxePass">Password</label>
       <div style="display:flex;gap:6px">
         <input id="mxePass" maxlength="200" autocomplete="off" class="mono">
-        <button type="button" class="btn" id="mxeGenPass" style="height:36px;padding:0 10px;white-space:nowrap" title="Generate password kuat 18-karakter">🎲 Acak</button>
+        <button type="button" class="btn" id="mxeGenPass" style="height:38px;padding:0 12px;white-space:nowrap" title="Generate password kuat 18-karakter">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 5h2.2c1.2 0 2 .6 2.8 1.8l1 1.4C9.3 9.4 10.1 10 11.3 10h2.2M12 3.5 14 5l-2 1.5M2.5 11h2.2c1 0 1.8-.4 2.4-1.3M10.5 6.2c.6-.7 1.3-1.2 2.2-1.2h.8M12 8.5l2 1.5-2 1.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Acak</span>
+        </button>
       </div>
     </div>
   </div>
