@@ -1110,7 +1110,15 @@ async function renderMessageIntoColumn(col, listColId, targetAddress, id, opts =
     });
   } catch (e){
     if (!state.me || (opts.isAll ? state.allSelected !== id : state.selected !== id)) return;
-    col.innerHTML = '<div class="read-empty">Pesan gagal dimuat: ' + esc(e.message) + "</div>";
+    col.innerHTML = '<div class="read-empty"><button type="button" class="btn btn-sm mobile-back-btn" data-role="mobileBackToList">&larr; Daftar pesan</button><div>Pesan gagal dimuat: ' + esc(e.message) + "</div></div>";
+    const backBtn = col.querySelector('[data-role="mobileBackToList"]');
+    if (backBtn) {
+      backBtn.addEventListener("click", () => {
+        if (col.parentElement) col.parentElement.classList.remove("has-open");
+        const lc = $(listColId) || col.parentElement?.querySelector(".list-col");
+        if (lc) { try { lc.scrollIntoView({ behavior: "smooth", block: "start" }); } catch {} }
+      });
+    }
   }
 }
 
@@ -3696,6 +3704,10 @@ function bindAppShellEvents(){
     if ($("totpSetup")) $("totpSetup").hidden = true;
     if ($("resetQueue")) $("resetQueue").innerHTML = "";
     if ($("statGrid")) $("statGrid").innerHTML = "";
+    if ($("statsBars")) $("statsBars").innerHTML = "";
+    if ($("statsDomains")) $("statsDomains").innerHTML = "";
+    if ($("statsSummary")) $("statsSummary").textContent = "";
+    const ct = document.getElementById("chartTip"); if (ct) ct.hidden = true;
     if ($("annList")) $("annList").innerHTML = "";
     if ($("userTable")) $("userTable").innerHTML = "";
     if ($("auditRows")) $("auditRows").innerHTML = "";
