@@ -738,6 +738,9 @@ async function enrichMatrixAccountList(env, rows, nowMs = now()) {
 }
 
 async function handleMatrixApi(request, env, url, user, p, method) {
+  if (user.authType !== "session") {
+    return json({ error: "session_required", note: "Account Matrix hanya dapat diakses dari sesi browser." }, 403);
+  }
   const t = now();
 
   if (p === "/api/matrix/sync" && method === "POST") {
@@ -777,6 +780,8 @@ async function handleMatrixApi(request, env, url, user, p, method) {
   }
 
   if (p === "/api/matrix" && method === "POST") {
+    const rl = await hitRate(env, "create|" + user.id, Math.max(1, Number(env.MAX_CREATE_PER_HOUR) || 30), 3600_000);
+    if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     if (!isVaultConfigured(env)) {
       return json({ error: "vault_unconfigured", note: "VAULT_SECRET belum dikonfigurasi di server." }, 503);
     }
@@ -1093,6 +1098,8 @@ export async function handleInboxRoutes(request, env, url, user) {
 
   /* --- inbox creation & listing --- */
   if (p === "/api/new" && method === "POST") {
+    const rl = await hitRate(env, "create|" + user.id, Math.max(1, Number(env.MAX_CREATE_PER_HOUR) || 30), 3600_000);
+    if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const qp = await paramsFor(request, url);
     const r = await resolveDomain(env, qp.get("domain"));
     if (r.error) return json(r, r.error === "domain_not_available" ? 400 : 500);
@@ -1119,6 +1126,8 @@ export async function handleInboxRoutes(request, env, url, user) {
   }
 
   if (p === "/api/custom" && method === "POST") {
+    const rl = await hitRate(env, "create|" + user.id, Math.max(1, Number(env.MAX_CREATE_PER_HOUR) || 30), 3600_000);
+    if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const qp = await paramsFor(request, url);
     const local = normalizeLocal(qp.get("local"));
     if (!local) return json({ error: "local_part_required" }, 400);

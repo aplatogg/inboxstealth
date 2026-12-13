@@ -13,6 +13,7 @@ export async function handleAdmin(request, env, url, user) {
   const hasSession = user.authType === "session";
 
   if (p === "/api/admin/users" && method === "GET") {
+    if (!hasSession) return json({ error: "session_required" }, 403);
     const allUsers = await listUsers(env, url.searchParams.get("status") || null);
     // Prinsip Owner = Dewa: Admin tidak boleh melihat akun maupun email Owner di daftar pengguna
     const visibleUsers = user.role === "owner"
@@ -139,6 +140,7 @@ export async function handleAdmin(request, env, url, user) {
   }
 
   if (p === "/api/admin/resets" && method === "GET") {
+    if (!hasSession) return json({ error: "session_required" }, 403);
     const roleFilter = user.role === "owner" ? "" : " AND u.role IN ('vip', 'member')";
     const { results } = await env.DB.prepare(
       `SELECT r.id, r.user_id, r.source, r.created_at, u.email, u.name
@@ -298,6 +300,7 @@ export async function handleAdmin(request, env, url, user) {
   }
 
   if (p === "/api/admin/audit" && method === "GET") {
+    if (!hasSession) return json({ error: "session_required" }, 403);
     const limit = Math.max(1, Math.min(parseInt(url.searchParams.get("limit") || "100", 10) || 100, 500));
     if (user.role === "owner") {
       const { results } = await env.DB.prepare(
@@ -305,7 +308,7 @@ export async function handleAdmin(request, env, url, user) {
       ).bind(limit).all();
       return json({ entries: results || [] });
     }
-    // Admin hanya boleh melihat log miliknya sendiri, member, dan vip (aktivitas/email/IP/inbox Owner 100% tersembunyi)
+    // Admin hanya boleh melihat log miliknya sendiri, member, dan vip (aktivitas/email/IP/inbox Owner & Admin lain tersembunyi)
     const ownerEmail = normalizeEmail(env.OWNER_EMAIL || "");
     const { results } = await env.DB.prepare(
       `SELECT a.id, a.actor_email, a.action, a.target, a.meta, a.ip, a.created_at
@@ -314,8 +317,9 @@ export async function handleAdmin(request, env, url, user) {
         WHERE (a.actor_id IS NULL OR a.actor_id = ?1 OR u.role IN ('vip', 'member'))
           AND LOWER(COALESCE(a.actor_email, '')) != ?2
           AND NOT EXISTS (
-            SELECT 1 FROM users ou WHERE ou.role = 'owner'
-              AND (LOWER(ou.email) = LOWER(COALESCE(a.actor_email, '')) OR LOWER(ou.email) = LOWER(COALESCE(a.target, '')))
+            SELECT 1 FROM users ou
+             WHERE (ou.role = 'owner' OR (ou.role = 'admin' AND ou.id != ?1))
+               AND (LOWER(ou.email) = LOWER(COALESCE(a.actor_email, '')) OR LOWER(ou.email) = LOWER(COALESCE(a.target, '')))
           )
           AND NOT EXISTS (
             SELECT 1 FROM inboxes i JOIN users iu ON iu.id = i.user_id
@@ -327,6 +331,7 @@ export async function handleAdmin(request, env, url, user) {
   }
 
   if (p === "/api/admin/log" && method === "GET") {
+    if (!hasSession) return json({ error: "session_required" }, 403);
     const q = (url.searchParams.get("address") || "").trim().toLowerCase();
     const limit = Math.max(1, Math.min(parseInt(url.searchParams.get("limit") || "200", 10) || 200, 500));
     if (user.role === "owner") {
@@ -345,6 +350,10 @@ export async function handleAdmin(request, env, url, user) {
                         AND NOT EXISTS (
                           SELECT 1 FROM matrix_accounts mx JOIN users mu ON mu.id = mx.user_id
                            WHERE mx.address = l.inbox AND mu.id != ?1 AND mu.role IN ('owner', 'admin')
+                        )
+                        AND NOT EXISTS (
+                          SELECT 1 FROM address_tombstones t JOIN users tu ON tu.id = t.user_id
+                           WHERE t.address = l.inbox AND tu.id != ?1 AND tu.role IN ('owner', 'admin')
                         )`;
     const rows = q
       ? await env.DB.prepare(baseSql + ` AND l.inbox = ?2 ORDER BY l.first_at DESC LIMIT ?3`).bind(user.id, q, limit).all()

@@ -1152,3 +1152,112 @@ describe("9. Post-Audit Security Regressions (Vault AAD, MIME, WebAuthn UV, 2FA,
     expect(matches.length).toBeGreaterThanOrEqual(3);
   });
 });
+
+describe("10. Defensive Endpoint & Client Hardening Verification", () => {
+  it("rejects API key authentication (Bearer mn_) with 403 session_required on /api/matrix and sensitive admin reads", async () => {
+    const apiKey = "mn_test_key_123456";
+    const keyHash = await sha256Hex(apiKey);
+    const db = {
+      prepare(sql) {
+        return {
+          _args: [],
+          bind(...args) { this._args = args; return this; },
+          async first() {
+            if (sql.includes("FROM api_keys k") && sql.includes("JOIN users u")) {
+              if (this._args[0] === keyHash) {
+                return {
+                  key_id: "k1",
+                  id: "u-admin",
+                  email: "admin@example.com",
+                  name: "Admin",
+                  role: "admin",
+                  status: "approved",
+                  totp_enabled: 0,
+                };
+              }
+              return null;
+            }
+            return null;
+          },
+          async run() { return { success: true }; },
+          async all() { return { results: [] }; },
+        };
+      },
+      async batch() {},
+    };
+    const env = { DB: db, VAULT_SECRET: "test-vault-secret-32bytes-minimum!!" };
+    for (const p of ["/api/matrix", "/api/admin/users", "/api/admin/resets", "/api/admin/audit", "/api/admin/log"]) {
+      const res = await worker.fetch(new Request(`https://menyurat.me${p}`, {
+        headers: { Authorization: `Bearer ${apiKey}` },
+      }), env);
+      expect(res.status).toBe(403);
+      const body = await res.json();
+      expect(body.error).toBe("session_required");
+    }
+  });
+
+  it("enforces MAX_CREATE_PER_HOUR on POST /api/new and returns 429 when exceeded", async () => {
+    const token = "rate-session-token-123";
+    const tokenHash = await sha256Hex(token);
+    let rlCount = 0;
+    const db = {
+      prepare(sql) {
+        return {
+          _args: [],
+          bind(...args) { this._args = args; return this; },
+          async first() {
+            if (sql.includes("FROM sessions s") && sql.includes("JOIN users u")) {
+              if (this._args[0] === tokenHash) {
+                return {
+                  id: "u1",
+                  email: "vip@example.com",
+                  name: "VIP",
+                  role: "vip",
+                  status: "approved",
+                  totp_enabled: 0,
+                  expires_at: Date.now() + 60_000,
+                };
+              }
+              return null;
+            }
+            if (sql.includes("INSERT INTO rate_limits") && sql.includes("RETURNING")) {
+              rlCount += 1;
+              return { count: rlCount, window_start: Date.now() };
+            }
+            return null;
+          },
+          async run() { return { success: true }; },
+          async all() { return { results: [] }; },
+        };
+      },
+      async batch() {},
+    };
+    const env = { DB: db, MAX_CREATE_PER_HOUR: "1" };
+    const req1 = await worker.fetch(new Request("https://menyurat.me/api/new", {
+      method: "POST",
+      headers: { Origin: "https://menyurat.me", Cookie: `mn_session=${token}` },
+    }), env);
+    expect(req1.status).not.toBe(429);
+
+    const req2 = await worker.fetch(new Request("https://menyurat.me/api/new", {
+      method: "POST",
+      headers: { Origin: "https://menyurat.me", Cookie: `mn_session=${token}` },
+    }), env);
+    expect(req2.status).toBe(429);
+    const body2 = await req2.json();
+    expect(body2.error).toBe("too_many_requests");
+  });
+
+  it("enforces address_tombstones boundary in admin/log and clears vault DOM + defaults allowImages=false in app.js", () => {
+    const adminSrc = fs.readFileSync(path.resolve("src/routes/admin.js"), "utf8");
+    expect(adminSrc).toContain("FROM address_tombstones t JOIN users tu");
+
+    const authSrc = fs.readFileSync(path.resolve("src/routes/auth.js"), "utf8");
+    expect(authSrc).toContain('audit(env, null, "password.reset", uRow ? uRow.email : null');
+
+    const appSrc = fs.readFileSync(path.resolve("public/app.js"), "utf8");
+    expect(appSrc).toContain('if ($("matrixRows")) $("matrixRows").innerHTML = "";');
+    expect(appSrc).toContain('if ($("totpQrImg")) $("totpQrImg").removeAttribute("src");');
+    expect(appSrc).toContain("let allowImages = false;");
+  });
+});

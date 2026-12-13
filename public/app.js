@@ -390,6 +390,7 @@ async function loadDomains(){
     state.domains = j.domains || [];
   } catch { state.domains = []; }
   renderDomainControls();
+  if (state.view === "domains") renderTitle();
 }
 
 function renderDomainControls(){
@@ -937,7 +938,7 @@ async function renderMessageIntoColumn(col, listColId, targetAddress, id, opts =
         <button class="tab" data-role="rText" aria-selected="false">Teks</button>
         <span style="margin-left:auto;display:inline-flex;gap:6px;align-items:center">
           ${jumpInboxBtn}
-          ${extImgs ? '<button class="btn btn-sm" data-role="rImgToggle" type="button">Sembunyikan gambar</button>' : ""}
+          ${extImgs ? '<button class="btn btn-sm" data-role="rImgToggle" type="button">Tampilkan gambar</button>' : ""}
           <button class="btn btn-sm" data-role="rExpandToggle" type="button" title="Perbesar area baca email">Perbesar</button>
         </span>
       </div>` : (jumpInboxBtn ? `<div class="read-tabs">${jumpInboxBtn}</div>` : "")}
@@ -1030,7 +1031,7 @@ async function renderMessageIntoColumn(col, listColId, targetAddress, id, opts =
       if (bodyEl) col.insertBefore(box, bodyEl); else col.appendChild(box);
     }
 
-    let allowImages = true;
+    let allowImages = false;
     const fitH = estimateIframeHeight(m.html_body, m.text_body);
     const showText = () => {
       const pre = document.createElement("pre");
@@ -1341,6 +1342,7 @@ async function loadUsers(){
     try { const rr = await api("/api/admin/resets"); state.resetRequests = rr.requests || []; } catch { state.resetRequests = []; }
     fillRoleOptions();
     renderUsers(); renderResetQueue();
+    if (state.view === "users") renderTitle();
   } catch { /* diamkan */ }
 }
 
@@ -1696,7 +1698,7 @@ async function loadAddresses(){
   renderAddresses();
   renderAddrSwitcher();
   renderAllAddrFilter();
-  if (state.view === "all") renderTitle();
+  if (state.view === "addresses" || state.view === "all") renderTitle();
 }
 
 function renderAddrSwitcher(){
@@ -3430,6 +3432,7 @@ async function loadAudit(){
   try { const j = await api("/api/admin/audit?limit=200"); state.audit = j.entries || []; }
   catch { state.audit = []; }
   renderAudit();
+  if (state.view === "audit") renderTitle();
 }
 
 function renderAudit(){
@@ -3437,7 +3440,7 @@ function renderAudit(){
   if (!wrap) return;
   const rows = state.audit || [];
   if (!rows.length){ wrap.innerHTML = '<div class="empty-box" style="margin-top:12px">Belum ada aktivitas.</div>'; return; }
-  wrap.innerHTML = rows.map((e) => `<div class="drow" style="grid-template-columns:170px minmax(0,1fr) 140px auto">
+  wrap.innerHTML = rows.map((e) => `<div class="drow audit-row">
       <span class="status">${esc(e.action)}</span>
       <span class="name">${esc(e.actor_email || "sistem")}${e.target ? " -> " + esc(e.target) : ""}</span>
       <span class="status">${esc(e.ip || "")}</span>
@@ -3616,11 +3619,28 @@ function bindAppShellEvents(){
     if (state.sel) state.sel.clear();
     state.allMessages = []; state.allTotal = 0; state.allSelected = null; state.allSelectedAddr = ""; state.allSeen = null; state.allSeenReady = false;
     state.matrixList = []; state.addressList = []; state.mxSeenOtps = null; state.mxSeenReady = false;
+    state.keys = []; state.resetRequests = []; state.pending = 0; state.pendingTicket = null;
+    state.query = ""; state.allQuery = ""; state.addrQuery = ""; state.mxQuery = "";
     state.lastReset = null; state.users = []; state.audit = []; state.adminDomains = [];
     state.totp = null; state.stats = null; state.announcements = [];
     if ($("navMatrix")) $("navMatrix").textContent = "0";
     if ($("navAllCount")) $("navAllCount").textContent = "0";
     if ($("navAddr")) $("navAddr").textContent = "0";
+    if ($("matrixRows")) $("matrixRows").innerHTML = "";
+    if ($("keyList")) $("keyList").innerHTML = "";
+    if ($("passkeyList")) $("passkeyList").innerHTML = "";
+    if ($("sessionsList")) $("sessionsList").innerHTML = "";
+    if ($("personaGrid")) $("personaGrid").innerHTML = "";
+    if ($("addressRows")) $("addressRows").innerHTML = "";
+    if ($("msgList")) $("msgList").innerHTML = "";
+    if ($("allMsgList")) $("allMsgList").innerHTML = "";
+    if ($("banner")) { $("banner").innerHTML = ""; $("banner").hidden = true; }
+    if ($("totpQrImg")) $("totpQrImg").removeAttribute("src");
+    for (const id of ["mxePass", "mxeTotp", "mxeApiKey", "mxeRecovery"]) {
+      if ($(id)) $(id).value = "";
+    }
+    document.querySelectorAll("dialog[open]").forEach((d) => { try { d.close(); } catch {} });
+    closeAcct();
     if ($("keyMsg")) { $("keyMsg").textContent = ""; $("keyMsg").hidden = true; }
     if ($("totpCodesList")) $("totpCodesList").innerHTML = "";
     if ($("totpSecret")) $("totpSecret").textContent = "";
@@ -3633,7 +3653,7 @@ function bindAppShellEvents(){
     if ($("auditRows")) $("auditRows").innerHTML = "";
     if ($("readCol")) $("readCol").innerHTML = "";
     if ($("allReadCol")) $("allReadCol").innerHTML = "";
-    store.address = ""; store.expires = 0; store.pinned = false;
+    store.address = ""; store.expires = 0; store.pinned = false; store.domain = "";
     clearTimeout(sseReconnectTimer);
     if (evtSource) { try { evtSource.close(); } catch {} evtSource = null; }
     setSseLive(false);
@@ -3707,7 +3727,8 @@ function bindAppShellEvents(){
       if (cb) await cb();
     } catch (e){ toast("Gagal: " + e.message, true); }
   });
-  on("acctTheme", "click", () => {
+  on("acctTheme", "click", (e) => {
+    if (e && e.target && e.target.id === "themeToggle") return;
     const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
     setTheme(next);
     toast(next === "dark" ? "Mode gelap aktif" : "Mode terang aktif");

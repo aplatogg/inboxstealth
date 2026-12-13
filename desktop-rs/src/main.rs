@@ -147,7 +147,12 @@ fn main() -> wry::Result<()> {
     let env_url = std::env::var("MENYURAT_URL").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     let valid_custom = env_url.as_deref().and_then(|u| {
         Url::parse(u).ok().and_then(|p| {
-            if matches!(p.scheme(), "http" | "https") {
+            let scheme_ok = if cfg!(debug_assertions) {
+                matches!(p.scheme(), "http" | "https")
+            } else {
+                p.scheme() == "https"
+            };
+            if scheme_ok {
                 p.host_str().map(|h| (
                     u.to_string(),
                     (p.scheme().to_string(), h.to_ascii_lowercase(), p.port_or_known_default()),
@@ -164,6 +169,7 @@ fn main() -> wry::Result<()> {
     let custom_origin = valid_custom.map(|(_, o)| o);
     let nav_custom_origin = custom_origin.clone();
     let win_custom_origin = custom_origin.clone();
+    let dl_custom_origin = custom_origin.clone();
 
     let data_dir = dirs::data_local_dir()
         .unwrap_or_else(std::env::temp_dir)
@@ -187,6 +193,7 @@ fn main() -> wry::Result<()> {
     let _webview = WebViewBuilder::with_web_context(&mut web_context)
         .with_url(&target_url)
         .with_clipboard(true)
+        .with_devtools(cfg!(debug_assertions))
         .with_navigation_handler(move |nav_url: String| {
             if nav_url == "about:blank" || nav_url.starts_with("blob:") {
                 return true;
@@ -212,7 +219,14 @@ fn main() -> wry::Result<()> {
             }
             false
         })
-        .with_download_started_handler(|req_url, default_path| {
+        .with_download_started_handler(move |req_url, default_path| {
+            let allowed = req_url.starts_with("blob:")
+                || Url::parse(&req_url)
+                    .ok()
+                    .is_some_and(|p| is_internal_url(&p, dl_custom_origin.as_ref()));
+            if !allowed {
+                return false;
+            }
             *default_path = suggest_download_path(&req_url, default_path);
             true
         })

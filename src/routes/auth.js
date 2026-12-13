@@ -157,7 +157,7 @@ export async function handleAuth(request, env, url) {
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     if (!isVaultConfigured(env)) return json({ error: "vault_unconfigured" }, 503);
     const secret = newSecret();
-    const storedSecret = await encryptVaultField(env, secret);
+    const storedSecret = await encryptVaultField(env, secret, `totp:${me.id}`);
     if (!storedSecret) return json({ error: "vault_unconfigured" }, 503);
     await env.DB.prepare(`UPDATE users SET totp_secret = ?2, totp_enabled = 0 WHERE id = ?1`)
       .bind(me.id, storedSecret).run();
@@ -175,7 +175,7 @@ export async function handleAuth(request, env, url) {
     const row = await env.DB.prepare(`SELECT totp_secret, totp_enabled FROM users WHERE id = ?1`).bind(me.id).first();
     if (row && row.totp_enabled) return json({ error: "totp_already_enabled", note: "2FA sudah aktif." }, 403);
     if (!row || !row.totp_secret) return json({ error: "setup_required" }, 400);
-    const plainSecret = await decryptVaultField(env, row.totp_secret);
+    const plainSecret = await decryptVaultField(env, row.totp_secret, `totp:${me.id}`);
     const cleanCode = String(b.code || "").replace(/\D/g, "");
     if (!plainSecret || !(await verifyTotp(plainSecret, cleanCode))) return json({ error: "invalid_code" }, 400);
     const once = await hitRate(env, `totp-used|${me.id}|${cleanCode}`, 1, 90_000);
@@ -233,7 +233,7 @@ export async function handleAuth(request, env, url) {
     if (!u || u.status !== "approved") return json({ error: "account_unavailable" }, 403);
 
     const cleanCode = code.replace(/\D/g, "");
-    const plainSecret = u.totp_secret ? await decryptVaultField(env, u.totp_secret) : null;
+    const plainSecret = u.totp_secret ? await decryptVaultField(env, u.totp_secret, `totp:${u.id}`) : null;
     let passed = plainSecret ? await verifyTotp(plainSecret, cleanCode) : false;
     if (passed) {
       const once = await hitRate(env, `totp-used|${u.id}|${cleanCode}`, 1, 90_000);
@@ -337,7 +337,8 @@ export async function handleAuth(request, env, url) {
       env.DB.prepare(`UPDATE api_keys SET revoked_at = ?2 WHERE user_id = ?1 AND revoked_at IS NULL`).bind(row.user_id, t),
       env.DB.prepare(`DELETE FROM password_resets WHERE user_id = ?1 AND used_at IS NULL`).bind(row.user_id),
     ]);
-    await audit(env, null, "password.reset", null, { user_id: row.user_id }, request);
+    const uRow = await env.DB.prepare(`SELECT email FROM users WHERE id = ?1`).bind(row.user_id).first();
+    await audit(env, null, "password.reset", uRow ? uRow.email : null, { user_id: row.user_id }, request);
     return json({ ok: true });
   }
 

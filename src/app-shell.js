@@ -535,8 +535,8 @@ export const APP_SHELL_HTML = `
             <input id="totpCode" placeholder="kode 6 digit" maxlength="6" inputmode="numeric" autocomplete="one-time-code">
             <button class="btn btn-primary" id="totpEnable">Verifikasi &amp; aktifkan</button>
           </div>
-          <div class="auth-msg" id="totpMsg" hidden></div>
         </div>
+        <div class="auth-msg" id="totpMsg" hidden></div>
 
         <div id="totpOn" hidden>
           <div class="preview"><span class="k">Kode cadangan tersisa</span><b id="totpLeft">0</b></div>
