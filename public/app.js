@@ -30,7 +30,7 @@ function api(path, opts){
   });
 }
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const escAttr = (s) => String(s ?? "").replace(/&/g,"&amp;").replace(/"/g,"&quot;");
+const escAttr = esc;
 /* ---------- role badge ---------- */
 const ROLE_ICONS = {
   owner: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1.4 12h13.2l1-8.2-4.3 3.1L8 2.4 4.7 6.9 1.4 3.8z"/></svg>',
@@ -446,14 +446,20 @@ function renderDomainRows(){
   const wrap = $("domainRows");
   if (!wrap) return;
   if (!state.domains.length){ wrap.innerHTML = '<div class="hint">Belum ada domain terdaftar.</div>'; return; }
-  wrap.innerHTML = state.domains.map((d) => `
-    <button type="button" data-pick="${escAttr(d.domain)}">
+  const memberOnly = !state.me || state.me.role === "member";
+  wrap.innerHTML = state.domains.map((d) => {
+    const locked = !!d.is_premium && memberOnly;
+    return `
+    <button type="button" data-pick="${escAttr(d.domain)}"${locked ? ' disabled title="Domain premium — khusus VIP ke atas"' : ""}>
       <span class="dot" style="width:6px;height:6px;border-radius:50%;background:var(--accent);display:inline-block"></span>
       <span class="mono">@${esc(d.domain)}</span>
       ${d.is_default ? '<span class="chip">default</span>' : ""}
-    </button>`).join("");
+      ${d.is_premium ? '<span class="chip wait">premium</span>' : ""}
+    </button>`;
+  }).join("");
   wrap.querySelectorAll("[data-pick]").forEach((b) =>
     b.addEventListener("click", () => {
+      if (b.disabled) return;
       $("domainSelect").value = b.dataset.pick;
       store.domain = b.dataset.pick;
       if ($("exampleAddr")) $("exampleAddr").textContent = "nama@" + b.dataset.pick;
@@ -660,6 +666,9 @@ function prepareEmailHtml(rawHtml, allowExternalImages){
 /* ---------- inbox ---------- */
 
 async function createInbox(local, domain, ttlSec, note, region){
+  const btn = $("createBtn");
+  if (btn && btn.disabled) return;
+  if (btn) btn.disabled = true;
   domain = domain || ($("domainSelect") ? $("domainSelect").value : "") || store.domain;
   const qs = new URLSearchParams();
   if (domain) qs.set("domain", domain);
@@ -690,6 +699,8 @@ async function createInbox(local, domain, ttlSec, note, region){
       inbox_quota_reached: "Kuota 10 alamat aktif per domain sudah penuh."
     };
     toast(map[e.code] || ("Gagal membuat alamat: " + e.message), true);
+  } finally {
+    if (btn) btn.disabled = false;
   }
   $("localInput").value = "";
 }
@@ -867,7 +878,7 @@ function renderList(){
       </button></li>`;
   }).join("");
   list.querySelectorAll("[data-copy-otp]").forEach((chip) => {
-    chip.addEventListener("click", async (ev) => {
+    const copyCode = async (ev) => {
       ev.stopPropagation();
       ev.preventDefault();
       const code = chip.dataset.copyOtp;
@@ -877,6 +888,10 @@ function renderList(){
       } catch {
         toast("Kode OTP: " + code);
       }
+    };
+    chip.addEventListener("click", copyCode);
+    chip.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") copyCode(ev);
     });
   });
   list.querySelectorAll(".msg-row").forEach((b) =>
@@ -1040,6 +1055,7 @@ async function renderMessageIntoColumn(col, listColId, targetAddress, id, opts =
     };
     const showHtml = () => {
       const f = document.createElement("iframe");
+      f.title = "Isi email HTML";
       f.setAttribute("sandbox", "allow-popups allow-popups-to-escape-sandbox");
       f.setAttribute("referrerpolicy", "no-referrer");
       f.style.height = fitH + "px";
@@ -1255,7 +1271,7 @@ function renderAllList(){
   }).join("");
 
   list.querySelectorAll("[data-copy-otp]").forEach((chip) => {
-    chip.addEventListener("click", async (ev) => {
+    const copyCode = async (ev) => {
       ev.stopPropagation();
       ev.preventDefault();
       const code = chip.dataset.copyOtp;
@@ -1265,6 +1281,10 @@ function renderAllList(){
       } catch {
         toast("Kode OTP: " + code);
       }
+    };
+    chip.addEventListener("click", copyCode);
+    chip.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") copyCode(ev);
     });
   });
   list.querySelectorAll("[data-all-id]").forEach((b) =>
@@ -1629,6 +1649,8 @@ function toast(msg, bad){
   if (!el){
     el = document.createElement("div");
     el.id = "toast";
+    el.setAttribute("role", "status");
+    el.setAttribute("aria-live", "polite");
     el.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);bottom:max(20px,calc(env(safe-area-inset-bottom,0px) + 14px));z-index:30;background:#1d1f20;color:#fff;padding:10px 14px;border-radius:8px;font-size:13px;max-width:90vw;box-shadow:0 6px 20px rgba(0,0,0,.22)";
     document.body.appendChild(el);
   }
@@ -2476,6 +2498,8 @@ async function saveMatrixEdit(){
     payload.trial_days = td > 0 ? td : 0;
     if (td > 0 && payload.status === "active") payload.status = "trial";
   }
+  const saveBtn = $("mxeSave");
+  if (saveBtn) saveBtn.disabled = true;
   try {
     await api("/api/matrix/" + encodeURIComponent(dlg.dataset.mxId), {
       method: "PATCH",
@@ -2488,6 +2512,8 @@ async function saveMatrixEdit(){
     loadAddresses();
   } catch (e) {
     if (msg) showMsg(msg, "Gagal menyimpan: " + e.message, "err");
+  } finally {
+    if (saveBtn) saveBtn.disabled = false;
   }
 }
 
@@ -3310,6 +3336,7 @@ async function totpStart(){
 
 async function totpEnable(){
   const msg = $("totpMsg"); msg.hidden = true;
+  const btn = $("totpEnable"); if (btn) btn.disabled = true;
   try {
     const j = await api("/api/auth/2fa/enable", {
       method: "POST", headers: { "content-type": "application/json" },
@@ -3323,11 +3350,14 @@ async function totpEnable(){
   } catch (e){
     const map = { invalid_code: "Kode salah, coba lagi.", setup_required: "Mulai ulang proses aktivasi." };
     showMsg(msg, map[e.code] || ("Gagal: " + e.message), "err");
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
 async function totpDisable(){
   const msg = $("totpMsg2"); msg.hidden = true;
+  const btn = $("totpDisable"); if (btn) btn.disabled = true;
   try {
     await api("/api/auth/2fa/disable", {
       method: "POST", headers: { "content-type": "application/json" },
@@ -3341,6 +3371,8 @@ async function totpDisable(){
   } catch (e){
     const map = { invalid_credentials: "Sandi salah." };
     showMsg(msg, map[e.code] || ("Gagal: " + e.message), "err");
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -3604,8 +3636,16 @@ function openNav(){
     a.addEventListener("click", () => closeNav());
   });
   $("navSheet").dataset.open = "true";
+  if ($("menuBtn")) $("menuBtn").setAttribute("aria-expanded", "true");
+  if ($("navClose")) $("navClose").focus();
 }
-function closeNav(){ if ($("navSheet")) $("navSheet").dataset.open = "false"; }
+function closeNav(){
+  const ns = $("navSheet");
+  const wasOpen = ns && ns.dataset.open === "true";
+  if (ns) ns.dataset.open = "false";
+  if ($("menuBtn")) $("menuBtn").setAttribute("aria-expanded", "false");
+  if (wasOpen && $("menuBtn")) $("menuBtn").focus();
+}
 
 function bindAppShellEvents(){
   if (bindAppShellEvents._bound) return;
@@ -3707,6 +3747,7 @@ function bindAppShellEvents(){
   on("newTop", "click", openNewDialog);
   on("logClose", "click", () => { const d = $("logDlg"); if (d) d.close(); });
   on("ttlCancel", "click", () => { _ttlOnDone = null; const d = $("ttlDlg"); if (d) d.close(); });
+  if ($("ttlDlg")) $("ttlDlg").addEventListener("close", () => { _ttlOnDone = null; });
   on("ttlApply", "click", async () => {
     const d = $("ttlDlg"); if (!d) return;
     const address = d.dataset.addr;
@@ -3830,12 +3871,23 @@ function bindAppShellEvents(){
     if (state.view === "all") { loadAllInbox(); loadAddresses(); return; }
     if (state.view === "matrix") { loadMatrix(); return; }
     if (state.view === "addresses") { loadAddresses(); return; }
+    if (state.view === "domains") { loadDomains(); loadAdminDomains(); return; }
+    if (state.view === "account") { loadKeys(); loadTOTP(); loadPasskeys(); loadSessions(); return; }
+    if (state.view === "users" && isStaff()) { loadUsers(); return; }
+    if (state.view === "audit" && isStaff()) { loadAudit(); return; }
+    if (state.view === "dashboard" && isStaff()) { loadDashboard(); return; }
     loadInbox();
     loadAllInbox({ silent: true });
     if (isStaff()) loadUsers();
   });
   on("menuBtn", "click", openNav);
   on("navClose", "click", closeNav);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && $("navSheet") && $("navSheet").dataset.open === "true") {
+      e.preventDefault();
+      closeNav();
+    }
+  });
   on("searchInput", "input", (e) => {
     if (state.view === "all") {
       state.allQuery = e.target.value;
@@ -4074,9 +4126,10 @@ function renderAnnouncements(){
     }));
 }
 async function createAnnouncement(){
-  const inp = $("annText"), msg = $("annMsg");
+  const inp = $("annText"), msg = $("annMsg"), btn = $("annBtn");
   const text = (inp && inp.value || "").trim();
-  if (!text) { if (msg) { msg.textContent = "Isi pengumuman dulu."; msg.hidden = false; } return; }
+  if (!text) { if (msg) showMsg(msg, "Isi pengumuman dulu.", "err"); return; }
+  if (btn) btn.disabled = true;
   try {
     await api("/api/admin/announcements", {
       method: "POST", headers: { "content-type": "application/json" },
@@ -4084,12 +4137,13 @@ async function createAnnouncement(){
     });
     if (inp) inp.value = "";
     if (msg) {
-      msg.textContent = "Pengumuman tampil."; msg.hidden = false;
+      showMsg(msg, "Pengumuman tampil.", "ok");
       clearTimeout(createAnnouncement._t);
       createAnnouncement._t = setTimeout(() => { msg.hidden = true; msg.textContent = ""; }, 2500);
     }
     await loadAnnouncements(); loadBanner();
-  } catch (e) { if (msg) { msg.textContent = "Gagal: " + e.message; msg.hidden = false; } }
+  } catch (e) { if (msg) showMsg(msg, "Gagal: " + e.message, "err"); }
+  finally { if (btn) btn.disabled = false; }
 }
 
 /* ---------- QR ---------- */
@@ -4158,20 +4212,22 @@ async function loadWebhooks(address){
   }
 }
 async function addWebhook(){
-  const dlg = $("whDlg"), msg = $("whMsg");
+  const dlg = $("whDlg"), msg = $("whMsg"), btn = $("whAdd");
   if (!dlg) return;
   const address = dlg.dataset.addr;
   const url = ($("whUrl") && $("whUrl").value || "").trim();
-  if (!url) { if (msg) { msg.textContent = "URL wajib diisi."; msg.hidden = false; } return; }
+  if (!url) { if (msg) showMsg(msg, "URL wajib diisi.", "err"); return; }
+  if (btn) btn.disabled = true;
   try {
     const j = await api("/api/webhook/" + encodeURIComponent(address), {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ url })
     });
-    if (msg) { msg.textContent = "Webhook ditambahkan." + (j.secret ? " Simpan secret: " + j.secret : ""); msg.hidden = false; }
+    if (msg) showMsg(msg, "Webhook ditambahkan." + (j.secret ? " Simpan secret: " + j.secret : ""), "ok");
     if ($("whUrl")) $("whUrl").value = "";
     await loadWebhooks(address);
-  } catch (e) { if (msg) { msg.textContent = "Gagal: " + e.message; msg.hidden = false; } }
+  } catch (e) { if (msg) showMsg(msg, "Gagal: " + e.message, "err"); }
+  finally { if (btn) btn.disabled = false; }
 }
 
 /* ---------- aksi massal ---------- */
@@ -4261,7 +4317,10 @@ function bulkExport(){
 function initRegionPickers(){
   const closeAll = (except) => {
     document.querySelectorAll(".region-dd-menu").forEach((m) => {
-      if (m !== except) m.hidden = true;
+      if (m !== except) {
+        m.hidden = true;
+        if (m.previousElementSibling) m.previousElementSibling.setAttribute("aria-expanded", "false");
+      }
     });
   };
   if (!window._regionDdDocBound) {
@@ -4270,8 +4329,16 @@ function initRegionPickers(){
       if (!e.target.closest(".region-dd")) closeAll(null);
     });
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") closeAll(null);
-    });
+      if (e.key === "Escape") {
+        const openMenu = document.querySelector(".region-dd-menu:not([hidden])");
+        if (openMenu) {
+          e.preventDefault();
+          e.stopPropagation();
+          closeAll(null);
+          if (openMenu.previousElementSibling) openMenu.previousElementSibling.focus();
+        }
+      }
+    }, true);
   }
   document.querySelectorAll("select.region-select").forEach((sel) => {
     if (sel.dataset.enhanced === "1") return;
@@ -4284,10 +4351,16 @@ function initRegionPickers(){
     btn.type = "button";
     btn.className = "region-dd-btn";
     btn.setAttribute("aria-haspopup", "listbox");
+    btn.setAttribute("aria-expanded", "false");
+    if (sel.id) {
+      const assocLabel = document.querySelector(`label[for="${sel.id}"]`);
+      if (assocLabel && assocLabel.textContent.trim()) btn.setAttribute("aria-label", assocLabel.textContent.trim());
+    }
     const lbl = document.createElement("span");
     lbl.style.cssText = "overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
     const caret = document.createElement("span");
     caret.textContent = "▾";
+    caret.setAttribute("aria-hidden", "true");
     caret.style.cssText = "font-size:11px;color:var(--muted);flex:none";
     btn.append(lbl, caret);
 
@@ -4317,7 +4390,20 @@ function initRegionPickers(){
         sel.value = opt.value;
         syncUi();
         menu.hidden = true;
+        btn.setAttribute("aria-expanded", "false");
+        btn.focus();
         if (changed) sel.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      o.addEventListener("keydown", (ev) => {
+        const opts = [...menu.querySelectorAll(".region-dd-opt")];
+        const idx = opts.indexOf(o);
+        if (ev.key === "ArrowDown") {
+          ev.preventDefault();
+          opts[(idx + 1) % opts.length].focus();
+        } else if (ev.key === "ArrowUp") {
+          ev.preventDefault();
+          opts[(idx - 1 + opts.length) % opts.length].focus();
+        }
       });
       menu.appendChild(o);
     });
@@ -4326,11 +4412,12 @@ function initRegionPickers(){
       e.stopPropagation();
       const willOpen = menu.hidden;
       closeAll(willOpen ? menu : null);
-      if (!willOpen) { menu.hidden = true; return; }
+      if (!willOpen) { menu.hidden = true; btn.setAttribute("aria-expanded", "false"); return; }
       const rect = btn.getBoundingClientRect();
       const spaceBelow = window.innerHeight - rect.bottom;
       menu.classList.toggle("open-up", spaceBelow < 225 && rect.top > spaceBelow);
       menu.hidden = false;
+      btn.setAttribute("aria-expanded", "true");
     });
 
     sel.addEventListener("change", syncUi);

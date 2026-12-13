@@ -71,7 +71,7 @@ export const APP_SHELL_HTML = `
   </aside>
 
   <header class="topbar">
-    <button class="menu-btn" id="menuBtn" aria-label="Buka menu">Menu</button>
+    <button class="menu-btn" id="menuBtn" aria-label="Buka menu" aria-controls="navSheet" aria-expanded="false">Menu</button>
     <div class="search">
       <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
         <circle cx="6.8" cy="6.8" r="4.4" stroke="currentColor" stroke-width="1.3"/>
@@ -230,11 +230,6 @@ export const APP_SHELL_HTML = `
               <li>Saat masa aktif habis, alamat dan seluruh isinya dihapus otomatis.</li>
             </ol>
             <div class="domain-rows" id="domainRows"></div>
-          </section>
-
-          <section class="panel panel-wide">
-            <h2 class="panel-title">Domain terdaftar</h2>
-            <div class="dtable" id="domainTable"></div>
           </section>
 
           <section class="panel panel-wide">
@@ -904,7 +899,7 @@ export const APP_SHELL_HTML = `
   </div>
 </dialog>
 
-<div class="navsheet" id="navSheet" data-open="false">
+<div class="navsheet" id="navSheet" role="dialog" aria-modal="true" aria-label="Navigasi" data-open="false">
   <button class="close" id="navClose">Tutup</button>
   <div style="margin-top:16px" id="navSheetBody"></div>
 </div>
