@@ -166,16 +166,16 @@ export const APP_SHELL_HTML = `
       <div class="setup" id="setupBox">
         <div class="setup-grid">
           <section class="panel">
-            <h2 class="panel-title">Buat alamat</h2>
+            <h2 class="panel-title">Buat alamat baru</h2>
             <div class="field">
               <label for="localInput">Nama alamat</label>
               <div class="row-input">
-                <input id="localInput" placeholder="kosongkan untuk acak" maxlength="64" autocomplete="off">
+                <input id="localInput" placeholder="tulis nama atau kosongkan untuk acak" maxlength="64" autocomplete="off">
                 <select id="domainSelect" aria-label="Domain"></select>
                 <button class="btn btn-primary" id="createBtn">Buat alamat</button>
-                <span class="hint" id="premHint" hidden>Domain bertanda premium hanya untuk VIP ke atas.</span>
               </div>
-              <span class="hint">Kosongkan nama untuk alamat acak.</span>
+              <span class="hint" id="premHint" hidden>Domain bertanda premium khusus untuk pengguna VIP ke atas.</span>
+              <span class="hint">Biarkan kosong kalau mau dibuatkan nama acak otomatis.</span>
             </div>
             <div class="field">
               <label for="setupRegion">Region identitas &amp; alamat</label>
@@ -201,7 +201,7 @@ export const APP_SHELL_HTML = `
                 <option value="br">Brasil (BR)</option>
                 <option value="ae">Uni Emirat Arab (AE)</option>
               </select>
-              <span class="hint">Otomatis menghasilkan nama, nomor HP, dan alamat valid Google Maps sesuai region.</span>
+              <span class="hint">Sekaligus menyiapkan nama, nomor HP, dan alamat Google Maps sesuai negara pilihan.</span>
             </div>
             <div class="field" id="setupTtlWrap" hidden>
               <label for="setupTtl">Masa aktif</label>
@@ -214,10 +214,10 @@ export const APP_SHELL_HTML = `
                 <option value="2592000">30 hari</option>
                 <option value="7776000">90 hari</option>
               </select>
-              <span class="hint">VIP/admin sampai 90 hari; owner sampai 365 hari; member 7 hari.</span>
+              <span class="hint">VIP/admin hingga 90 hari, owner hingga 365 hari, member 7 hari.</span>
             </div>
             <div class="preview">
-              <span class="k">Alamat yang akan dibuat</span>
+              <span class="k">Pratinjau alamat baru</span>
               <b class="mono" id="previewAddr">nama@domain</b>
             </div>
           </section>
@@ -225,22 +225,22 @@ export const APP_SHELL_HTML = `
           <section class="panel">
             <h2 class="panel-title">Cara kerja</h2>
             <ol class="steps">
-              <li>Pilih domain yang sudah terdaftar, lalu tentukan nama alamat atau biarkan acak.</li>
-              <li>Pakai alamat itu saat mendaftar di situs lain. Email masuk muncul di sini dalam beberapa detik.</li>
-              <li>Saat masa aktif habis, alamat dan seluruh isinya dihapus otomatis.</li>
+              <li>Pilih domain di bawah atau dari dropdown, lalu tulis nama alamat (atau biarkan acak).</li>
+              <li>Pakai alamat tersebut untuk daftar atau terima OTP. Email masuk langsung muncul di sini secara realtime.</li>
+              <li>Setelah masa aktif berakhir, alamat dan seluruh emailnya akan dibersihkan otomatis.</li>
             </ol>
             <div class="domain-rows" id="domainRows"></div>
           </section>
 
           <section class="panel panel-wide">
-            <h2 class="panel-title">Batas layanan</h2>
+            <h2 class="panel-title">Info layanan</h2>
             <div class="limits">
-              <div><span class="k">Masa berlaku alamat</span> <span class="v" id="ttlInfo">sesuai peran</span></div>
-              <div><span class="k">Ukuran email maksimum</span> <span class="v">15 MB (arsip .eml hanya untuk pesan &lt;=6 MB)</span></div>
+              <div><span class="k">Masa aktif</span> <span class="v" id="ttlInfo">sesuai peran</span></div>
+              <div><span class="k">Ukuran maksimal</span> <span class="v">15 MB per email (arsip .eml hingga 6 MB)</span></div>
               <div><span class="k">Pembersihan otomatis</span> <span class="v">tiap 10 menit</span></div>
-              <div><span class="k">Pesan ditampilkan</span> <span class="v">200 terbaru per alamat</span></div>
+              <div><span class="k">Riwayat tampil</span> <span class="v">200 email terbaru per alamat</span></div>
             </div>
-            <p class="note" style="margin-top:14px">Endpoint API (butuh login / API key): <span class="mono">/api/new</span>, <span class="mono">/api/custom</span>, <span class="mono">/api/inbox/:alamat</span>.</p>
+            <p class="note" style="margin-top:14px">Butuh otomasi? Gunakan API key akunmu lewat <span class="mono">/api/new</span>, <span class="mono">/api/custom</span>, atau <span class="mono">/api/inbox/:alamat</span>.</p>
           </section>
         </div>
       </div>
