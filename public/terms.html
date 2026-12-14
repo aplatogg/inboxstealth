@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Ketentuan Layanan — menyurat</title>
+<meta name="description" content="Ketentuan layanan menyurat.me untuk penggunaan inbox sementara dan domain kustom.">
+<link rel="canonical" href="https://menyurat.me/terms">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="menyurat">
+<meta property="og:title" content="Ketentuan Layanan — menyurat">
+<meta property="og:description" content="Ketentuan layanan menyurat.me untuk penggunaan inbox sementara dan domain kustom.">
+<meta property="og:url" content="https://menyurat.me/terms">
+<link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
 <script>try{var t=localStorage.getItem("menyurat.theme2");if(t!=="dark"&&t!=="light")t="light";document.documentElement.dataset.theme=t}catch(e){document.documentElement.dataset.theme="light"}</script>
 <style>
@@ -25,13 +33,15 @@
   body{
     margin:0;background:var(--ground);color:var(--text);
     font-family:var(--font);font-size:14.5px;line-height:1.65;
-    padding:32px 16px 64px;
+    padding:max(32px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(64px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));
   }
   .wrap{max-width:740px;margin:0 auto;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:clamp(22px,4vw,40px)}
   .top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:18px;border-bottom:1px solid var(--border);margin-bottom:22px}
   .brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--text);font-weight:600;font-size:16px}
   .brand svg{color:var(--accent)}
-  .back{color:var(--accent);text-decoration:none;font-size:13.5px;font-weight:500}
+  footer a{display:inline-flex;align-items:center;min-height:44px;padding:6px 4px;color:var(--accent);text-decoration:none}
+  footer a:hover{text-decoration:underline}
+  .back{color:var(--accent);text-decoration:none;display:inline-flex;align-items:center;min-height:44px;padding:6px 4px;font-size:13.5px;font-weight:500}
   .back:hover{text-decoration:underline}
   h1{margin:0 0 6px;font-size:24px;line-height:1.25}
   .meta{color:var(--muted);font-size:13px;margin:0 0 24px}

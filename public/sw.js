@@ -1,6 +1,6 @@
 /* menyurat service worker - cache aset statis, jaringan utama untuk HTML/API */
-const CACHE = "menyurat-v41";
-const ASSETS = ["/icon.svg", "/manifest.webmanifest", "/qrcode.js", "/app.js"];
+const CACHE = "menyurat-v42";
+const ASSETS = ["/icon.svg", "/icon-192.png", "/manifest.webmanifest", "/qrcode.js", "/app.js"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).catch(() => {}));

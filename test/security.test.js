@@ -364,11 +364,35 @@ describe("4. Owner vs Admin Hierarchy & AES-256-GCM Vault Encryption", () => {
     // Without VAULT_SECRET, decryptVaultField returns null without crashing
     expect(await decryptVaultField(unconfiguredEnv, cipher)).toBeNull();
 
-    // /api/health reports vault status accurately
+    // /api/health returns minimal liveness status without leaking vault state or clock
     const resUnconf = await worker.fetch(new Request("https://menyurat.me/api/health"), unconfiguredEnv);
-    expect((await resUnconf.json()).vault).toBe("unconfigured");
+    const unconfBody = await resUnconf.json();
+    expect(unconfBody).toEqual({ ok: true });
+    expect(unconfBody.vault).toBeUndefined();
+    expect(unconfBody.time).toBeUndefined();
+
     const resConf = await worker.fetch(new Request("https://menyurat.me/api/health"), validEnv);
-    expect((await resConf.json()).vault).toBe("ok");
+    expect(await resConf.json()).toEqual({ ok: true });
+  });
+
+  it("enforces canonical 301 redirects for http, www, and .html aliases", async () => {
+    const env = createMockEnv();
+
+    const httpRes = await worker.fetch(new Request("http://menyurat.me/"), env);
+    expect(httpRes.status).toBe(301);
+    expect(httpRes.headers.get("location")).toBe("https://menyurat.me/");
+
+    const wwwRes = await worker.fetch(new Request("https://www.menyurat.me/privacy?src=1"), env);
+    expect(wwwRes.status).toBe(301);
+    expect(wwwRes.headers.get("location")).toBe("https://menyurat.me/privacy?src=1");
+
+    const idxRes = await worker.fetch(new Request("https://menyurat.me/index.html"), env);
+    expect(idxRes.status).toBe(301);
+    expect(idxRes.headers.get("location")).toBe("https://menyurat.me/");
+
+    const termsRes = await worker.fetch(new Request("https://menyurat.me/terms.html"), env);
+    expect(termsRes.status).toBe(301);
+    expect(termsRes.headers.get("location")).toBe("https://menyurat.me/terms");
   });
 
   it("prevents email enumeration on /api/auth/register by returning 201 generic pending message", async () => {

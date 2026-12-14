@@ -6,11 +6,22 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <title>menyurat — inbox sementara</title>
+<meta name="description" content="Menyurat adalah inbox email sementara privat dengan domain kustom, Account Matrix, OTP/2FA otomatis, dan akses lintas perangkat.">
+<link rel="canonical" href="https://menyurat.me/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="menyurat">
+<meta property="og:title" content="menyurat — inbox sementara">
+<meta property="og:description" content="Inbox email sementara privat dengan domain kustom, Account Matrix, OTP/2FA otomatis, dan akses lintas perangkat.">
+<meta property="og:url" content="https://menyurat.me/">
+<meta property="og:locale" content="id_ID">
+<meta property="og:image" content="https://menyurat.me/icon-512.png">
+<meta name="twitter:card" content="summary">
 <meta name="turnstile-sitekey" content="">
 <meta name="theme-color" content="#efeae0">
 <link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
-<link rel="apple-touch-icon" href="/icon.svg">
+<link rel="apple-touch-icon" href="/icon-192.png">
 <script>try{localStorage.removeItem("menyurat.theme");var t=localStorage.getItem("menyurat.theme2");if(t!=="dark"&&t!=="light")t="light";document.documentElement.dataset.theme=t}catch(e){document.documentElement.dataset.theme="light"}</script>
 <script src="/qrcode.js" defer></script>
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
@@ -1015,6 +1026,7 @@
   .auth-footer a{color:var(--accent);text-decoration:none}
   .auth-footer a:hover{text-decoration:underline}
   @media (max-width:768px){
+    .auth-footer a{display:inline-flex;align-items:center;min-height:44px;padding:8px 6px}
     .auth-jump-btn{display:inline-flex}
     .art{max-height:150px}
   }

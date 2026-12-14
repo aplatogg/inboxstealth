@@ -30,11 +30,7 @@ async function handleApi(request, env, url, user) {
   const p = url.pathname, method = request.method;
 
   if (p === "/api/health" && method === "GET") {
-    return json({
-      ok: true,
-      time: now(),
-      vault: isVaultConfigured(env) ? "ok" : "unconfigured",
-    });
+    return json({ ok: true });
   }
   if (p.startsWith("/api/auth/")) return handleAuth(request, env, url);
   if (p.startsWith("/api/admin/")) return handleAdmin(request, env, url, user);
@@ -65,6 +61,43 @@ async function handleApi(request, env, url, user) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+
+    // Canonical 301 redirects for production host: enforce HTTPS, apex domain,
+    // and extensionless clean routes (/index.html -> /, /privacy.html -> /privacy, /terms.html -> /terms).
+    if (url.hostname === "menyurat.me" || url.hostname === "www.menyurat.me") {
+      const canonical = new URL(url.toString());
+      let redirect = false;
+
+      if (canonical.protocol === "http:") {
+        canonical.protocol = "https:";
+        redirect = true;
+      }
+      if (canonical.hostname === "www.menyurat.me") {
+        canonical.hostname = "menyurat.me";
+        redirect = true;
+      }
+      if (request.method === "GET" || request.method === "HEAD") {
+        if (canonical.pathname === "/index.html") {
+          canonical.pathname = "/";
+          redirect = true;
+        } else if (canonical.pathname === "/privacy.html") {
+          canonical.pathname = "/privacy";
+          redirect = true;
+        } else if (canonical.pathname === "/terms.html") {
+          canonical.pathname = "/terms";
+          redirect = true;
+        }
+      }
+      if (redirect) {
+        return new Response(null, {
+          status: 301,
+          headers: {
+            location: canonical.toString(),
+            "cache-control": "public, max-age=3600",
+          },
+        });
+      }
+    }
 
     if (request.method === "OPTIONS") {
       const cors = corsFor(request);
