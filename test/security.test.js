@@ -1287,34 +1287,43 @@ describe("10. Defensive Endpoint & Client Hardening Verification", () => {
 });
 
 describe("10. F1-F9 PoC Security Hardening", () => {
-  it("F1: locks target account after 15 failed logins across rotating IPs and fails closed on Turnstile misconfig", async () => {
+  it("F1 & N1: locks IPv6 /64 rotation bucket after 5 failed logins without DoS-locking clean IPs", async () => {
     const { verifyTurnstile } = await import("../src/utils.js");
     const capRes = await verifyTurnstile({ TURNSTILE_SITE_KEY: "0xsitekey" }, new Request("https://menyurat.me/api/auth/login"), "");
     expect(capRes.ok).toBe(false);
     expect(capRes.error).toBe("captcha_misconfigured");
 
     const env = createMockEnv();
-    for (let i = 0; i < 15; i++) {
+    for (let i = 0; i < 5; i++) {
       const rl = await hitLogin(env, `2001:db8::${i}`, "victim@menyurat.me");
       expect(rl.blocked).toBe(false);
-      await failLogin(env, rl.key, rl.acctKey);
+      await failLogin(env, rl.key);
     }
+    // Same IPv6 /64 block is locked
     const blocked = await hitLogin(env, "2001:db8::999", "victim@menyurat.me");
     expect(blocked.blocked).toBe(true);
+    // Clean IPv4 or separate /64 for the victim is NOT locked (prevents DoS)
+    const clean = await hitLogin(env, "203.0.113.5", "victim@menyurat.me");
+    expect(clean.blocked).toBe(false);
   });
 
-  it("F2 & F8: passkeys require password+2FA on register, revoke on reset/password, enforce 2FA on login, and 2fa/disable requires code", async () => {
+  it("F2, F8, N0 & N2: passkeys & 2fa/disable use decryptVaultField, enforce 2FA step-up, and prevent TOTP/recovery replay", async () => {
     const authSrc = fs.readFileSync(path.resolve("src/routes/auth.js"), "utf8");
+    expect(authSrc).not.toContain("decryptTotpSecret");
     expect(authSrc).toContain("DELETE FROM passkeys WHERE user_id = ?1");
     expect(authSrc).toContain("login.passkey_otp_required");
-    expect(authSrc).toContain('if (row.totp_enabled) {\n      const code = String(b.code || "").trim();\n      if (!code) return json({ error: "totp_required" }, 401);');
+    expect(authSrc).toContain("verifyStepUp2fa(env, me.id, row.totp_secret, b.code)");
+    expect(authSrc).toContain("verifyStepUp2fa(env, me.id, uRow.totp_secret, b.code)");
+    expect(authSrc).toContain("UPDATE recovery_codes SET used_at = ?3 WHERE user_id = ?1 AND code_hash = ?2 AND used_at IS NULL");
     expect(authSrc).toContain("DELETE FROM sessions WHERE user_id = ?1 AND token_hash != ?2");
   });
 
-  it("F3: restricts /api/admin/users/:id/reset to owner only and marks /api/admin/inject", async () => {
+  it("F3, N4 & N6: owner-only reset, header-safe X-Menyurat-Injected, and unbounded KV key cleanup on user delete", async () => {
     const adminSrc = fs.readFileSync(path.resolve("src/routes/admin.js"), "utf8");
     expect(adminSrc).toContain('if (user.role !== "owner") return json({ error: "owner_only" }, 403);');
     expect(adminSrc).toContain("X-Menyurat-Injected: 1");
+    expect(adminSrc).not.toContain("LIMIT 25");
+    expect(adminSrc).not.toContain("slice(0, 20)");
   });
 
   it("F4 & F5: deletes all KV keys in batches instead of truncating at 25", async () => {
@@ -1330,19 +1339,18 @@ describe("10. F1-F9 PoC Security Hardening", () => {
     expect(cronSrc).not.toContain("slice(0, 20)");
   });
 
-  it("F6: spam phishing with 6-digit OTP still classifies as spam when auth fails and X-Spam-Flag is YES", () => {
+  it("F6 & N5: spoofed SPF+DMARC fail with 6-digit OTP still classifies as spam", () => {
     const res = classifyEmail(
       {
         subject: "Your code is 482913",
         headers: {
-          authResults: "spf=fail dkim=fail dmarc=fail",
-          spamFlag: "YES",
+          authResults: "spf=fail dkim=pass dmarc=fail",
         },
       },
       true,
     );
     expect(res.category).toBe("spam");
-    expect(res.spam_score).toBe(10);
+    expect(res.spam_score).toBe(6);
   });
 
   it("F7: ignores cookie session when x-api-key header is present", async () => {
@@ -1358,9 +1366,10 @@ describe("10. F1-F9 PoC Security Hardening", () => {
     expect(res).toBeNull();
   });
 
-  it("F9: caps member TTL extensions to 14 days from created_at", async () => {
+  it("F9 & N3: caps member TTL extensions on PATCH and POST /api/custom to 14 days from created_at", async () => {
     const inboxSrc = fs.readFileSync(path.resolve("src/routes/inbox.js"), "utf8");
     expect(inboxSrc).toContain("extend_limit_reached");
     expect(inboxSrc).toContain("TTL_ROLE.member * 2 * 1000");
+    expect(inboxSrc).toContain("const memberCap = user.role === \"member\" ? TTL_ROLE.member * 2 : null;");
   });
 });

@@ -1149,7 +1149,8 @@ export async function handleInboxRoutes(request, env, url, user) {
     const note = qp.get("note") || null;
     const region = qp.get("region") || "random";
     const persona = generatePersona(region);
-    const info = await ensureInbox(env, address, r.domain, user.id, ttlFor(user, qp.get("ttl")), note, JSON.stringify(persona));
+    const memberCap = user.role === "member" ? TTL_ROLE.member * 2 : null;
+    const info = await ensureInbox(env, address, r.domain, user.id, ttlFor(user, qp.get("ttl")), note, JSON.stringify(persona), memberCap);
     if (info.conflict) {
       return json({ error: "address_taken", note: "Alamat ini sedang digunakan oleh pengguna lain." }, 409);
     }

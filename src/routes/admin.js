@@ -105,14 +105,14 @@ export async function handleAdmin(request, env, url, user) {
     if (target.role === "owner") return json({ error: "cannot_delete_owner" }, 403);
     if (!canManage(user, target)) return json({ error: "not_permitted", reason: "target_rank_higher_or_equal" }, 403);
 
-    const { results: boxes } = await env.DB.prepare(`SELECT address FROM inboxes WHERE user_id = ?1`).bind(id).all();
-    const kvKeys = [];
-    for (const b of (boxes || []).slice(0, 20)) {
-      const { results: msgs } = await env.DB.prepare(`SELECT raw_key FROM messages WHERE inbox = ?1 LIMIT 25`).bind(b.address).all();
-      for (const m of msgs || []) if (m.raw_key) kvKeys.push(m.raw_key);
-      const { results: atts } = await env.DB.prepare(`SELECT r2_key FROM attachments WHERE inbox = ?1 LIMIT 25`).bind(b.address).all();
-      for (const a of atts || []) if (a.r2_key) kvKeys.push(a.r2_key);
-    }
+    const [msgRes, attRes] = await Promise.all([
+      env.DB.prepare(`SELECT raw_key FROM messages WHERE inbox IN (SELECT address FROM inboxes WHERE user_id = ?1)`).bind(id).all(),
+      env.DB.prepare(`SELECT r2_key FROM attachments WHERE inbox IN (SELECT address FROM inboxes WHERE user_id = ?1)`).bind(id).all(),
+    ]);
+    const kvKeys = [
+      ...(msgRes.results || []).map((m) => m.raw_key),
+      ...(attRes.results || []).map((a) => a.r2_key),
+    ].filter(Boolean);
 
     await env.DB.batch([
       env.DB.prepare(`INSERT OR IGNORE INTO address_tombstones (address, user_id, created_at) SELECT address, user_id, created_at FROM inboxes WHERE user_id = ?1`).bind(id),
@@ -227,7 +227,17 @@ export async function handleAdmin(request, env, url, user) {
       }
     }
     const rawStr = String(b.raw);
-    const injectedRaw = /^x-menyurat-injected:/im.test(rawStr) ? rawStr : `X-Menyurat-Injected: 1\r\n${rawStr}`;
+    const sepMatch = rawStr.match(/\r?\n\r?\n/);
+    let injectedRaw;
+    if (sepMatch && sepMatch.index !== undefined) {
+      const head = rawStr
+        .slice(0, sepMatch.index)
+        .replace(/^x-menyurat-injected:[^\r\n]*(?:\r?\n|$)/gim, "");
+      const rest = rawStr.slice(sepMatch.index);
+      injectedRaw = `X-Menyurat-Injected: 1\r\n${head}${rest}`;
+    } else {
+      injectedRaw = `X-Menyurat-Injected: 1\r\n${rawStr.replace(/^x-menyurat-injected:[^\r\n]*(?:\r?\n|$)/gim, "")}`;
+    }
     const enc = new TextEncoder().encode(injectedRaw);
     if (enc.length > maxMailBytes(env))
       return json({ error: "message_too_large", max_bytes: maxMailBytes(env) }, 413);

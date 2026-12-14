@@ -35,6 +35,32 @@ async function detectNewDevice(env, userId, ip, ua) {
   }
 }
 
+async function verifyStepUp2fa(env, userId, totpSecret, rawCode) {
+  const code = String(rawCode || "").trim();
+  if (!code) return { ok: false, error: "totp_required" };
+
+  const plainSecret = totpSecret ? await decryptVaultField(env, totpSecret, `totp:${userId}`) : null;
+  const cleanCode = code.replace(/\D/g, "");
+  if (plainSecret && cleanCode.length === 6 && (await verifyTotp(plainSecret, cleanCode))) {
+    const replay = await hitRate(env, "totp-step|" + userId + "|" + cleanCode, 1, 90_000);
+    if (!replay.ok) return { ok: false, error: "totp_replayed" };
+    return { ok: true };
+  }
+
+  const cleanRc = code.replace(/-/g, "").toLowerCase();
+  if (cleanRc) {
+    const rcHash = await sha256Hex(userId + "|" + cleanRc);
+    const claim = await env.DB.prepare(
+      `UPDATE recovery_codes SET used_at = ?3 WHERE user_id = ?1 AND code_hash = ?2 AND used_at IS NULL`
+    ).bind(userId, rcHash, now()).run();
+    if (claim && claim.meta && claim.meta.changes === 1) {
+      return { ok: true };
+    }
+  }
+
+  return { ok: false, error: "invalid_totp" };
+}
+
 export async function handleAuth(request, env, url) {
   const p = url.pathname, method = request.method;
 
@@ -105,7 +131,7 @@ export async function handleAuth(request, env, url) {
     if (user) ok = await verifyPassword(password, user.pass_hash);
     else await hashPassword(password);
     if (!user || !ok) {
-      const f = await failLogin(env, rl.key, rl.acctKey);
+      const f = await failLogin(env, rl.key);
       await audit(env, null, "login.fail", email, { ip }, request);
       return json({ error: "invalid_credentials", ...f }, 401);
     }
@@ -114,7 +140,7 @@ export async function handleAuth(request, env, url) {
     if (user.status === "rejected") return json({ error: "registration_rejected" }, 403);
     if (user.status === "suspended") return json({ error: "account_suspended" }, 403);
 
-    await clearLogin(env, rl.key, rl.acctKey);
+    await clearLogin(env, rl.key);
 
     if (user.totp_enabled) {
       const ticket = randomToken(24);
@@ -207,19 +233,8 @@ export async function handleAuth(request, env, url) {
       return json({ error: "invalid_credentials" }, 401);
 
     if (row.totp_enabled) {
-      const code = String(b.code || "").trim();
-      if (!code) return json({ error: "totp_required" }, 401);
-      let codeOk = false;
-      if (row.totp_secret && (await verifyTotp(await decryptTotpSecret(env, row.totp_secret), code))) {
-        codeOk = true;
-      } else {
-        const clean = code.replace("-", "").toLowerCase();
-        const rc = await env.DB.prepare(
-          `SELECT id FROM recovery_codes WHERE user_id = ?1 AND code_hash = ?2 AND used_at IS NULL`
-        ).bind(me.id, await sha256Hex(me.id + "|" + clean)).first();
-        if (rc) codeOk = true;
-      }
-      if (!codeOk) return json({ error: "invalid_totp" }, 401);
+      const step = await verifyStepUp2fa(env, me.id, row.totp_secret, b.code);
+      if (!step.ok) return json({ error: step.error }, 401);
     }
 
     const curHash = await getCurrentSessionHash(request);
@@ -454,19 +469,8 @@ export async function handleAuth(request, env, url) {
       return json({ error: "invalid_credentials" }, 401);
     }
     if (uRow.totp_enabled) {
-      const code = String(b.code || "").trim();
-      if (!code) return json({ error: "totp_required" }, 401);
-      let codeOk = false;
-      if (uRow.totp_secret && (await verifyTotp(await decryptTotpSecret(env, uRow.totp_secret), code))) {
-        codeOk = true;
-      } else {
-        const clean = code.replace("-", "").toLowerCase();
-        const rc = await env.DB.prepare(
-          `SELECT id FROM recovery_codes WHERE user_id = ?1 AND code_hash = ?2 AND used_at IS NULL`
-        ).bind(me.id, await sha256Hex(me.id + "|" + clean)).first();
-        if (rc) codeOk = true;
-      }
-      if (!codeOk) return json({ error: "invalid_totp" }, 401);
+      const step = await verifyStepUp2fa(env, me.id, uRow.totp_secret, b.code);
+      if (!step.ok) return json({ error: step.error }, 401);
     }
 
     const cnt = await env.DB.prepare(`SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ?1`).bind(me.id).first();

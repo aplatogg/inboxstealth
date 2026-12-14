@@ -30,8 +30,7 @@ export function classifyEmail(parsed, hasOtp = false) {
   const promoRe = /\b(newsletter|promo|promosi|diskon|discount|sale|%\s*off|digest|weekly|offer|webinar|unsubscribe|berhenti\s+berlangganan)\b/i;
   const promoSignal = Boolean(listUnsub) || /\b(bulk|list|junk)\b/.test(prec) || promoRe.test(subj);
 
-  const effectiveSpam = hasOtp ? Math.max(0, spamScore - 2) : spamScore;
-  if (effectiveSpam >= 5) return { category: "spam", spam_score: spamScore };
+  if (spamScore >= 5) return { category: "spam", spam_score: spamScore };
   if (hasOtp || primaryRe.test(subj)) return { category: "primary", spam_score: spamScore };
   if (promoSignal) return { category: "promo", spam_score: spamScore };
   return { category: "primary", spam_score: spamScore };

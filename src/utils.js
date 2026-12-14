@@ -464,7 +464,7 @@ export async function purgeInboxContents(env, address) {
   }
 }
 
-export async function ensureInbox(env, address, domain, userId = null, ttlSec = null, note = null, personaJson = null) {
+export async function ensureInbox(env, address, domain, userId = null, ttlSec = null, note = null, personaJson = null, maxTotalSec = null) {
   const t = now();
   const exp = t + (ttlSec || ttlSeconds(env)) * 1000;
   const cleanNote = note ? String(note).trim().slice(0, 120) : null;
@@ -478,7 +478,11 @@ export async function ensureInbox(env, address, domain, userId = null, ttlSec = 
       return { conflict: true, address, domain };
     }
     if (existing.user_id && existing.user_id === userId) {
-      const safeExp = Math.max(Number(existing.expires_at) || 0, exp);
+      let safeExp = Math.max(Number(existing.expires_at) || 0, exp);
+      if (maxTotalSec && Number(existing.created_at) > 0) {
+        const capExp = Number(existing.created_at) + maxTotalSec * 1000;
+        safeExp = Math.min(safeExp, Math.max(Number(existing.expires_at) || 0, capExp));
+      }
       const nextNote = cleanNote !== null ? cleanNote : existing.note || null;
       const nextPersona = personaJson !== null ? personaJson : existing.persona_json || null;
       await env.DB.batch([
@@ -639,28 +643,42 @@ export async function currentUser(env, request) {
   return getSessionUser(env, request);
 }
 
-export async function hitLogin(env, ip, email) {
-  const key = await sha256Hex(ip + "|" + email);
-  const acctKey = await sha256Hex("acct|" + email);
-  const [row, acctRow] = await Promise.all([
-    env.DB.prepare(`SELECT count, window_start, locked_until FROM login_attempts WHERE rl_key = ?1`).bind(key).first(),
-    env.DB.prepare(`SELECT count, window_start, locked_until FROM login_attempts WHERE rl_key = ?1`).bind(acctKey).first(),
-  ]);
-  const t = now();
-  const maxLocked = Math.max(
-    row && row.locked_until > t ? row.locked_until : 0,
-    acctRow && acctRow.locked_until > t ? acctRow.locked_until : 0,
-  );
-  if (maxLocked > t) {
-    return { key, acctKey, row, blocked: true, retry: Math.ceil((maxLocked - t) / 1000) };
+export function normalizeClientIpBucket(ip) {
+  const raw = String(ip || "").trim().toLowerCase();
+  if (!raw.includes(":")) return raw || "0.0.0.0";
+  // Group IPv6 addresses into their /64 prefix so /64 rotation shares one lockout bucket.
+  const noZone = raw.split("%")[0];
+  const halves = noZone.split("::");
+  if (halves.length === 2) {
+    const left = halves[0] ? halves[0].split(":").filter(Boolean) : [];
+    const right = halves[1] ? halves[1].split(":").filter(Boolean) : [];
+    const missing = Math.max(0, 8 - left.length - right.length);
+    const full = [...left, ...Array(missing).fill("0"), ...right];
+    return `${full.slice(0, 4).map((h) => h.padStart(4, "0")).join(":")}::/64`;
   }
-  return { key, acctKey, row, blocked: false };
+  const parts = noZone.split(":");
+  if (parts.length >= 4) {
+    return `${parts.slice(0, 4).map((h) => h.padStart(4, "0")).join(":")}::/64`;
+  }
+  return raw;
 }
 
-async function incrementLoginAttempt(env, rlKey, maxAttempts) {
+export async function hitLogin(env, ip, email) {
+  const key = await sha256Hex(normalizeClientIpBucket(ip) + "|" + email);
+  const row = await env.DB.prepare(
+    `SELECT count, window_start, locked_until FROM login_attempts WHERE rl_key = ?1`
+  ).bind(key).first();
   const t = now();
-  const WINDOW = 15 * 60 * 1000, LOCK = 15 * 60 * 1000;
-  return env.DB.prepare(
+  if (row && row.locked_until > t) {
+    return { key, row, blocked: true, retry: Math.ceil((row.locked_until - t) / 1000) };
+  }
+  return { key, row, blocked: false };
+}
+
+export async function failLogin(env, key) {
+  const t = now();
+  const WINDOW = 15 * 60 * 1000, MAX = 5, LOCK = 15 * 60 * 1000;
+  const row = await env.DB.prepare(
     `INSERT INTO login_attempts (rl_key, count, window_start, locked_until)
      VALUES (?1, 1, ?2, 0)
      ON CONFLICT(rl_key) DO UPDATE SET
@@ -678,27 +696,14 @@ async function incrementLoginAttempt(env, rlKey, maxAttempts) {
          ELSE locked_until
        END
      RETURNING count, locked_until`
-  ).bind(rlKey, t, WINDOW, maxAttempts, LOCK).first();
-}
-
-export async function failLogin(env, key, acctKey = null) {
-  const t = now();
-  const MAX = 5, ACCT_MAX = 15, LOCK = 15 * 60 * 1000;
-  const row = await incrementLoginAttempt(env, key, MAX);
-  const acctRow = acctKey ? await incrementLoginAttempt(env, acctKey, ACCT_MAX) : null;
+  ).bind(key, t, WINDOW, MAX, LOCK).first();
   const count = row ? Number(row.count) : 1;
-  const lockedUntil = Math.max(
-    row ? Number(row.locked_until) : 0,
-    acctRow ? Number(acctRow.locked_until) : 0,
-  );
+  const lockedUntil = row ? Number(row.locked_until) : 0;
   return lockedUntil > t ? { locked_for: LOCK / 1000 } : { remaining: Math.max(0, MAX - count) };
 }
 
-export async function clearLogin(env, key, acctKey = null) {
+export async function clearLogin(env, key) {
   await env.DB.prepare(`DELETE FROM login_attempts WHERE rl_key = ?1`).bind(key).run();
-  if (acctKey) {
-    await env.DB.prepare(`DELETE FROM login_attempts WHERE rl_key = ?1`).bind(acctKey).run();
-  }
 }
 
 /* ---------------- AES-256-GCM Vault Encryption at Rest ---------------- */
