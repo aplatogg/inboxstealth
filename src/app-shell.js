@@ -80,6 +80,7 @@ export const APP_SHELL_HTML = `
       </svg>
       <input id="searchInput" type="search" placeholder="Cari pengirim atau subjek" aria-label="Cari pesan">
     </div>
+    <button class="btn btn-primary" id="composeOpenBtn" type="button">Tulis Email</button>
     <button class="btn btn-quiet" id="refreshBtn">Muat ulang</button>
     <button class="btn btn-quiet theme-icon-btn" id="quickThemeBtn" type="button" title="Ganti tema terang / gelap" aria-label="Ganti tema">
       <svg class="ic-sun" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
@@ -564,6 +565,26 @@ export const APP_SHELL_HTML = `
         <div class="auth-msg" id="passkeyMsg" hidden></div>
       </div>
 
+      <div class="panel" style="margin-top:24px" id="telegramPanel">
+        <h2 class="panel-title">Notifikasi Bot Telegram</h2>
+        <p class="hint">Teruskan email masuk &amp; kode OTP langsung ke chat atau grup Telegram Anda (Bot Token dienkripsi di Vault).</p>
+        <div class="row-input" style="margin-top:12px">
+          <input id="tgBotToken" type="password" placeholder="Bot Token (mis. 123456789:AA...)" autocomplete="off" aria-label="Telegram Bot Token">
+          <input id="tgChatId" placeholder="Chat ID (mis. 123456789 atau -100...)" autocomplete="off" aria-label="Telegram Chat ID" style="flex:0 1 240px">
+        </div>
+        <div class="row-input" style="margin-top:10px;flex-wrap:wrap">
+          <label class="switch" for="tgEnabled" style="height:36px"><input type="checkbox" id="tgEnabled" checked> Aktif</label>
+          <label class="switch" for="tgOtpOnly" style="height:36px"><input type="checkbox" id="tgOtpOnly"> Hanya jika ada OTP</label>
+          <label class="switch" for="tgSkipSpam" style="height:36px"><input type="checkbox" id="tgSkipSpam" checked> Abaikan Spam</label>
+        </div>
+        <div class="row-actions" style="margin-top:12px;justify-content:flex-start;gap:8px">
+          <button class="btn btn-primary" id="tgSaveBtn" type="button">Simpan</button>
+          <button class="btn" id="tgTestBtn" type="button">Kirim Tes</button>
+          <button class="btn" id="tgDelBtn" type="button">Hapus</button>
+        </div>
+        <div class="auth-msg" id="tgMsg" hidden></div>
+      </div>
+
       <div class="panel" style="margin-top:24px">
         <h2 class="panel-title">Notifikasi suara &amp; desktop</h2>
         <p class="hint">Bunyi dan pop-up browser saat email baru masuk (otomatis menampilkan kode OTP jika terdeteksi). Suara kustom disimpan di browser ini.</p>
@@ -687,6 +708,34 @@ export const APP_SHELL_HTML = `
     <button type="button" class="btn" id="ttlCancel">Batal</button>
     <button type="button" class="btn btn-primary" id="ttlApply">Perpanjang</button>
   </div>
+</dialog>
+
+<dialog class="dlg" id="composeDlg">
+  <form method="dialog" id="composeForm">
+    <h2>Tulis Email Keluar</h2>
+    <p class="sub">Kirim atau balas email menggunakan alamat aktif Anda via Resend.</p>
+    <div class="field">
+      <label for="cmpFrom">Dari alamat</label>
+      <select id="cmpFrom" aria-label="Alamat pengirim"></select>
+    </div>
+    <div class="field">
+      <label for="cmpTo">Kepada</label>
+      <input id="cmpTo" type="email" placeholder="tujuan@contoh.com" autocomplete="off" required>
+    </div>
+    <div class="field">
+      <label for="cmpSubject">Subjek</label>
+      <input id="cmpSubject" type="text" placeholder="Subjek email" maxlength="200" autocomplete="off" required>
+    </div>
+    <div class="field">
+      <label for="cmpBody">Pesan</label>
+      <textarea id="cmpBody" rows="6" placeholder="Tulis pesan Anda…" style="width:100%;padding:10px;border:1px solid var(--control);border-radius:var(--radius-control);background:var(--surface);color:var(--text);font:inherit;resize:vertical" required></textarea>
+    </div>
+    <div class="auth-msg" id="cmpMsg" hidden></div>
+    <div class="row-actions">
+      <button type="button" class="btn" id="cmpCancel">Batal</button>
+      <button type="submit" class="btn btn-primary" id="cmpSend">Kirim Email</button>
+    </div>
+  </form>
 </dialog>
 
 <dialog class="dlg" id="newAddrDlg">

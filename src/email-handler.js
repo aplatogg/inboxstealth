@@ -2,6 +2,7 @@
 import { parseEmail } from "./mime.js";
 import { sha256Hex } from "./auth.js";
 import { fireWebhook } from "./routes/webhooks.js";
+import { pushTelegramForEmail } from "./routes/outbound.js";
 import { autoRegisterMatrixFromEmail, extractOtpServer } from "./routes/inbox.js";
 import {
   now, ttlSeconds, maxMailBytes, rawKeepBytes, clipBody,
@@ -122,6 +123,14 @@ export async function ingest(env, to, bytes, preloadedBox = null) {
     subject: finalSubj,
     received_at: t,
     attachments: boundedAttachments.length,
+  });
+  await pushTelegramForEmail(env, box.user_id, {
+    to,
+    from: parsed.from?.address || null,
+    subject: finalSubj,
+    otp: detectedOtp || null,
+    preview: clipBody(parsed.text) || "",
+    category,
   });
   return msgId;
 }

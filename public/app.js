@@ -969,6 +969,7 @@ async function renderMessageIntoColumn(col, listColId, targetAddress, id, opts =
       </div>` : (jumpInboxBtn ? `<div class="read-tabs">${jumpInboxBtn}</div>` : "")}
       <div class="read-body" data-role="readBody"></div>
       <div class="read-foot">
+        <button class="btn btn-primary" data-role="replyBtn" type="button">Balas</button>
         <button class="btn" data-role="delBtn">Hapus pesan</button>
         ${m.has_eml
           ? `<a class="btn" href="/api/message/${encodeURIComponent(targetAddress)}/${encodeURIComponent(id)}/eml" title="File email mentah (.eml): header, isi, dan lampiran ter-encode. Untuk arsip/forensik.">Email mentah (.eml)</a>`
@@ -980,6 +981,13 @@ async function renderMessageIntoColumn(col, listColId, targetAddress, id, opts =
       </div>`;
 
     const q = (role) => col.querySelector(`[data-role="${role}"]`);
+
+    if (q("replyBtn")) {
+      q("replyBtn").addEventListener("click", () => {
+        const subj = m.subject ? (/^re:/i.test(m.subject) ? m.subject : `Re: ${m.subject}`) : "";
+        openComposeModal({ from: m.to_addr || targetAddress, to: m.from_addr || "", subject: subj });
+      });
+    }
 
     if (q("mobileBackToList")) {
       q("mobileBackToList").addEventListener("click", () => {
@@ -1719,7 +1727,7 @@ function route(){
   if (state.view === "addresses") loadAddresses();
   if (state.view === "matrix") loadMatrix();
   if (state.view === "domains") { loadDomains(); loadAdminDomains(); }
-  if (state.view === "account") { loadKeys(); loadTOTP(); loadPasskeys(); nsInit(); loadSessions(); }
+  if (state.view === "account") { loadKeys(); loadTOTP(); loadPasskeys(); loadTelegramSettings(); nsInit(); loadSessions(); }
   if (state.view === "users") loadUsers();
   if (state.view === "audit") loadAudit();
   if (state.view === "dashboard") loadDashboard();
@@ -3917,7 +3925,7 @@ function bindAppShellEvents(){
     if (state.view === "matrix") { loadMatrix(); return; }
     if (state.view === "addresses") { loadAddresses(); return; }
     if (state.view === "domains") { loadDomains(); loadAdminDomains(); return; }
-    if (state.view === "account") { loadKeys(); loadTOTP(); loadPasskeys(); loadSessions(); return; }
+    if (state.view === "account") { loadKeys(); loadTOTP(); loadPasskeys(); loadTelegramSettings(); loadSessions(); return; }
     if (state.view === "users" && isStaff()) { loadUsers(); return; }
     if (state.view === "audit" && isStaff()) { loadAudit(); return; }
     if (state.view === "dashboard" && isStaff()) { loadDashboard(); return; }
@@ -4587,11 +4595,136 @@ function initRegionPickers(){
   });
 }
 
+/* ---------- Telegram Bot & Outbound Resend ---------- */
+async function loadTelegramSettings(){
+  if (!$("telegramPanel")) return;
+  try {
+    const j = await api("/api/telegram");
+    if ($("tgChatId")) $("tgChatId").value = j.chat_id || "";
+    if ($("tgEnabled")) $("tgEnabled").checked = j.enabled !== false;
+    if ($("tgOtpOnly")) $("tgOtpOnly").checked = Boolean(j.otp_only);
+    if ($("tgSkipSpam")) $("tgSkipSpam").checked = j.skip_spam !== false;
+    if ($("tgBotToken")) {
+      $("tgBotToken").value = "";
+      $("tgBotToken").placeholder = j.configured ? "Token tersimpan (kosongkan jika tidak diubah)" : "Bot Token (mis. 123456789:AA...)";
+    }
+  } catch {}
+}
+
+async function saveTelegramSettings(){
+  const msg = $("tgMsg"), btn = $("tgSaveBtn");
+  if (msg) msg.hidden = true;
+  if (btn) btn.disabled = true;
+  try {
+    await api("/api/telegram", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        bot_token: ($("tgBotToken")?.value || "").trim() || undefined,
+        chat_id: ($("tgChatId")?.value || "").trim(),
+        enabled: Boolean($("tgEnabled")?.checked),
+        otp_only: Boolean($("tgOtpOnly")?.checked),
+        skip_spam: Boolean($("tgSkipSpam")?.checked),
+      }),
+    });
+    if ($("tgBotToken")) $("tgBotToken").value = "";
+    toast("Pengaturan Telegram disimpan");
+    await loadTelegramSettings();
+  } catch (e) {
+    if (msg) showMsg(msg, e.message || "Gagal menyimpan pengaturan Telegram.", "err");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function testTelegramSettings(){
+  const msg = $("tgMsg"), btn = $("tgTestBtn");
+  if (msg) msg.hidden = true;
+  if (btn) btn.disabled = true;
+  try {
+    await api("/api/telegram/test", { method: "POST" });
+    if (msg) showMsg(msg, "Pesan tes berhasil dikirim ke Telegram!", "ok");
+  } catch (e) {
+    if (msg) showMsg(msg, e.message || "Gagal mengirim tes Telegram.", "err");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function deleteTelegramSettings(){
+  const msg = $("tgMsg"), btn = $("tgDelBtn");
+  if (msg) msg.hidden = true;
+  if (btn) btn.disabled = true;
+  try {
+    await api("/api/telegram", { method: "DELETE" });
+    if ($("tgBotToken")) $("tgBotToken").value = "";
+    if ($("tgChatId")) $("tgChatId").value = "";
+    toast("Notifikasi Telegram dihapus");
+    await loadTelegramSettings();
+  } catch (e) {
+    if (msg) showMsg(msg, e.message || "Gagal menghapus pengaturan.", "err");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function openComposeModal(prefill = {}){
+  const dlg = $("composeDlg"), sel = $("cmpFrom"), msg = $("cmpMsg");
+  if (!dlg || !sel) return;
+  if (msg) msg.hidden = true;
+  try {
+    const j = await api("/api/my/inboxes");
+    const list = j.inboxes || [];
+    sel.innerHTML = list.length
+      ? list.map((b) => `<option value="${escAttr(b.address)}">${esc(b.address)}</option>`).join("")
+      : '<option value="">Belum ada inbox aktif</option>';
+  } catch {
+    sel.innerHTML = state.address ? `<option value="${escAttr(state.address)}">${esc(state.address)}</option>` : '<option value="">Belum ada inbox aktif</option>';
+  }
+  if (prefill.from && [...sel.options].some((o) => o.value === prefill.from)) sel.value = prefill.from;
+  else if (state.address && [...sel.options].some((o) => o.value === state.address)) sel.value = state.address;
+  if ($("cmpTo")) $("cmpTo").value = prefill.to || "";
+  if ($("cmpSubject")) $("cmpSubject").value = prefill.subject || "";
+  if ($("cmpBody")) $("cmpBody").value = prefill.text || "";
+  dlg.showModal();
+}
+
+async function sendOutboundEmail(e){
+  if (e) e.preventDefault();
+  const dlg = $("composeDlg"), msg = $("cmpMsg"), btn = $("cmpSend");
+  if (msg) msg.hidden = true;
+  if (btn) btn.disabled = true;
+  try {
+    await api("/api/send", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        from: $("cmpFrom")?.value || "",
+        to: ($("cmpTo")?.value || "").trim(),
+        subject: ($("cmpSubject")?.value || "").trim(),
+        text: ($("cmpBody")?.value || "").trim(),
+      }),
+    });
+    if (dlg) dlg.close();
+    toast("Email berhasil dikirim!");
+  } catch (err) {
+    if (msg) showMsg(msg, err.message || "Gagal mengirim email.", "err");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 /* ---------- boot ---------- */
 (async function boot(){
   initTurnstile();
   if ($("passkeyLoginBtn") && window.PublicKeyCredential) $("passkeyLoginBtn").hidden = false;
   on("passkeyLoginBtn", "click", loginWithPasskey);
+  on("tgSaveBtn", "click", saveTelegramSettings);
+  on("tgTestBtn", "click", testTelegramSettings);
+  on("tgDelBtn", "click", deleteTelegramSettings);
+  on("composeOpenBtn", "click", () => openComposeModal());
+  on("cmpCancel", "click", () => $("composeDlg")?.close());
+  on("composeForm", "submit", sendOutboundEmail);
   if ("serviceWorker" in navigator) { navigator.serviceWorker.register("/sw.js").catch(() => {}); }
   // izin audio dibuka pada interaksi pertama di halaman mana pun
   ["pointerdown","keydown","touchstart"].forEach((ev) =>

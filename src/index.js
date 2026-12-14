@@ -2,6 +2,7 @@
 import { APP_SHELL_HTML } from "./app-shell.js";
 import { handleAuth } from "./routes/auth.js";
 import { handleAdmin } from "./routes/admin.js";
+import { handleOutboundRoutes } from "./routes/outbound.js";
 import {
   handleInboxRoutes, extractOtpServer, extractMagicLinkServer, detectServiceFromEmail
 } from "./routes/inbox.js";
@@ -55,6 +56,10 @@ async function handleApi(request, env, url, user) {
     return json({ announcement: row || null });
   }
 
+  if (p.startsWith("/api/telegram") || p.startsWith("/api/send")) {
+    const out = await handleOutboundRoutes(request, env, url, user);
+    if (out) return out;
+  }
   return handleInboxRoutes(request, env, url, user);
 }
 

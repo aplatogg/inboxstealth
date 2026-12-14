@@ -1397,3 +1397,50 @@ describe("10. F1-F9 PoC Security Hardening", () => {
     expect(inboxSrc).toContain('"apikey-create|" + user.id');
   });
 });
+
+describe("11. Telegram Bot Push & Resend Outbound", () => {
+  it("validates Telegram tokens, chat IDs, and escapes HTML payloads", async () => {
+    const { TG_TOKEN_RE, TG_CHAT_RE, escapeTgHtml } = await import("../src/routes/outbound.js");
+    expect(TG_TOKEN_RE.test("123456789:AAHfakeTokenValue_1234567890abcdef")).toBe(true);
+    expect(TG_TOKEN_RE.test("bad-token")).toBe(false);
+    expect(TG_CHAT_RE.test("-1001234567890")).toBe(true);
+    expect(TG_CHAT_RE.test("abc")).toBe(false);
+    expect(escapeTgHtml('<script>&"test"</script>')).toBe('&lt;script&gt;&amp;"test"&lt;/script&gt;');
+  });
+
+  it("enforces Resend config, ownership on from_addr, and encrypted Telegram token storage", async () => {
+    const { handleOutboundRoutes } = await import("../src/routes/outbound.js");
+    const envNoKey = createMockEnv();
+    const user = { id: "u-1", email: "u@menyurat.me", role: "member", authType: "session" };
+
+    const unconfRes = await handleOutboundRoutes(
+      new Request("https://menyurat.me/api/send", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ from: "a@moffe.eu.cc", to: "b@example.com", subject: "Hi", text: "Body" }),
+      }),
+      envNoKey,
+      new URL("https://menyurat.me/api/send"),
+      user,
+    );
+    expect(unconfRes.status).toBe(503);
+
+    const envWithKey = { ...createMockEnv(), RESEND_API_KEY: "re_test_key" };
+    const spoofRes = await handleOutboundRoutes(
+      new Request("https://menyurat.me/api/send", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ from: "other@moffe.eu.cc", to: "b@example.com", subject: "Hi", text: "Body" }),
+      }),
+      envWithKey,
+      new URL("https://menyurat.me/api/send"),
+      user,
+    );
+    expect(spoofRes.status).toBe(403);
+    expect((await spoofRes.json()).error).toBe("from_not_owned");
+
+    const outSrc = fs.readFileSync(path.resolve("src/routes/outbound.js"), "utf8");
+    expect(outSrc).toContain("encryptVaultField(env, rawToken, `tg:${user.id}`)");
+    expect(outSrc).not.toContain("bot_token: row.bot_token");
+  });
+});
