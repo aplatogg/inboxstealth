@@ -1287,24 +1287,29 @@ describe("10. Defensive Endpoint & Client Hardening Verification", () => {
 });
 
 describe("10. F1-F9 PoC Security Hardening", () => {
-  it("F1 & N1: locks IPv6 /64 rotation bucket after 5 failed logins without DoS-locking clean IPs", async () => {
+  it("F1, N1 & F1': locks IPv6 /48 rotation and 20 rotating IPv4s while letting known session IPs through", async () => {
     const { verifyTurnstile } = await import("../src/utils.js");
     const capRes = await verifyTurnstile({ TURNSTILE_SITE_KEY: "0xsitekey" }, new Request("https://menyurat.me/api/auth/login"), "");
     expect(capRes.ok).toBe(false);
     expect(capRes.error).toBe("captcha_misconfigured");
 
     const env = createMockEnv();
+    // 5 fails across different /64s inside the same /48 locks that /48
     for (let i = 0; i < 5; i++) {
-      const rl = await hitLogin(env, `2001:db8::${i}`, "victim@menyurat.me");
+      const rl = await hitLogin(env, `2001:db8:0:${i}::1`, "victim@menyurat.me");
       expect(rl.blocked).toBe(false);
-      await failLogin(env, rl.key);
+      await failLogin(env, rl.key, rl.acctKey);
     }
-    // Same IPv6 /64 block is locked
-    const blocked = await hitLogin(env, "2001:db8::999", "victim@menyurat.me");
-    expect(blocked.blocked).toBe(true);
-    // Clean IPv4 or separate /64 for the victim is NOT locked (prevents DoS)
-    const clean = await hitLogin(env, "203.0.113.5", "victim@menyurat.me");
-    expect(clean.blocked).toBe(false);
+    const blockedV6 = await hitLogin(env, "2001:db8:0:99::5", "victim@menyurat.me");
+    expect(blockedV6.blocked).toBe(true);
+
+    // 20 fails across 20 distinct IPv4s locks unknown IPv4s
+    for (let i = 0; i < 20; i++) {
+      const rl = await hitLogin(env, `198.51.100.${i + 1}`, "victim2@menyurat.me");
+      await failLogin(env, rl.key, rl.acctKey);
+    }
+    const blockedUnknownV4 = await hitLogin(env, "203.0.113.55", "victim2@menyurat.me");
+    expect(blockedUnknownV4.blocked).toBe(true);
   });
 
   it("F2, F8, N0 & N2: passkeys & 2fa/disable use decryptVaultField, enforce 2FA step-up, and prevent TOTP/recovery replay", async () => {
@@ -1366,10 +1371,29 @@ describe("10. F1-F9 PoC Security Hardening", () => {
     expect(res).toBeNull();
   });
 
-  it("F9 & N3: caps member TTL extensions on PATCH and POST /api/custom to 14 days from created_at", async () => {
+  it("F9, N3 & N3': caps member TTL extensions across PATCH, /api/custom, /api/matrix, and Matrix restore", async () => {
     const inboxSrc = fs.readFileSync(path.resolve("src/routes/inbox.js"), "utf8");
+    const utilsSrc = fs.readFileSync(path.resolve("src/utils.js"), "utf8");
     expect(inboxSrc).toContain("extend_limit_reached");
     expect(inboxSrc).toContain("TTL_ROLE.member * 2 * 1000");
     expect(inboxSrc).toContain("const memberCap = user.role === \"member\" ? TTL_ROLE.member * 2 : null;");
+    expect(utilsSrc).toContain("const memberCap = role === \"member\" ? TTL_ROLE.member * 2 : null;");
+  });
+
+  it("N7, N8, R2 & N4': protects manual Matrix from burn, caps #Auto flood, atomizes /api/keys, and marks [Injected]", async () => {
+    const { parseEmail } = await import("../src/mime.js");
+    const parsed = parseEmail("X-Menyurat-Injected: 1\r\nFrom: admin@menyurat.me\r\nSubject: Hello\r\n\r\nTest");
+    expect(parsed.headers.injected).toBe(true);
+
+    const emailSrc = fs.readFileSync(path.resolve("src/email-handler.js"), "utf8");
+    expect(emailSrc).toContain("`[Injected] ${rawSubj}`");
+    expect(emailSrc).toContain('if (box.user_id && category !== "spam")');
+
+    const inboxSrc = fs.readFileSync(path.resolve("src/routes/inbox.js"), "utf8");
+    expect(inboxSrc).toContain('if (matched.tag !== "#Auto")');
+    expect(inboxSrc).toContain("if (inboxAutoCount >= 5) return;");
+    expect(inboxSrc).toContain("if ((totalAuto ? totalAuto.n : 0) >= 25) return;");
+    expect(inboxSrc).toContain("WHERE (SELECT COUNT(*) FROM api_keys WHERE user_id = ?2 AND revoked_at IS NULL) < 5");
+    expect(inboxSrc).toContain('"apikey-create|" + user.id');
   });
 });

@@ -408,6 +408,12 @@ export async function autoRegisterMatrixFromEmail(env, userId, inboxAddr, fromAd
   );
   if (matched) {
     if (matched.status === "archived") return;
+    // Never let incoming third-party emails mutate status of manually saved Matrix entries.
+    if (matched.tag !== "#Auto") {
+      await env.DB.prepare(`UPDATE matrix_accounts SET updated_at = ?2 WHERE id = ?1`)
+        .bind(matched.id, receivedAt).run();
+      return;
+    }
     const nextStatus = detStatus === "burned" ? "burned" : (detStatus === "cooldown" && matched.status === "active" ? "cooldown" : matched.status);
     await env.DB.prepare(
       `UPDATE matrix_accounts SET status = ?2, updated_at = ?3 WHERE id = ?1`
@@ -429,13 +435,17 @@ export async function autoRegisterMatrixFromEmail(env, userId, inboxAddr, fromAd
 
   const activeRows = rows.filter((r) => r.status !== "archived");
   if (activeRows.length === 1 && activeRows[0].tag !== "#Auto") {
-    const only = activeRows[0];
-    const nextStatus = detStatus === "burned" ? "burned" : (detStatus === "cooldown" && only.status === "active" ? "cooldown" : only.status);
-    await env.DB.prepare(
-      `UPDATE matrix_accounts SET status = ?2, updated_at = ?3 WHERE id = ?1`
-    ).bind(only.id, nextStatus, receivedAt).run();
+    await env.DB.prepare(`UPDATE matrix_accounts SET updated_at = ?2 WHERE id = ?1`)
+      .bind(activeRows[0].id, receivedAt).run();
     return;
   }
+
+  const inboxAutoCount = rows.filter((r) => r.tag === "#Auto").length;
+  if (inboxAutoCount >= 5) return;
+  const totalAuto = await env.DB.prepare(
+    `SELECT COUNT(*) AS n FROM matrix_accounts WHERE user_id = ?1 AND tag = '#Auto'`
+  ).bind(userId).first();
+  if ((totalAuto ? totalAuto.n : 0) >= 25) return;
 
   const localPart = inboxAddr.split("@")[0] || "user";
   const username = localPart.replace(/[._-]/g, "");
@@ -856,7 +866,8 @@ async function handleMatrixApi(request, env, url, user, p, method) {
 
     const boxNote = tag ? `${service} (${tag})` : service;
     const matrixPersona = b._matchedPersona || generatePersona(b.region || "random");
-    const ensured = await ensureInbox(env, fullAddress, domainName, user.id, ttlFor(user, null), boxNote, JSON.stringify(matrixPersona));
+    const memberCap = user.role === "member" ? TTL_ROLE.member * 2 : null;
+    const ensured = await ensureInbox(env, fullAddress, domainName, user.id, ttlFor(user, null), boxNote, JSON.stringify(matrixPersona), memberCap);
     if (ensured.conflict) {
       return json({ error: "address_taken", note: "Alamat inbox sudah dipakai pengguna lain." }, 409);
     }
@@ -1065,17 +1076,19 @@ export async function handleInboxRoutes(request, env, url, user) {
   }
   if (p === "/api/keys" && method === "POST") {
     if (user.authType !== "session") return json({ error: "session_required" }, 403);
+    const rl = await hitRate(env, "apikey-create|" + user.id, 10, 15 * 60_000);
+    if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429, { "retry-after": String(rl.retry) });
     const b = await request.json().catch(() => ({}));
-    const count = await env.DB.prepare(
-      `SELECT COUNT(*) AS n FROM api_keys WHERE user_id = ?1 AND revoked_at IS NULL`
-    ).bind(user.id).first();
-    if ((count ? count.n : 0) >= 5) return json({ error: "key_limit_reached", max: 5 }, 400);
-
     const raw = "mn_" + randomToken(32);
     const id = crypto.randomUUID();
-    await env.DB.prepare(
-      `INSERT INTO api_keys (id,user_id,name,key_hash,prefix,created_at) VALUES (?1,?2,?3,?4,?5,?6)`
+    const ins = await env.DB.prepare(
+      `INSERT INTO api_keys (id,user_id,name,key_hash,prefix,created_at)
+       SELECT ?1,?2,?3,?4,?5,?6
+        WHERE (SELECT COUNT(*) FROM api_keys WHERE user_id = ?2 AND revoked_at IS NULL) < 5`
     ).bind(id, user.id, (b.name || "").trim().slice(0, 40) || "kunci", await sha256Hex(raw), raw.slice(0, 11), now()).run();
+    if (!ins || !ins.meta || ins.meta.changes !== 1) {
+      return json({ error: "key_limit_reached", max: 5 }, 400);
+    }
     await audit(env, user, "key.create", raw.slice(0, 11), null, request);
     return json({ ok: true, id, key: raw, note: "Simpan sekarang, tidak ditampilkan lagi." }, 201);
   }

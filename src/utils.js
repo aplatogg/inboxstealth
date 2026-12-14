@@ -541,13 +541,17 @@ export async function inboxRowOrRestoreFromMatrix(env, address, actingUser = nul
     const u = await env.DB.prepare(`SELECT role FROM users WHERE id = ?1`).bind(mx.user_id).first();
     const role = u ? u.role : "member";
     if (role === "member") {
+      if (box && Number(box.created_at) + TTL_ROLE.member * 2 * 1000 <= t) {
+        return box;
+      }
       const qErr = await quotaCheck(env, { id: mx.user_id, role }, domain);
       if (qErr) return box;
     }
     const ttl = TTL_ROLE[role] || 14 * 86400;
     const note = (mx.tag && mx.tag !== "#Auto" && mx.tag !== "#Inbox") ? `${mx.service} (${mx.tag})` : mx.service;
-    await ensureInbox(env, address, domain, mx.user_id, ttl, note);
-    const newExp = t + ttl * 1000;
+    const memberCap = role === "member" ? TTL_ROLE.member * 2 : null;
+    const ensured = await ensureInbox(env, address, domain, mx.user_id, ttl, note, null, memberCap);
+    const newExp = ensured && ensured.expires_at ? Number(ensured.expires_at) : (t + ttl * 1000);
     if (role !== "member") {
       await env.DB.prepare(`UPDATE inboxes SET pinned = 1 WHERE address = ?1`).bind(address).run();
     } else {
@@ -646,7 +650,7 @@ export async function currentUser(env, request) {
 export function normalizeClientIpBucket(ip) {
   const raw = String(ip || "").trim().toLowerCase();
   if (!raw.includes(":")) return raw || "0.0.0.0";
-  // Group IPv6 addresses into their /64 prefix so /64 rotation shares one lockout bucket.
+  // Group IPv6 addresses into their /48 prefix so /64 rotation within a /48 shares one lockout bucket.
   const noZone = raw.split("%")[0];
   const halves = noZone.split("::");
   if (halves.length === 2) {
@@ -654,31 +658,42 @@ export function normalizeClientIpBucket(ip) {
     const right = halves[1] ? halves[1].split(":").filter(Boolean) : [];
     const missing = Math.max(0, 8 - left.length - right.length);
     const full = [...left, ...Array(missing).fill("0"), ...right];
-    return `${full.slice(0, 4).map((h) => h.padStart(4, "0")).join(":")}::/64`;
+    return `${full.slice(0, 3).map((h) => h.padStart(4, "0")).join(":")}::/48`;
   }
   const parts = noZone.split(":");
-  if (parts.length >= 4) {
-    return `${parts.slice(0, 4).map((h) => h.padStart(4, "0")).join(":")}::/64`;
+  if (parts.length >= 3) {
+    return `${parts.slice(0, 3).map((h) => h.padStart(4, "0")).join(":")}::/48`;
   }
   return raw;
 }
 
 export async function hitLogin(env, ip, email) {
   const key = await sha256Hex(normalizeClientIpBucket(ip) + "|" + email);
-  const row = await env.DB.prepare(
-    `SELECT count, window_start, locked_until FROM login_attempts WHERE rl_key = ?1`
-  ).bind(key).first();
+  const acctKey = await sha256Hex("acct|" + email);
+  const [row, acctRow] = await Promise.all([
+    env.DB.prepare(`SELECT count, window_start, locked_until FROM login_attempts WHERE rl_key = ?1`).bind(key).first(),
+    env.DB.prepare(`SELECT count, window_start, locked_until FROM login_attempts WHERE rl_key = ?1`).bind(acctKey).first(),
+  ]);
   const t = now();
   if (row && row.locked_until > t) {
-    return { key, row, blocked: true, retry: Math.ceil((row.locked_until - t) / 1000) };
+    return { key, acctKey, row, blocked: true, retry: Math.ceil((row.locked_until - t) / 1000) };
   }
-  return { key, row, blocked: false };
+  if (acctRow && acctRow.locked_until > t) {
+    // Allow known session IPs through so attackers cannot DoS-lock the victim/owner's own IP.
+    const known = await env.DB.prepare(
+      `SELECT 1 AS ok FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.email = ?1 AND s.ip = ?2 AND s.expires_at > ?3 LIMIT 1`
+    ).bind(email, ip, t).first().catch(() => null);
+    if (!known) {
+      return { key, acctKey, row, blocked: true, retry: Math.ceil((acctRow.locked_until - t) / 1000) };
+    }
+  }
+  return { key, acctKey, row, blocked: false };
 }
 
-export async function failLogin(env, key) {
+async function incrementLoginAttempt(env, rlKey, maxAttempts) {
   const t = now();
-  const WINDOW = 15 * 60 * 1000, MAX = 5, LOCK = 15 * 60 * 1000;
-  const row = await env.DB.prepare(
+  const WINDOW = 15 * 60 * 1000, LOCK = 15 * 60 * 1000;
+  return env.DB.prepare(
     `INSERT INTO login_attempts (rl_key, count, window_start, locked_until)
      VALUES (?1, 1, ?2, 0)
      ON CONFLICT(rl_key) DO UPDATE SET
@@ -696,14 +711,27 @@ export async function failLogin(env, key) {
          ELSE locked_until
        END
      RETURNING count, locked_until`
-  ).bind(key, t, WINDOW, MAX, LOCK).first();
+  ).bind(rlKey, t, WINDOW, maxAttempts, LOCK).first();
+}
+
+export async function failLogin(env, key, acctKey = null) {
+  const t = now();
+  const MAX = 5, ACCT_MAX = 20, LOCK = 15 * 60 * 1000;
+  const row = await incrementLoginAttempt(env, key, MAX);
+  const acctRow = acctKey ? await incrementLoginAttempt(env, acctKey, ACCT_MAX) : null;
   const count = row ? Number(row.count) : 1;
-  const lockedUntil = row ? Number(row.locked_until) : 0;
+  const lockedUntil = Math.max(
+    row ? Number(row.locked_until) : 0,
+    acctRow ? Number(acctRow.locked_until) : 0,
+  );
   return lockedUntil > t ? { locked_for: LOCK / 1000 } : { remaining: Math.max(0, MAX - count) };
 }
 
-export async function clearLogin(env, key) {
+export async function clearLogin(env, key, acctKey = null) {
   await env.DB.prepare(`DELETE FROM login_attempts WHERE rl_key = ?1`).bind(key).run();
+  if (acctKey) {
+    await env.DB.prepare(`DELETE FROM login_attempts WHERE rl_key = ?1`).bind(acctKey).run();
+  }
 }
 
 /* ---------------- AES-256-GCM Vault Encryption at Rest ---------------- */

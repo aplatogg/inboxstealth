@@ -131,7 +131,7 @@ export async function handleAuth(request, env, url) {
     if (user) ok = await verifyPassword(password, user.pass_hash);
     else await hashPassword(password);
     if (!user || !ok) {
-      const f = await failLogin(env, rl.key);
+      const f = await failLogin(env, rl.key, rl.acctKey);
       await audit(env, null, "login.fail", email, { ip }, request);
       return json({ error: "invalid_credentials", ...f }, 401);
     }
@@ -140,7 +140,7 @@ export async function handleAuth(request, env, url) {
     if (user.status === "rejected") return json({ error: "registration_rejected" }, 403);
     if (user.status === "suspended") return json({ error: "account_suspended" }, 403);
 
-    await clearLogin(env, rl.key);
+    await clearLogin(env, rl.key, rl.acctKey);
 
     if (user.totp_enabled) {
       const ticket = randomToken(24);

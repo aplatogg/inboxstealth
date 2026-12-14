@@ -237,6 +237,7 @@ export function parseEmail(raw) {
       precedence: h["precedence"] || "",
       spamFlag: h["x-spam-flag"] || "",
       spamScore: h["x-spam-score"] || "",
+      injected: /^1|true$/i.test(String(h["x-menyurat-injected"] || "").trim()),
     },
   };
 

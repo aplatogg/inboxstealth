@@ -69,6 +69,10 @@ export async function ingest(env, to, bytes, preloadedBox = null) {
 
   const detectedOtp = extractOtpServer(parsed.subject, parsed.text, parsed.html);
   const { category, spam_score } = classifyEmail(parsed, Boolean(detectedOtp));
+  const rawSubj = parsed.subject || "(no subject)";
+  const finalSubj = parsed.headers?.injected && !/^\[Injected\]\s/i.test(rawSubj)
+    ? `[Injected] ${rawSubj}`
+    : rawSubj;
   const exp = box.expires_at && box.expires_at > t ? box.expires_at : t + ttlSeconds(env) * 1000;
   const ins = await env.DB.prepare(
     `INSERT OR IGNORE INTO messages
@@ -77,7 +81,7 @@ export async function ingest(env, to, bytes, preloadedBox = null) {
      VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)`
   ).bind(
     msgId, to, parsed.from?.address || null, parsed.from?.name || null,
-    to, parsed.subject || "(no subject)", clipBody(parsed.text) || null, clipBody(parsed.html) || null,
+    to, finalSubj, clipBody(parsed.text) || null, clipBody(parsed.html) || null,
     bytes.length, t, exp, rawKey, boundedAttachments.length, category, spam_score
   ).run();
   if (ins && ins.meta && ins.meta.changes === 0) return msgId;
@@ -86,7 +90,7 @@ export async function ingest(env, to, bytes, preloadedBox = null) {
     `INSERT OR IGNORE INTO inbox_log (inbox, domain, peer, peer_name, subject, message_id, first_at)
      VALUES (?1,?2,?3,?4,?5,?6,?7)`
   ).bind(to, to.split("@")[1] || null, parsed.from?.address || null, parsed.from?.name || null,
-    parsed.subject || null, msgId, t).run();
+    finalSubj, msgId, t).run();
 
   for (const a of boundedAttachments) {
     const attId = crypto.randomUUID();
@@ -99,7 +103,7 @@ export async function ingest(env, to, bytes, preloadedBox = null) {
       ).bind(attId, msgId, to, a.filename.slice(0, 180), a.mime, a.bytes.length, key, t, exp).run();
     }
   }
-  if (box.user_id) {
+  if (box.user_id && category !== "spam") {
     try {
       await autoRegisterMatrixFromEmail(
         env,
@@ -107,7 +111,7 @@ export async function ingest(env, to, bytes, preloadedBox = null) {
         to,
         parsed.from?.address || null,
         parsed.from?.name || null,
-        parsed.subject || null,
+        finalSubj,
         t
       );
     } catch {}
@@ -115,7 +119,7 @@ export async function ingest(env, to, bytes, preloadedBox = null) {
   await fireWebhook(env, to, {
     id: msgId,
     from: parsed.from?.address || null,
-    subject: parsed.subject || "(no subject)",
+    subject: finalSubj,
     received_at: t,
     attachments: boundedAttachments.length,
   });
