@@ -298,7 +298,10 @@ export function isReservedLocal(local) {
 
 /* ---------------- Turnstile ---------------- */
 export async function verifyTurnstile(env, request, token) {
-  if (!env.TURNSTILE_SECRET) return { ok: true, skipped: true };
+  if (!env.TURNSTILE_SECRET) {
+    if (env.TURNSTILE_SITE_KEY) return { ok: false, error: "captcha_misconfigured" };
+    return { ok: true, skipped: true };
+  }
   const t = String(token || "").trim();
   if (!t) return { ok: false, error: "captcha_required" };
   try {
@@ -436,6 +439,13 @@ export const inboxRow = (env, address) =>
 export const tombstoneRow = (env, address) =>
   env.DB.prepare(`SELECT address, user_id, created_at FROM address_tombstones WHERE address = ?1`).bind(address).first();
 
+export async function deleteFilesBatched(env, keys, batchSize = 20) {
+  const unique = [...new Set((keys || []).filter(Boolean))];
+  for (let i = 0; i < unique.length; i += batchSize) {
+    await Promise.allSettled(unique.slice(i, i + batchSize).map((k) => fileDel(env, k)));
+  }
+}
+
 export async function purgeInboxContents(env, address) {
   const { results: msgs } = await env.DB.prepare(`SELECT raw_key FROM messages WHERE inbox = ?1`).bind(address).all();
   const { results: atts } = await env.DB.prepare(`SELECT r2_key FROM attachments WHERE inbox = ?1`).bind(address).all();
@@ -448,9 +458,9 @@ export async function purgeInboxContents(env, address) {
   const keys = [
     ...(msgs || []).map((m) => m.raw_key),
     ...(atts || []).map((a) => a.r2_key),
-  ].filter(Boolean).slice(0, 25);
+  ];
   if (keys.length) {
-    await Promise.allSettled(keys.map((k) => fileDel(env, k)));
+    await deleteFilesBatched(env, keys);
   }
 }
 
@@ -621,25 +631,36 @@ export async function userFromApiKey(env, request) {
 }
 
 export async function currentUser(env, request) {
-  return (await getSessionUser(env, request)) || (await userFromApiKey(env, request));
+  const hasApiKey = Boolean(
+    (request.headers.get("x-api-key") || "").trim() ||
+    /^bearer\s+mn_/i.test(request.headers.get("authorization") || "")
+  );
+  if (hasApiKey) return userFromApiKey(env, request);
+  return getSessionUser(env, request);
 }
 
 export async function hitLogin(env, ip, email) {
   const key = await sha256Hex(ip + "|" + email);
-  const row = await env.DB.prepare(
-    `SELECT count, window_start, locked_until FROM login_attempts WHERE rl_key = ?1`
-  ).bind(key).first();
+  const acctKey = await sha256Hex("acct|" + email);
+  const [row, acctRow] = await Promise.all([
+    env.DB.prepare(`SELECT count, window_start, locked_until FROM login_attempts WHERE rl_key = ?1`).bind(key).first(),
+    env.DB.prepare(`SELECT count, window_start, locked_until FROM login_attempts WHERE rl_key = ?1`).bind(acctKey).first(),
+  ]);
   const t = now();
-  if (row && row.locked_until > t) {
-    return { key, row, blocked: true, retry: Math.ceil((row.locked_until - t) / 1000) };
+  const maxLocked = Math.max(
+    row && row.locked_until > t ? row.locked_until : 0,
+    acctRow && acctRow.locked_until > t ? acctRow.locked_until : 0,
+  );
+  if (maxLocked > t) {
+    return { key, acctKey, row, blocked: true, retry: Math.ceil((maxLocked - t) / 1000) };
   }
-  return { key, row, blocked: false };
+  return { key, acctKey, row, blocked: false };
 }
 
-export async function failLogin(env, key) {
+async function incrementLoginAttempt(env, rlKey, maxAttempts) {
   const t = now();
-  const WINDOW = 15 * 60 * 1000, MAX = 5, LOCK = 15 * 60 * 1000;
-  const row = await env.DB.prepare(
+  const WINDOW = 15 * 60 * 1000, LOCK = 15 * 60 * 1000;
+  return env.DB.prepare(
     `INSERT INTO login_attempts (rl_key, count, window_start, locked_until)
      VALUES (?1, 1, ?2, 0)
      ON CONFLICT(rl_key) DO UPDATE SET
@@ -657,14 +678,28 @@ export async function failLogin(env, key) {
          ELSE locked_until
        END
      RETURNING count, locked_until`
-  ).bind(key, t, WINDOW, MAX, LOCK).first();
+  ).bind(rlKey, t, WINDOW, maxAttempts, LOCK).first();
+}
+
+export async function failLogin(env, key, acctKey = null) {
+  const t = now();
+  const MAX = 5, ACCT_MAX = 15, LOCK = 15 * 60 * 1000;
+  const row = await incrementLoginAttempt(env, key, MAX);
+  const acctRow = acctKey ? await incrementLoginAttempt(env, acctKey, ACCT_MAX) : null;
   const count = row ? Number(row.count) : 1;
-  const lockedUntil = row ? Number(row.locked_until) : 0;
+  const lockedUntil = Math.max(
+    row ? Number(row.locked_until) : 0,
+    acctRow ? Number(acctRow.locked_until) : 0,
+  );
   return lockedUntil > t ? { locked_for: LOCK / 1000 } : { remaining: Math.max(0, MAX - count) };
 }
 
-export const clearLogin = (env, key) =>
-  env.DB.prepare(`DELETE FROM login_attempts WHERE rl_key = ?1`).bind(key).run();
+export async function clearLogin(env, key, acctKey = null) {
+  await env.DB.prepare(`DELETE FROM login_attempts WHERE rl_key = ?1`).bind(key).run();
+  if (acctKey) {
+    await env.DB.prepare(`DELETE FROM login_attempts WHERE rl_key = ?1`).bind(acctKey).run();
+  }
+}
 
 /* ---------------- AES-256-GCM Vault Encryption at Rest ---------------- */
 const VAULT_KEY_CACHE = { seed: null, key: null };

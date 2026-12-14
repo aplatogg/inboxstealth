@@ -1470,7 +1470,14 @@ export async function handleInboxRoutes(request, env, url, user) {
       else if (!Number.isFinite(requested) || requested <= 0) ttl = TTL_ROLE[role] || 14 * 86400;
       else ttl = Math.min(Math.max(requested, TTL_MIN), TTL_MAX_ROLE[role] || TTL_MAX);
       const t = now();
-      const newExp = Math.max(Number(box.expires_at) || 0, t + ttl * 1000);
+      let newExp = Math.max(Number(box.expires_at) || 0, t + ttl * 1000);
+      if (role === "member") {
+        const maxExp = Number(box.created_at) + TTL_ROLE.member * 2 * 1000;
+        if (Number(box.expires_at) >= maxExp) {
+          return json({ error: "extend_limit_reached", max_expires_at: maxExp }, 403);
+        }
+        newExp = Math.min(newExp, maxExp);
+      }
       await env.DB.batch([
         env.DB.prepare(`UPDATE inboxes SET expires_at = ?2 WHERE address = ?1`).bind(address, newExp),
         env.DB.prepare(`UPDATE messages SET expires_at = ?2 WHERE inbox = ?1 AND expires_at < ?2`).bind(address, newExp),

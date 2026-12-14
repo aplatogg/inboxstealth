@@ -1,6 +1,6 @@
 // src/cron.js — Scheduled 10-minute cleanup for expired messages, attachments, inboxes, and sessions
 import { purgeExpiredSessions } from "./auth.js";
-import { now, store, fileDel } from "./utils.js";
+import { now, store, deleteFilesBatched } from "./utils.js";
 
 export async function handleScheduled(event, env) {
   const t = now();
@@ -28,7 +28,7 @@ export async function handleScheduled(event, env) {
           if (a.r2_key && deadKeySet.has(`${a.inbox}\0${a.message_id}`)) kvKeys.push(a.r2_key);
         }
         if (kvKeys.length) {
-          await Promise.allSettled(kvKeys.slice(0, 25).map((k) => fileDel(env, k)));
+          await deleteFilesBatched(env, kvKeys);
         }
       }
       const delStmts = [];
@@ -49,8 +49,8 @@ export async function handleScheduled(event, env) {
     ).bind(t).all();
     if ((orphanAtts || []).length) {
       if (store(env)) {
-        const keys = orphanAtts.map((a) => a.r2_key).filter(Boolean).slice(0, 20);
-        if (keys.length) await Promise.allSettled(keys.map((k) => fileDel(env, k)));
+        const keys = orphanAtts.map((a) => a.r2_key).filter(Boolean);
+        if (keys.length) await deleteFilesBatched(env, keys);
       }
       await env.DB.batch(
         orphanAtts.map((a) => env.DB.prepare(`DELETE FROM attachments WHERE id = ?1`).bind(a.id)),

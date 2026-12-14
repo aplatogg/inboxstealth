@@ -1285,3 +1285,82 @@ describe("10. Defensive Endpoint & Client Hardening Verification", () => {
     expect(appSrc).toContain("let allowImages = false;");
   });
 });
+
+describe("10. F1-F9 PoC Security Hardening", () => {
+  it("F1: locks target account after 15 failed logins across rotating IPs and fails closed on Turnstile misconfig", async () => {
+    const { verifyTurnstile } = await import("../src/utils.js");
+    const capRes = await verifyTurnstile({ TURNSTILE_SITE_KEY: "0xsitekey" }, new Request("https://menyurat.me/api/auth/login"), "");
+    expect(capRes.ok).toBe(false);
+    expect(capRes.error).toBe("captcha_misconfigured");
+
+    const env = createMockEnv();
+    for (let i = 0; i < 15; i++) {
+      const rl = await hitLogin(env, `2001:db8::${i}`, "victim@menyurat.me");
+      expect(rl.blocked).toBe(false);
+      await failLogin(env, rl.key, rl.acctKey);
+    }
+    const blocked = await hitLogin(env, "2001:db8::999", "victim@menyurat.me");
+    expect(blocked.blocked).toBe(true);
+  });
+
+  it("F2 & F8: passkeys require password+2FA on register, revoke on reset/password, enforce 2FA on login, and 2fa/disable requires code", async () => {
+    const authSrc = fs.readFileSync(path.resolve("src/routes/auth.js"), "utf8");
+    expect(authSrc).toContain("DELETE FROM passkeys WHERE user_id = ?1");
+    expect(authSrc).toContain("login.passkey_otp_required");
+    expect(authSrc).toContain('if (row.totp_enabled) {\n      const code = String(b.code || "").trim();\n      if (!code) return json({ error: "totp_required" }, 401);');
+    expect(authSrc).toContain("DELETE FROM sessions WHERE user_id = ?1 AND token_hash != ?2");
+  });
+
+  it("F3: restricts /api/admin/users/:id/reset to owner only and marks /api/admin/inject", async () => {
+    const adminSrc = fs.readFileSync(path.resolve("src/routes/admin.js"), "utf8");
+    expect(adminSrc).toContain('if (user.role !== "owner") return json({ error: "owner_only" }, 403);');
+    expect(adminSrc).toContain("X-Menyurat-Injected: 1");
+  });
+
+  it("F4 & F5: deletes all KV keys in batches instead of truncating at 25", async () => {
+    const { deleteFilesBatched } = await import("../src/utils.js");
+    const deleted = [];
+    const env = { FILE_KV: { delete: async (k) => { deleted.push(k); } } };
+    const keys = Array.from({ length: 45 }, (_, i) => `eml/test/${i}`);
+    await deleteFilesBatched(env, keys);
+    expect(deleted).toHaveLength(45);
+
+    const cronSrc = fs.readFileSync(path.resolve("src/cron.js"), "utf8");
+    expect(cronSrc).not.toContain("slice(0, 25)");
+    expect(cronSrc).not.toContain("slice(0, 20)");
+  });
+
+  it("F6: spam phishing with 6-digit OTP still classifies as spam when auth fails and X-Spam-Flag is YES", () => {
+    const res = classifyEmail(
+      {
+        subject: "Your code is 482913",
+        headers: {
+          authResults: "spf=fail dkim=fail dmarc=fail",
+          spamFlag: "YES",
+        },
+      },
+      true,
+    );
+    expect(res.category).toBe("spam");
+    expect(res.spam_score).toBe(10);
+  });
+
+  it("F7: ignores cookie session when x-api-key header is present", async () => {
+    const { currentUser } = await import("../src/utils.js");
+    const env = createMockEnv();
+    const res = await currentUser(
+      env,
+      new Request("https://menyurat.me/api/keys", {
+        method: "POST",
+        headers: { "x-api-key": "junk", Cookie: "__Host-mn_session=anything" },
+      }),
+    );
+    expect(res).toBeNull();
+  });
+
+  it("F9: caps member TTL extensions to 14 days from created_at", async () => {
+    const inboxSrc = fs.readFileSync(path.resolve("src/routes/inbox.js"), "utf8");
+    expect(inboxSrc).toContain("extend_limit_reached");
+    expect(inboxSrc).toContain("TTL_ROLE.member * 2 * 1000");
+  });
+});

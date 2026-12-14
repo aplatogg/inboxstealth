@@ -105,7 +105,7 @@ export async function handleAuth(request, env, url) {
     if (user) ok = await verifyPassword(password, user.pass_hash);
     else await hashPassword(password);
     if (!user || !ok) {
-      const f = await failLogin(env, rl.key, rl.row);
+      const f = await failLogin(env, rl.key, rl.acctKey);
       await audit(env, null, "login.fail", email, { ip }, request);
       return json({ error: "invalid_credentials", ...f }, 401);
     }
@@ -114,7 +114,7 @@ export async function handleAuth(request, env, url) {
     if (user.status === "rejected") return json({ error: "registration_rejected" }, 403);
     if (user.status === "suspended") return json({ error: "account_suspended" }, 403);
 
-    await clearLogin(env, rl.key);
+    await clearLogin(env, rl.key, rl.acctKey);
 
     if (user.totp_enabled) {
       const ticket = randomToken(24);
@@ -200,13 +200,37 @@ export async function handleAuth(request, env, url) {
     const rl = await hitRate(env, "2fa-dis|" + me.id, 10, 15 * 60_000);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const b = await request.json().catch(() => ({}));
-    const row = await env.DB.prepare(`SELECT pass_hash FROM users WHERE id = ?1`).bind(me.id).first();
+    const row = await env.DB.prepare(
+      `SELECT pass_hash, totp_secret, totp_enabled FROM users WHERE id = ?1`
+    ).bind(me.id).first();
     if (!row || !(await verifyPassword(String(b.password || ""), row.pass_hash)))
       return json({ error: "invalid_credentials" }, 401);
-    await env.DB.batch([
+
+    if (row.totp_enabled) {
+      const code = String(b.code || "").trim();
+      if (!code) return json({ error: "totp_required" }, 401);
+      let codeOk = false;
+      if (row.totp_secret && (await verifyTotp(await decryptTotpSecret(env, row.totp_secret), code))) {
+        codeOk = true;
+      } else {
+        const clean = code.replace("-", "").toLowerCase();
+        const rc = await env.DB.prepare(
+          `SELECT id FROM recovery_codes WHERE user_id = ?1 AND code_hash = ?2 AND used_at IS NULL`
+        ).bind(me.id, await sha256Hex(me.id + "|" + clean)).first();
+        if (rc) codeOk = true;
+      }
+      if (!codeOk) return json({ error: "invalid_totp" }, 401);
+    }
+
+    const curHash = await getCurrentSessionHash(request);
+    const stmts = [
       env.DB.prepare(`UPDATE users SET totp_secret = NULL, totp_enabled = 0 WHERE id = ?1`).bind(me.id),
       env.DB.prepare(`DELETE FROM recovery_codes WHERE user_id = ?1`).bind(me.id),
-    ]);
+      curHash
+        ? env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?1 AND token_hash != ?2`).bind(me.id, curHash)
+        : env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?1`).bind(me.id),
+    ];
+    await env.DB.batch(stmts);
     await audit(env, me, "2fa.disable", me.email, null, request);
     return json({ ok: true });
   }
@@ -334,6 +358,8 @@ export async function handleAuth(request, env, url) {
       env.DB.prepare(`UPDATE users SET pass_hash = ?2 WHERE id = ?1`).bind(row.user_id, await hashPassword(next)),
       env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?1`).bind(row.user_id),
       env.DB.prepare(`DELETE FROM login_tickets WHERE user_id = ?1`).bind(row.user_id),
+      env.DB.prepare(`DELETE FROM passkeys WHERE user_id = ?1`).bind(row.user_id),
+      env.DB.prepare(`DELETE FROM webauthn_challenges WHERE user_id = ?1`).bind(row.user_id),
       env.DB.prepare(`UPDATE api_keys SET revoked_at = ?2 WHERE user_id = ?1 AND revoked_at IS NULL`).bind(row.user_id, t),
       env.DB.prepare(`DELETE FROM password_resets WHERE user_id = ?1 AND used_at IS NULL`).bind(row.user_id),
     ]);
@@ -359,6 +385,8 @@ export async function handleAuth(request, env, url) {
       env.DB.prepare(`UPDATE users SET pass_hash = ?2 WHERE id = ?1`).bind(me.id, await hashPassword(next)),
       env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?1`).bind(me.id),
       env.DB.prepare(`DELETE FROM login_tickets WHERE user_id = ?1`).bind(me.id),
+      env.DB.prepare(`DELETE FROM passkeys WHERE user_id = ?1`).bind(me.id),
+      env.DB.prepare(`DELETE FROM webauthn_challenges WHERE user_id = ?1`).bind(me.id),
       env.DB.prepare(`UPDATE api_keys SET revoked_at = ?2 WHERE user_id = ?1 AND revoked_at IS NULL`).bind(me.id, now()),
     ]);
     await audit(env, me, "password.change", me.email, null, request);
@@ -417,6 +445,30 @@ export async function handleAuth(request, env, url) {
     if (me.authType !== "session") return json({ error: "session_required" }, 403);
     const rl = await hitRate(env, "pk-reg-opt|" + me.id, 15, 15 * 60_000);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
+
+    const b = await request.json().catch(() => ({}));
+    const uRow = await env.DB.prepare(
+      `SELECT pass_hash, totp_secret, totp_enabled FROM users WHERE id = ?1`
+    ).bind(me.id).first();
+    if (!uRow || !(await verifyPassword(String(b.password || ""), uRow.pass_hash))) {
+      return json({ error: "invalid_credentials" }, 401);
+    }
+    if (uRow.totp_enabled) {
+      const code = String(b.code || "").trim();
+      if (!code) return json({ error: "totp_required" }, 401);
+      let codeOk = false;
+      if (uRow.totp_secret && (await verifyTotp(await decryptTotpSecret(env, uRow.totp_secret), code))) {
+        codeOk = true;
+      } else {
+        const clean = code.replace("-", "").toLowerCase();
+        const rc = await env.DB.prepare(
+          `SELECT id FROM recovery_codes WHERE user_id = ?1 AND code_hash = ?2 AND used_at IS NULL`
+        ).bind(me.id, await sha256Hex(me.id + "|" + clean)).first();
+        if (rc) codeOk = true;
+      }
+      if (!codeOk) return json({ error: "invalid_totp" }, 401);
+    }
+
     const cnt = await env.DB.prepare(`SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ?1`).bind(me.id).first();
     if ((cnt ? cnt.n : 0) >= 10) return json({ error: "passkey_limit_reached", max: 10 }, 400);
 
@@ -630,6 +682,15 @@ export async function handleAuth(request, env, url) {
 
     const nextCount = Math.max(pk.sign_count || 0, ad.signCount || 0);
     await env.DB.prepare(`UPDATE passkeys SET sign_count = ?2, last_used = ?3 WHERE id = ?1`).bind(pk.id, nextCount, t).run();
+
+    if (u.totp_enabled) {
+      const ticket = randomToken(24);
+      await env.DB.prepare(
+        `INSERT INTO login_tickets (token_hash,user_id,created_at,expires_at) VALUES (?1,?2,?3,?4)`
+      ).bind(await sha256Hex(ticket), u.id, t, t + 5 * 60_000).run();
+      await audit(env, u, "login.passkey_otp_required", u.email, null, request);
+      return json({ ok: true, otp_required: true, ticket });
+    }
 
     const ua = (request.headers.get("user-agent") || "").slice(0, 200);
     const newDevice = await detectNewDevice(env, u.id, ip, ua);

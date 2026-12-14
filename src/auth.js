@@ -68,7 +68,13 @@ async function derive(password, salt, iterations) {
 }
 
 /* ---------- cookies ---------- */
-export const COOKIE = "mn_session";
+export const COOKIE = "__Host-mn_session";
+export const LEGACY_COOKIE = "mn_session";
+
+function readSessionToken(request) {
+  const cookies = parseCookies(request);
+  return cookies[COOKIE] || cookies[LEGACY_COOKIE] || null;
+}
 
 export function parseCookies(request) {
   const out = {};
@@ -107,20 +113,20 @@ export async function createSession(env, userId, request, ip = null) {
 }
 
 export async function getCurrentSessionHash(request) {
-  const token = parseCookies(request)[COOKIE];
+  const token = readSessionToken(request);
   if (!token) return null;
   return sha256Hex(token);
 }
 
 export async function destroySession(env, request) {
-  const token = parseCookies(request)[COOKIE];
+  const token = readSessionToken(request);
   if (!token) return;
   const tokenHash = await sha256Hex(token);
   await env.DB.prepare(`DELETE FROM sessions WHERE token_hash = ?1`).bind(tokenHash).run();
 }
 
 export async function getSessionUser(env, request) {
-  const token = parseCookies(request)[COOKIE];
+  const token = readSessionToken(request);
   if (!token) return null;
   const tokenHash = await sha256Hex(token);
   const row = await env.DB.prepare(

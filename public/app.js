@@ -244,6 +244,12 @@ $("loginForm").addEventListener("submit", async (e) => {
       setTimeout(() => { if ($("otpCode")) $("otpCode").focus(); }, 30);
       return;
     }
+    if (j.otp_required){
+      state.pendingTicket = j.ticket;
+      authTab("otp");
+      setTimeout(() => { if ($("otpCode")) $("otpCode").focus(); }, 30);
+      return;
+    }
     state.me = j.user;
     await enterApp();
     if (j.new_device) toast("Login dari perangkat/IP baru terdeteksi. Cek Sesi aktif di Pengaturan akun.");
@@ -2801,6 +2807,12 @@ async function loginWithPasskey(){
         signature: bufToB64u(cred.response.signature),
       }),
     });
+    if (j.otp_required){
+      state.pendingTicket = j.ticket;
+      authTab("otp");
+      setTimeout(() => { if ($("otpCode")) $("otpCode").focus(); }, 30);
+      return;
+    }
     state.me = j.user;
     await enterApp();
     if (j.new_device) toast("Login dari perangkat/IP baru terdeteksi. Cek Sesi aktif di Pengaturan akun.");
@@ -2853,9 +2865,20 @@ async function registerPasskey(){
     if (msg) showMsg(msg, "Browser ini tidak mendukung Passkey / WebAuthn.", "err");
     return;
   }
+  const password = await uiPrompt("Konfirmasi kata sandi saat ini untuk menambah Passkey:", { title: "Tambah Passkey", placeholder: "Kata sandi saat ini", type: "password", okText: "Lanjut" });
+  if (!password) return;
+  let code = "";
+  if (state.me && state.me.totp) {
+    code = await uiPrompt("Masukkan kode 2FA (6 digit TOTP atau kode cadangan):", { title: "Verifikasi 2FA", placeholder: "123456", okText: "Verifikasi" }) || "";
+    if (!code.trim()) return;
+  }
   if (btn) btn.disabled = true;
   try {
-    const opts = await api("/api/auth/passkeys/register/options", { method: "POST" });
+    const opts = await api("/api/auth/passkeys/register/options", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ password, code }),
+    });
     const pubKeyOpts = {
       rp: opts.rp,
       user: { ...opts.user, id: b64uToBuf(opts.user.id) },
@@ -3373,11 +3396,13 @@ async function totpEnable(){
 
 async function totpDisable(){
   const msg = $("totpMsg2"); msg.hidden = true;
+  const code = await uiPrompt("Masukkan kode TOTP 6 digit atau kode cadangan untuk menonaktifkan 2FA:", { title: "Nonaktifkan 2FA", placeholder: "123456", okText: "Nonaktifkan" });
+  if (!code || !code.trim()) return;
   const btn = $("totpDisable"); if (btn) btn.disabled = true;
   try {
     await api("/api/auth/2fa/disable", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ password: $("totpPass").value })
+      body: JSON.stringify({ password: $("totpPass").value, code: code.trim() })
     });
     $("totpPass").value = "";
     $("totpCodes").hidden = true;

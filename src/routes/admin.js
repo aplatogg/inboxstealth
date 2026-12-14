@@ -3,7 +3,7 @@ import { hashPassword, listUsers, getUserById, countUsers, randomToken, sha256He
 import { ingest } from "../email-handler.js";
 import {
   now, isStaff, rank, canManage, json, maxMailBytes, normalizeDomain, normalizeEmail,
-  EMAIL_RE, audit, listDomains, getDomain, inboxRow, ensureInbox, canSee, fileDel
+  EMAIL_RE, audit, listDomains, getDomain, inboxRow, ensureInbox, canSee, deleteFilesBatched
 } from "../utils.js";
 
 export async function handleAdmin(request, env, url, user) {
@@ -133,7 +133,7 @@ export async function handleAdmin(request, env, url, user) {
       env.DB.prepare(`DELETE FROM users WHERE id = ?1`).bind(id),
     ]);
     if (kvKeys.length) {
-      await Promise.allSettled(kvKeys.slice(0, 25).map((k) => fileDel(env, k)));
+      await deleteFilesBatched(env, kvKeys);
     }
     await audit(env, user, "user.delete", target.email, { role: target.role }, request);
     return json({ ok: true, deleted: target.email });
@@ -174,6 +174,7 @@ export async function handleAdmin(request, env, url, user) {
   const mReset = p.match(/^\/api\/admin\/users\/([^/]+)\/reset$/);
   if (mReset && method === "POST") {
     if (!hasSession) return json({ error: "session_required" }, 403);
+    if (user.role !== "owner") return json({ error: "owner_only" }, 403);
     const id = decodeURIComponent(mReset[1]);
     const target = await getUserById(env, id);
     if (!target) return json({ error: "user_not_found" }, 404);
@@ -225,7 +226,9 @@ export async function handleAdmin(request, env, url, user) {
         return json({ error: "inbox_conflict", note: "Alamat inbox dimiliki atau ditombstone oleh akun lain." }, 409);
       }
     }
-    const enc = new TextEncoder().encode(String(b.raw));
+    const rawStr = String(b.raw);
+    const injectedRaw = /^x-menyurat-injected:/im.test(rawStr) ? rawStr : `X-Menyurat-Injected: 1\r\n${rawStr}`;
+    const enc = new TextEncoder().encode(injectedRaw);
     if (enc.length > maxMailBytes(env))
       return json({ error: "message_too_large", max_bytes: maxMailBytes(env) }, 413);
     const id = await ingest(env, to, enc);
