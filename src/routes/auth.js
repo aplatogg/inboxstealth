@@ -1,7 +1,7 @@
 // src/routes/auth.js — Authentication routes: me, register, login, 2FA, logout, forgot, reset, password
 import {
   hashPassword, verifyPassword, createSession, destroySession, getCurrentSessionHash,
-  sessionCookie, clearCookie, countUsers, randomToken, sha256Hex
+  sessionCookie, clearCookie, sessionCookieHeaders, clearCookieHeaders, countUsers, randomToken, sha256Hex
 } from "../auth.js";
 import { newSecret, verifyTotp, otpauthUri, recoveryCodes } from "../totp.js";
 import {
@@ -13,6 +13,16 @@ import {
   b64uToBytes, bytesToB64u, rpIdFor, verifyClientData, verifyAuthenticatorData,
   importSpkiKey, verifyAssertionSignature
 } from "../webauthn.js";
+
+function jsonWithCookies(data, status, cookieHeaders) {
+  const res = json(data, status);
+  const h = new Headers(res.headers);
+  for (const [k, v] of cookieHeaders.entries()) {
+    if (k.toLowerCase() === "set-cookie") h.append("set-cookie", v);
+    else h.set(k, v);
+  }
+  return new Response(res.body, { status: res.status, headers: h });
+}
 
 async function detectNewDevice(env, userId, ip, ua) {
   try {
@@ -42,7 +52,7 @@ async function verifyStepUp2fa(env, userId, totpSecret, rawCode) {
   const plainSecret = totpSecret ? await decryptVaultField(env, totpSecret, `totp:${userId}`) : null;
   const cleanCode = code.replace(/\D/g, "");
   if (plainSecret && cleanCode.length === 6 && (await verifyTotp(plainSecret, cleanCode))) {
-    const replay = await hitRate(env, "totp-step|" + userId + "|" + cleanCode, 1, 90_000);
+    const replay = await hitRate(env, `totp-used|${userId}|${cleanCode}`, 1, 90_000);
     if (!replay.ok) return { ok: false, error: "totp_replayed" };
     return { ok: true };
   }
@@ -94,18 +104,24 @@ export async function handleAuth(request, env, url) {
 
     const isOwner = (await countUsers(env)) === 0 && normalizeEmail(env.OWNER_EMAIL || "") === email;
     const id = crypto.randomUUID(), t = now();
-    await env.DB.prepare(
-      `INSERT INTO users (id,email,name,pass_hash,role,status,created_at,approved_at,approved_by)
+    const ins = await env.DB.prepare(
+      `INSERT OR IGNORE INTO users (id,email,name,pass_hash,role,status,created_at,approved_at,approved_by)
        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)`
     ).bind(id, email, name, passHash, isOwner ? "owner" : "member",
       isOwner ? "approved" : "pending", t, isOwner ? t : null, isOwner ? "bootstrap" : null).run();
+    if (ins && ins.meta && ins.meta.changes === 0) {
+      return json({ ok: true, status: "pending", message: "Pendaftaran diterima. Tunggu persetujuan owner." }, 201);
+    }
 
     await audit(env, { id, email }, "user.register", email, { owner: isOwner }, request);
 
     if (!isOwner) return json({ ok: true, status: "pending", message: "Pendaftaran diterima. Tunggu persetujuan owner." }, 201);
-    const token = await createSession(env, id, request);
-    return json({ ok: true, status: "approved", user: { id, email, name, role: "owner" } }, 201,
-      { "set-cookie": sessionCookie(token) });
+    const token = await createSession(env, id, request, ipOf(request));
+    return jsonWithCookies(
+      { ok: true, status: "approved", user: { id, email, name, role: "owner", totp: false } },
+      201,
+      sessionCookieHeaders(token, request),
+    );
   }
 
   if (p === "/api/auth/login" && method === "POST") {
@@ -156,8 +172,11 @@ export async function handleAuth(request, env, url) {
     const token = await createSession(env, user.id, request, ip);
     await audit(env, user, "login.ok", user.email, newDevice ? { new_device: true } : null, request);
     if (newDevice) await audit(env, user, "login.new_device", user.email, { ip, ua: ua.slice(0, 100) }, request);
-    return json({ ok: true, new_device: newDevice, user: { id: user.id, email: user.email, name: user.name, role: user.role } }, 200,
-      { "set-cookie": sessionCookie(token) });
+    return jsonWithCookies(
+      { ok: true, new_device: newDevice, user: { id: user.id, email: user.email, name: user.name, role: user.role, totp: false } },
+      200,
+      sessionCookieHeaders(token, request),
+    );
   }
 
   /* ---------- 2FA opsional (TOTP) ---------- */
@@ -310,16 +329,16 @@ export async function handleAuth(request, env, url) {
     const token = await createSession(env, u.id, request, ip);
     await audit(env, u, "login.2fa_ok", u.email, newDevice ? { new_device: true } : null, request);
     if (newDevice) await audit(env, u, "login.new_device", u.email, { ip, ua: ua.slice(0, 100) }, request);
-    return json({
+    return jsonWithCookies({
       ok: true,
       new_device: newDevice,
       user: { id: u.id, email: u.email, name: u.name, role: u.role, totp: true },
-    }, 200, { "set-cookie": sessionCookie(token) });
+    }, 200, sessionCookieHeaders(token, request));
   }
 
   if (p === "/api/auth/logout" && method === "POST") {
     await destroySession(env, request);
-    return json({ ok: true }, 200, { "set-cookie": clearCookie() });
+    return jsonWithCookies({ ok: true }, 200, clearCookieHeaders(request));
   }
 
   if (p === "/api/auth/forgot" && method === "POST") {
@@ -392,9 +411,15 @@ export async function handleAuth(request, env, url) {
     const b = await request.json().catch(() => ({}));
     const next = String(b.next || "");
     if (next.length < 8) return json({ error: "password_too_short", min: 8 }, 400);
-    const row = await env.DB.prepare(`SELECT pass_hash FROM users WHERE id = ?1`).bind(me.id).first();
+    const row = await env.DB.prepare(
+      `SELECT pass_hash, totp_secret, totp_enabled FROM users WHERE id = ?1`
+    ).bind(me.id).first();
     if (!row || !(await verifyPassword(String(b.current || ""), row.pass_hash)))
       return json({ error: "invalid_credentials" }, 401);
+    if (row.totp_enabled) {
+      const step = await verifyStepUp2fa(env, me.id, row.totp_secret, b.code);
+      if (!step.ok) return json({ error: step.error }, 401);
+    }
 
     await env.DB.batch([
       env.DB.prepare(`UPDATE users SET pass_hash = ?2 WHERE id = ?1`).bind(me.id, await hashPassword(next)),
@@ -405,7 +430,8 @@ export async function handleAuth(request, env, url) {
       env.DB.prepare(`UPDATE api_keys SET revoked_at = ?2 WHERE user_id = ?1 AND revoked_at IS NULL`).bind(me.id, now()),
     ]);
     await audit(env, me, "password.change", me.email, null, request);
-    return json({ ok: true }, 200, { "set-cookie": sessionCookie(await createSession(env, me.id, request, ipOf(request))) });
+    const nextTok = await createSession(env, me.id, request, ipOf(request));
+    return jsonWithCookies({ ok: true }, 200, sessionCookieHeaders(nextTok, request));
   }
 
   if (p === "/api/auth/sessions" && method === "GET") {
@@ -701,11 +727,11 @@ export async function handleAuth(request, env, url) {
     const token = await createSession(env, u.id, request, ip);
     await audit(env, u, "login.passkey_ok", u.email, newDevice ? { new_device: true } : null, request);
     if (newDevice) await audit(env, u, "login.new_device", u.email, { ip, ua: ua.slice(0, 100) }, request);
-    return json({
+    return jsonWithCookies({
       ok: true,
       new_device: newDevice,
       user: { id: u.id, email: u.email, name: u.name, role: u.role, totp: !!u.totp_enabled },
-    }, 200, { "set-cookie": sessionCookie(token) });
+    }, 200, sessionCookieHeaders(token, request));
   }
 
   return json({ error: "not_found" }, 404);

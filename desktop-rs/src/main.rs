@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
-    event_loop::{ControlFlow, EventLoop},
+    event_loop::{ControlFlow, EventLoopBuilder},
     window::{Icon, WindowBuilder},
 };
 use url::Url;
@@ -177,7 +177,8 @@ fn main() -> wry::Result<()> {
         .join("WebView2");
     let _ = std::fs::create_dir_all(&data_dir);
 
-    let event_loop = EventLoop::new();
+    let event_loop = EventLoopBuilder::<String>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
     let icon = Icon::from_rgba(ICON_RGBA.to_vec(), 64, 64).ok();
 
     let window = WindowBuilder::new()
@@ -190,40 +191,44 @@ fn main() -> wry::Result<()> {
 
     let mut web_context = WebContext::new(Some(data_dir));
 
-    let _webview = WebViewBuilder::with_web_context(&mut web_context)
+    let webview = WebViewBuilder::with_web_context(&mut web_context)
         .with_url(&target_url)
         .with_clipboard(true)
         .with_devtools(cfg!(debug_assertions))
         .with_navigation_handler(move |nav_url: String| {
-            if nav_url == "about:blank" || nav_url.starts_with("blob:") {
+            if nav_url == "about:blank" {
                 return true;
             }
-            if let Ok(parsed) = Url::parse(&nav_url) {
+            let effective = nav_url.strip_prefix("blob:").unwrap_or(&nav_url);
+            if let Ok(parsed) = Url::parse(effective) {
                 if is_internal_url(&parsed, nav_custom_origin.as_ref()) {
                     return true;
                 }
-                if matches!(parsed.scheme(), "http" | "https" | "mailto") {
+                if !nav_url.starts_with("blob:") && matches!(parsed.scheme(), "http" | "https" | "mailto") {
                     let _ = open::that(&nav_url);
                 }
             }
             false
         })
         .with_new_window_req_handler(move |req_url: String| {
-            if let Ok(parsed) = Url::parse(&req_url) {
-                if is_internal_url(&parsed, win_custom_origin.as_ref()) {
-                    return true;
+            let effective = req_url.strip_prefix("blob:").unwrap_or(&req_url);
+            if let Ok(parsed) = Url::parse(effective) {
+                let is_cf_challenge = parsed.host_str().is_some_and(|h| h.eq_ignore_ascii_case("challenges.cloudflare.com"));
+                if !is_cf_challenge && is_internal_url(&parsed, win_custom_origin.as_ref()) {
+                    let _ = proxy.send_event(req_url);
+                    return false;
                 }
-                if matches!(parsed.scheme(), "http" | "https" | "mailto") {
+                if !req_url.starts_with("blob:") && matches!(parsed.scheme(), "http" | "https" | "mailto") {
                     let _ = open::that(&req_url);
                 }
             }
             false
         })
         .with_download_started_handler(move |req_url, default_path| {
-            let allowed = req_url.starts_with("blob:")
-                || Url::parse(&req_url)
-                    .ok()
-                    .is_some_and(|p| is_internal_url(&p, dl_custom_origin.as_ref()));
+            let effective_url = req_url.strip_prefix("blob:").unwrap_or(&req_url);
+            let allowed = Url::parse(effective_url)
+                .ok()
+                .is_some_and(|p| is_internal_url(&p, dl_custom_origin.as_ref()));
             if !allowed {
                 return false;
             }
@@ -234,12 +239,17 @@ fn main() -> wry::Result<()> {
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
-        if let Event::WindowEvent {
-            event: WindowEvent::CloseRequested,
-            ..
-        } = event
-        {
-            *control_flow = ControlFlow::Exit;
+        match event {
+            Event::UserEvent(url) => {
+                let _ = webview.load_url(&url);
+            }
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                *control_flow = ControlFlow::Exit;
+            }
+            _ => {}
         }
     });
 }

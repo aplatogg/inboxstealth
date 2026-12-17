@@ -81,7 +81,7 @@ export const clipBody = (s) => (typeof s === "string" && s.length > BODY_MAX_CHA
 export const normalizeLocal = (s) => (s || "").trim().toLowerCase().replace(/[^a-z0-9._-]/g, "").slice(0, 64);
 export const normalizeDomain = (s) => (s || "").trim().toLowerCase().replace(/^@/, "").replace(/[^a-z0-9.-]/g, "");
 export const normalizeEmail = (s) => (s || "").trim().toLowerCase();
-export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
+export const EMAIL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 export const ipOf = (request) => request.headers.get("cf-connecting-ip") || request.headers.get("x-real-ip") || "0.0.0.0";
 
 export function safeAttachmentMime(rawMimeInput) {
@@ -266,6 +266,7 @@ const RESERVED_WORDS = [
   "admin","administrator","administrasi","admins","root","owner","sysadmin","superuser",
   "postmaster","hostmaster","webmaster","abuse","security","secure","support","help","helpdesk",
   "it","ict","noc","ops","operation","operations","devops","dev","developer","api","apis",
+  "cs","ceo","no",
   "bot","bots","mail","mailer","mailerdaemon","daemon","noreply","donotreply",
   "notification","notifications","notify","alert","alerts","info","information","contact",
   "hello","hi","sales","marketing","billing","invoice","invoices","payment","payments",
@@ -289,9 +290,9 @@ export function isReservedLocal(local) {
   const canon = l.replace(/[^a-z0-9]/g, "");
   if (RESERVED.has(l) || RESERVED.has(canon)) return true;
   for (const w of RESERVED_WORDS) {
+    if (w.length >= 2 && (l.startsWith(w + ".") || l.startsWith(w + "-") || l.startsWith(w + "_"))) return true;
     if (w.length < 3) continue;
     if (canon.startsWith(w) && /^[0-9]*$/.test(canon.slice(w.length))) return true;
-    if (l.startsWith(w + ".") || l.startsWith(w + "-") || l.startsWith(w + "_")) return true;
   }
   return false;
 }
@@ -411,8 +412,15 @@ export async function fileGet(env, key) {
 }
 
 export async function fileDel(env, key) {
-  if (env.BUCKET) { try { await env.BUCKET.delete(key); } catch {} return; }
-  if (env.FILE_KV) { try { await env.FILE_KV.delete(key); } catch {} }
+  if (env.BUCKET) {
+    try { await env.BUCKET.delete(key); return true; }
+    catch (e) { console.warn("bucket delete fail:", key, e?.message || e); return false; }
+  }
+  if (env.FILE_KV) {
+    try { await env.FILE_KV.delete(key); return true; }
+    catch (e) { console.warn("kv delete fail:", key, e?.message || e); return false; }
+  }
+  return true;
 }
 
 export async function streamToBytes(stream, limit = 10 * 1024 * 1024) {
@@ -449,12 +457,6 @@ export async function deleteFilesBatched(env, keys, batchSize = 20) {
 export async function purgeInboxContents(env, address) {
   const { results: msgs } = await env.DB.prepare(`SELECT raw_key FROM messages WHERE inbox = ?1`).bind(address).all();
   const { results: atts } = await env.DB.prepare(`SELECT r2_key FROM attachments WHERE inbox = ?1`).bind(address).all();
-  await env.DB.batch([
-    env.DB.prepare(`DELETE FROM attachments WHERE inbox = ?1`).bind(address),
-    env.DB.prepare(`DELETE FROM messages WHERE inbox = ?1`).bind(address),
-    env.DB.prepare(`DELETE FROM inbox_log WHERE inbox = ?1`).bind(address),
-    env.DB.prepare(`DELETE FROM webhooks WHERE address = ?1`).bind(address),
-  ]);
   const keys = [
     ...(msgs || []).map((m) => m.raw_key),
     ...(atts || []).map((a) => a.r2_key),
@@ -462,15 +464,32 @@ export async function purgeInboxContents(env, address) {
   if (keys.length) {
     await deleteFilesBatched(env, keys);
   }
+  await env.DB.batch([
+    env.DB.prepare(`DELETE FROM attachments WHERE inbox = ?1`).bind(address),
+    env.DB.prepare(`DELETE FROM messages WHERE inbox = ?1`).bind(address),
+    env.DB.prepare(`DELETE FROM inbox_log WHERE inbox = ?1`).bind(address),
+    env.DB.prepare(`DELETE FROM webhooks WHERE address = ?1`).bind(address),
+    env.DB.prepare(`DELETE FROM sent_messages WHERE from_addr = ?1`).bind(address),
+  ]);
 }
 
 export async function ensureInbox(env, address, domain, userId = null, ttlSec = null, note = null, personaJson = null, maxTotalSec = null) {
   const t = now();
-  const exp = t + (ttlSec || ttlSeconds(env)) * 1000;
+  let exp = t + (ttlSec || ttlSeconds(env)) * 1000;
   const cleanNote = note ? String(note).trim().slice(0, 120) : null;
   const tomb = await tombstoneRow(env, address);
   if (tomb && tomb.user_id && tomb.user_id !== userId) {
     return { conflict: true, address, domain };
+  }
+  const origCreated = (tomb && tomb.user_id && tomb.user_id === userId && Number(tomb.created_at) > 0)
+    ? Math.min(t, Number(tomb.created_at))
+    : t;
+  if (maxTotalSec && tomb && tomb.user_id && tomb.user_id === userId && Number(tomb.created_at) > 0) {
+    const capExp = origCreated + maxTotalSec * 1000;
+    if (capExp <= t) {
+      return { conflict: true, expired_cap: true, address, domain };
+    }
+    exp = Math.min(exp, capExp);
   }
   const existing = await inboxRow(env, address);
   if (existing) {
@@ -478,48 +497,68 @@ export async function ensureInbox(env, address, domain, userId = null, ttlSec = 
       return { conflict: true, address, domain };
     }
     if (existing.user_id && existing.user_id === userId) {
+      const baseCreated = Number(existing.created_at) > 0 ? Math.min(Number(existing.created_at), origCreated) : origCreated;
       let safeExp = Math.max(Number(existing.expires_at) || 0, exp);
-      if (maxTotalSec && Number(existing.created_at) > 0) {
-        const capExp = Number(existing.created_at) + maxTotalSec * 1000;
+      if (maxTotalSec && baseCreated > 0) {
+        const capExp = baseCreated + maxTotalSec * 1000;
+        if (capExp <= t && Number(existing.expires_at) <= t) {
+          return { conflict: true, expired_cap: true, address, domain };
+        }
         safeExp = Math.min(safeExp, Math.max(Number(existing.expires_at) || 0, capExp));
       }
       const nextNote = cleanNote !== null ? cleanNote : existing.note || null;
       const nextPersona = personaJson !== null ? personaJson : existing.persona_json || null;
       await env.DB.batch([
         env.DB.prepare(`UPDATE inboxes SET last_seen = ?2, expires_at = ?3, note = ?4, persona_json = ?5 WHERE address = ?1`).bind(address, t, safeExp, nextNote, nextPersona),
-        env.DB.prepare(`INSERT OR IGNORE INTO address_tombstones (address, user_id, created_at) VALUES (?1, ?2, ?3)`).bind(address, userId, t),
+        env.DB.prepare(`INSERT OR IGNORE INTO address_tombstones (address, user_id, created_at) VALUES (?1, ?2, ?3)`).bind(address, userId, baseCreated),
       ]);
       return { address, domain, created_at: existing.created_at, expires_at: safeExp, note: nextNote, persona_json: nextPersona };
     }
     await purgeInboxContents(env, address);
+    const claimRes = await env.DB.prepare(
+      `UPDATE inboxes SET user_id = ?2, created_at = ?3, expires_at = ?4, last_seen = ?5, pinned = 0, note = ?6, persona_json = ?7 WHERE address = ?1 AND user_id IS NULL`
+    ).bind(address, userId, origCreated, exp, t, cleanNote, personaJson).run();
+    if (claimRes && claimRes.meta && claimRes.meta.changes === 0) {
+      return { conflict: true, address, domain };
+    }
     const stmts = [
-      env.DB.prepare(
-        `UPDATE inboxes SET user_id = ?2, created_at = ?3, expires_at = ?4, last_seen = ?3, pinned = 0, note = ?5, persona_json = ?6 WHERE address = ?1`
-      ).bind(address, userId, t, exp, cleanNote, personaJson),
       env.DB.prepare(
         `UPDATE matrix_accounts SET status = 'archived', updated_at = ?3 WHERE address = ?1 AND user_id != ?2 AND status != 'archived'`
       ).bind(address, userId, t),
     ];
-    if (userId) stmts.push(env.DB.prepare(`INSERT OR IGNORE INTO address_tombstones (address, user_id, created_at) VALUES (?1, ?2, ?3)`).bind(address, userId, t));
+    if (userId) stmts.push(env.DB.prepare(`INSERT OR IGNORE INTO address_tombstones (address, user_id, created_at) VALUES (?1, ?2, ?3)`).bind(address, userId, origCreated));
     await env.DB.batch(stmts);
-    return { address, domain, created_at: t, expires_at: exp, note: cleanNote, persona_json: personaJson };
+    return { address, domain, created_at: origCreated, expires_at: exp, note: cleanNote, persona_json: personaJson };
   }
-  const insStmts = [
-    env.DB.prepare(
-      `INSERT INTO inboxes (address, local_part, domain, user_id, created_at, expires_at, last_seen, note, persona_json)
-       VALUES (?1,?2,?3,?4,?5,?6,?5,?7,?8)`
-    ).bind(address, address.split("@")[0], domain, userId, t, exp, cleanNote, personaJson),
-  ];
-  if (userId) insStmts.push(env.DB.prepare(`INSERT OR IGNORE INTO address_tombstones (address, user_id, created_at) VALUES (?1, ?2, ?3)`).bind(address, userId, t));
+  const enforceMemberQuota = Boolean(maxTotalSec && userId);
   try {
-    await env.DB.batch(insStmts);
+    if (enforceMemberQuota) {
+      const insRes = await env.DB.prepare(
+        `INSERT INTO inboxes (address, local_part, domain, user_id, created_at, expires_at, last_seen, note, persona_json)
+         SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9
+          WHERE (SELECT COUNT(*) FROM inboxes WHERE user_id = ?4 AND domain = ?3 AND (expires_at > ?7 OR pinned = 1)) < ?10`
+      ).bind(address, address.split("@")[0], domain, userId, origCreated, exp, t, cleanNote, personaJson, MEMBER_QUOTA_PER_DOMAIN).run();
+      if (insRes && insRes.meta && insRes.meta.changes === 0) {
+        return { conflict: true, quota_exceeded: true, address, domain };
+      }
+      await env.DB.prepare(`INSERT OR IGNORE INTO address_tombstones (address, user_id, created_at) VALUES (?1, ?2, ?3)`).bind(address, userId, origCreated).run();
+    } else {
+      const insStmts = [
+        env.DB.prepare(
+          `INSERT INTO inboxes (address, local_part, domain, user_id, created_at, expires_at, last_seen, note, persona_json)
+           VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)`
+        ).bind(address, address.split("@")[0], domain, userId, origCreated, exp, t, cleanNote, personaJson),
+      ];
+      if (userId) insStmts.push(env.DB.prepare(`INSERT OR IGNORE INTO address_tombstones (address, user_id, created_at) VALUES (?1, ?2, ?3)`).bind(address, userId, origCreated));
+      await env.DB.batch(insStmts);
+    }
   } catch (e) {
     if (/unique|constraint/i.test(String(e && e.message || e))) {
       return { conflict: true, address, domain };
     }
     throw e;
   }
-  return { address, domain, created_at: t, expires_at: exp, note: cleanNote };
+  return { address, domain, created_at: origCreated, expires_at: exp, note: cleanNote };
 }
 
 export async function inboxRowOrRestoreFromMatrix(env, address, actingUser = null) {
@@ -538,19 +577,23 @@ export async function inboxRowOrRestoreFromMatrix(env, address, actingUser = nul
     if (!mx || !mx.user_id) return box;
     if (actingUser && mx.user_id !== actingUser.id) return box;
     const domain = address.split("@")[1] || "";
-    const u = await env.DB.prepare(`SELECT role FROM users WHERE id = ?1`).bind(mx.user_id).first();
-    const role = u ? u.role : "member";
+    const u = await env.DB.prepare(`SELECT role, status, email FROM users WHERE id = ?1`).bind(mx.user_id).first();
+    if (u && u.status && u.status !== "approved") return box;
+    const role = u ? (u.role || "member") : "member";
+    const isAutoTag = mx.tag === "#Auto" || mx.tag === "#Inbox" || /^#Alt-\d+$/i.test(String(mx.tag || ""));
     if (role === "member") {
+      if (isAutoTag) return box;
       if (box && Number(box.created_at) + TTL_ROLE.member * 2 * 1000 <= t) {
         return box;
       }
-      const qErr = await quotaCheck(env, { id: mx.user_id, role }, domain);
+      const qErr = await quotaCheck(env, { id: mx.user_id, role, email: u?.email }, domain);
       if (qErr) return box;
     }
     const ttl = TTL_ROLE[role] || 14 * 86400;
-    const note = (mx.tag && mx.tag !== "#Auto" && mx.tag !== "#Inbox") ? `${mx.service} (${mx.tag})` : mx.service;
+    const note = (mx.tag && !isAutoTag) ? `${mx.service} (${mx.tag})` : mx.service;
     const memberCap = role === "member" ? TTL_ROLE.member * 2 : null;
     const ensured = await ensureInbox(env, address, domain, mx.user_id, ttl, note, null, memberCap);
+    if (ensured && ensured.conflict) return box;
     const newExp = ensured && ensured.expires_at ? Number(ensured.expires_at) : (t + ttl * 1000);
     if (role !== "member") {
       await env.DB.prepare(`UPDATE inboxes SET pinned = 1 WHERE address = ?1`).bind(address).run();

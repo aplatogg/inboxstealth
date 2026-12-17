@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS users (
   email        TEXT NOT NULL UNIQUE,
   name         TEXT,
   pass_hash    TEXT NOT NULL,
-  role         TEXT NOT NULL DEFAULT 'member',    -- owner | admin | member
+  role         TEXT NOT NULL DEFAULT 'member',    -- owner | admin | vip | member
   status       TEXT NOT NULL DEFAULT 'pending',   -- pending | approved | rejected | suspended
   created_at   INTEGER NOT NULL,
   approved_at  INTEGER,
@@ -104,6 +104,7 @@ CREATE TABLE IF NOT EXISTS login_attempts (
   window_start INTEGER NOT NULL,
   locked_until INTEGER NOT NULL DEFAULT 0
 );
+CREATE INDEX IF NOT EXISTS idx_login_attempts_window ON login_attempts(window_start);
 
 -- ---------- api keys ----------
 CREATE TABLE IF NOT EXISTS api_keys (
@@ -130,6 +131,7 @@ CREATE TABLE IF NOT EXISTS audit_log (
   created_at  INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_audit_time ON audit_log(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_log(actor_id, action);
 
 -- ---------- attachments ----------
 CREATE TABLE IF NOT EXISTS attachments (
@@ -208,6 +210,7 @@ CREATE TABLE IF NOT EXISTS login_tickets (
   used_at    INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_ticket_exp ON login_tickets(expires_at);
+CREATE INDEX IF NOT EXISTS idx_ticket_user ON login_tickets(user_id);
 
 -- ---------- webhooks & announcements ----------
 CREATE TABLE IF NOT EXISTS webhooks (
@@ -238,6 +241,7 @@ CREATE TABLE IF NOT EXISTS address_tombstones (
   user_id    TEXT,
   created_at INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_tombstones_user ON address_tombstones(user_id);
 
 -- ---------- passkeys / WebAuthn ----------
 CREATE TABLE IF NOT EXISTS passkeys (
@@ -260,6 +264,7 @@ CREATE TABLE IF NOT EXISTS webauthn_challenges (
   expires_at  INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_webauthn_exp ON webauthn_challenges(expires_at);
+CREATE INDEX IF NOT EXISTS idx_webauthn_user ON webauthn_challenges(user_id);
 
 
 CREATE TABLE IF NOT EXISTS telegram_settings (

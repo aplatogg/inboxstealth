@@ -17,17 +17,17 @@
 <style>
   :root{
     color-scheme:light;
-    --ground:#f9fbfc; --surface:#ffffff; --raised:#f4f6f8;
-    --border:#e8eaec; --text:#131416; --muted:#5d5f60;
-    --accent:#1b6c80; --radius:12px;
-    --font:"IBM Plex Sans",Inter,system-ui,sans-serif;
-    --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+    --ground:#efeae0; --surface:#fbf9f4; --raised:#f4f0e8;
+    --border:#e0dad0; --text:#181715; --muted:#635f59;
+    --accent:#a8340b; --radius:12px;
+    --font:Inter,system-ui,-apple-system,sans-serif;
+    --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
   }
   :root[data-theme="dark"]{
     color-scheme:dark;
-    --ground:#0f1113; --surface:#16181b; --raised:#1b1e22;
-    --border:#282c31; --text:#e8eaed; --muted:#9aa0a6;
-    --accent:#4cc2dc;
+    --ground:#121110; --surface:#1a1917; --raised:#22201d;
+    --border:#2e2b27; --text:#edeae4; --muted:#9c968e;
+    --accent:#e56b3f;
   }
   *{box-sizing:border-box}
   body{
@@ -69,28 +69,29 @@
     </div>
 
     <h1>Ketentuan Layanan</h1>
-    <p class="meta">Terakhir diperbarui: November 2026</p>
+    <p class="meta">Terakhir diperbarui: Desember 2026</p>
 
     <p>Dengan mendaftar atau menggunakan layanan <strong>menyurat</strong>, Anda menyetujui ketentuan penggunaan berikut.</p>
 
     <h2>1. Sifat Layanan &amp; Persetujuan Akun</h2>
     <ul>
-      <li><strong>menyurat</strong> adalah layanan penerimaan email sementara (inbound-only) yang dikelola secara privat. Layanan ini hanya menerima email masuk dan tidak mendukung pengiriman email keluar (outbound SMTP).</li>
+      <li><strong>menyurat</strong> adalah layanan pengelolaan kotak masuk (inbox) sementara dan domain kustom yang dikelola secara privat, dilengkapi fitur pengiriman/balasan email keluar berkuota (melalui integrasi Resend apabila diaktifkan administrator) serta penerusan notifikasi opsional ke Bot Telegram pribadi pengguna.</li>
       <li>Setiap pendaftaran akun baru memerlukan persetujuan manual dari <em>Owner</em> sebelum dapat digunakan.</li>
     </ul>
 
     <h2>2. Kuota, Masa Aktif, &amp; Penghapusan Otomatis</h2>
     <ul>
-      <li>Masa aktif alamat inbox mengikuti peran akun: <strong>7 hari</strong> untuk <code>member</code> (maksimal 10 alamat aktif per domain), hingga <strong>90 hari</strong> untuk <code>vip</code> dan <code>admin</code>, serta hingga <strong>365 hari</strong> untuk <code>owner</code>.</li>
+      <li>Masa aktif alamat inbox mengikuti peran akun: <strong>7 hari</strong> untuk <code>member</code> (maksimal 10 alamat aktif per domain dan batas perpanjangan maksimum 14 hari sejak alamat dibuat), hingga <strong>90 hari</strong> untuk <code>vip</code> dan <code>admin</code>, serta hingga <strong>365 hari</strong> untuk <code>owner</code>.</li>
+      <li>Pengiriman email keluar dibatasi kuota per jam sesuai peran akun (<code>member</code>: 5/jam, <code>vip</code> &amp; <code>admin</code>: 30/jam, <code>owner</code>: 100/jam) dan hanya dapat dikirim dari alamat inbox aktif milik pengguna sendiri.</li>
       <li>Ukuran email masuk dibatasi maksimal <strong>15 MB</strong> per pesan (arsip mentah <code>.eml</code> disimpan untuk pesan &le; 6 MB).</li>
       <li>Sistem menjalankan pembersihan otomatis setiap <strong>10 menit</strong>. Pengguna bertanggung jawab mencadangkan (ekspor JSON/CSV/ZIP) pesan penting sebelum masa aktif berakhir.</li>
     </ul>
 
     <h2>3. Larangan Penggunaan</h2>
     <ul>
-      <li>Dilarang menggunakan layanan ini untuk aktivitas penipuan, phishing, pemerasan, penyebaran malware, atau pelanggaran hukum yang berlaku.</li>
-      <li>Dilarang menyalahgunakan fitur Webhook untuk memindai jaringan internal atau menyerang server pihak ketiga.</li>
-      <li>Dilarang melakukan brute-force atau melewati batas rate-limit API yang telah ditetapkan.</li>
+      <li>Dilarang menggunakan layanan ini (baik penerimaan maupun pengiriman keluar) untuk spam massal, penipuan, phishing, spoofing identitas, pelecehan, pemerasan, penyebaran malware, atau pelanggaran hukum yang berlaku.</li>
+      <li>Dilarang menyalahgunakan fitur Webhook atau penerusan Bot Telegram untuk memindai jaringan internal, membanjiri API pihak ketiga, atau menyerang server eksternal.</li>
+      <li>Dilarang melakukan brute-force atau melewati batas rate-limit serta kuota yang telah ditetapkan.</li>
     </ul>
 
     <h2>4. Penghentian Akses &amp; Batasan Tanggung Jawab</h2>

@@ -64,7 +64,7 @@ async function handleApi(request, env, url, user) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
     // Canonical 301 redirects for production host: enforce HTTPS, apex domain,
@@ -111,7 +111,7 @@ export default {
         status: allowed ? 204 : 403,
         headers: {
           ...cors,
-          "access-control-allow-methods": "GET,POST,PATCH,DELETE,OPTIONS",
+          "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
           "access-control-allow-headers": "content-type, authorization, x-api-key",
           "access-control-max-age": "600",
         },
@@ -160,17 +160,22 @@ export default {
         out.set("cache-control", "no-store, must-revalidate");
         return harden(new Response(isHead ? null : html, { status: res.status, statusText: res.statusText, headers: out }), null, csp);
       }
+      if (assetUrl.pathname === "/sw.js") {
+        const swHeaders = new Headers(res.headers);
+        swHeaders.set("cache-control", "no-cache, must-revalidate");
+        return harden(new Response(isHead ? null : res.body, { status: res.status, statusText: res.statusText, headers: swHeaders }), null);
+      }
       return harden(res, null);
     }
     return harden(new Response("Not found", { status: 404 }), null);
   },
 
-  async email(message, env) {
-    try { await handleEmail(message, env); }
+  async email(message, env, ctx) {
+    try { await handleEmail(message, env, ctx); }
     catch (e) { console.error("email handler error:", e); }
   },
 
-  async scheduled(event, env) {
-    await handleScheduled(event, env);
+  async scheduled(event, env, ctx) {
+    await handleScheduled(event, env, ctx);
   },
 };

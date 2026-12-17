@@ -1,4 +1,4 @@
-# deploy.ps1 — Temp Mail Multi-Domain auto-deploy
+﻿# deploy.ps1 — Temp Mail Multi-Domain auto-deploy
 # Jalanin: klik kanan -> Run with PowerShell, ATAU
 #          pwsh -File .\deploy.ps1
 #
@@ -99,25 +99,23 @@ $toml = $toml -replace 'DEFAULT_DOMAIN = "[^"]*"', "DEFAULT_DOMAIN = `"$defDomai
 Set-Content -LiteralPath ".\wrangler.toml" -Value $toml -NoNewline -Encoding UTF8
 Ok "default domain: $defDomain"
 
-# ---------- 6. token admin ----------
+# ---------- 6. VAULT_SECRET ----------
 Write-Host ""
-Say "Bikin token admin acak otomatis..."
+Say "Bikin VAULT_SECRET acak otomatis (AES-256-GCM at rest)..."
 $bytes = New-Object byte[] 32
 [System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
-$adminToken = -join ($bytes | ForEach-Object { "{0:x2}" -f $_ })
-Ok "token admin dibuat (disimpan lokal, TIDAK dikirim ke sistem ini)"
+$vaultSecret = -join ($bytes | ForEach-Object { "{0:x2}" -f $_ })
+Ok "VAULT_SECRET dibuat (disimpan lokal, TIDAK dikirim ke sistem ini)"
 
 # ---------- 7. migrasi schema + seed domain ----------
 Say "migrasi schema ke D1..."
-# bangun SQL seed dinamis dari daftar domain
-$seedSql = @"
-DELETE FROM domains;
-"@
+$seedSql = ""
+$nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 $idx = 0
 foreach ($d in $allDomains) {
   $isDef = if ($d -eq $defDomain) { 1 } else { 0 }
   $label = $d.Split(".")[0]
-  $seedSql += "INSERT OR IGNORE INTO domains (domain, is_active, is_default, label, created_at) VALUES ('$d', 1, $isDef, '$label', 0);`n"
+  $seedSql += "INSERT OR IGNORE INTO domains (domain, is_active, is_default, label, created_at) VALUES ('$d', 1, $isDef, '$label', $nowMs);`n"
   $idx++
 }
 $tmpSeed = Join-Path $PSScriptRoot "_seed_domains.sql"
@@ -128,9 +126,9 @@ npx wrangler d1 execute tempmail_db --file=./_seed_domains.sql --remote
 Remove-Item -LiteralPath $tmpSeed -Force -ErrorAction SilentlyContinue
 Ok "schema + $idx domain terdaftar"
 
-# ---------- 8. set secret ADMIN_TOKEN ----------
-Say "set ADMIN_TOKEN sebagai secret worker..."
-$adminToken | npx wrangler secret put ADMIN_TOKEN
+# ---------- 8. set secret VAULT_SECRET ----------
+Say "set VAULT_SECRET sebagai secret worker..."
+$vaultSecret | npx wrangler secret put VAULT_SECRET
 Ok "secret tersimpan"
 
 # ---------- 9. deploy worker ----------
@@ -146,7 +144,7 @@ Default domain : $defDomain
 Domain terdaftar:
 $($allDomains | ForEach-Object { "  - $_" } | Out-String)
 D1 database id : $dbId
-ADMIN_TOKEN    : $adminToken
+VAULT_SECRET   : $vaultSecret
 
 SIMPAN FILE INI. Jangan upload/commit.
 Untuk aktifkan email masuk, di Cloudflare Dashboard tiap domain:

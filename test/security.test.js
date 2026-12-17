@@ -1444,3 +1444,136 @@ describe("11. Telegram Bot Push & Resend Outbound", () => {
     expect(outSrc).not.toContain("bot_token: row.bot_token");
   });
 });
+
+describe("12. Post-Audit P0/P1/P2 Regression Suite", () => {
+  it("P0: defines uiPrompt, binds Telegram & Compose inside bindAppShellEvents, removes method=dialog on composeForm, and bumps SW v45", () => {
+    const appSrc = fs.readFileSync(path.resolve("public/app.js"), "utf8");
+    const shellSrc = fs.readFileSync(path.resolve("src/app-shell.js"), "utf8");
+    const swSrc = fs.readFileSync(path.resolve("public/sw.js"), "utf8");
+
+    expect(appSrc).toContain("function uiPrompt(");
+    const bindStart = appSrc.indexOf("function bindAppShellEvents");
+    const bootStart = appSrc.indexOf("(async function boot()");
+    expect(bindStart).toBeGreaterThan(-1);
+    expect(bootStart).toBeGreaterThan(bindStart);
+
+    const bindBlock = appSrc.slice(bindStart, bootStart);
+    const bootBlock = appSrc.slice(bootStart);
+    for (const id of ["tgSaveBtn", "tgTestBtn", "tgDelBtn", "composeOpenBtn", "cmpCancel", "composeForm"]) {
+      expect(bindBlock).toContain(`on("${id}"`);
+      expect(bootBlock).not.toContain(`on("${id}"`);
+    }
+
+    expect(shellSrc).toContain('<form id="composeForm">');
+    expect(shellSrc).not.toContain('method="dialog" id="composeForm"');
+    expect(shellSrc).toContain('id="uiPromptDlg"');
+    expect(swSrc).toContain('const CACHE = "menyurat-v45";');
+  });
+
+  it("P1: destroys both __Host-mn_session and legacy mn_session on logout and keeps first cookie occurrence", async () => {
+    const { parseCookies, destroySession } = await import("../src/auth.js");
+    const parsed = parseCookies(new Request("https://menyurat.me/", {
+      headers: { Cookie: "__Host-mn_session=first_tok; __Host-mn_session=shadow_tok; mn_session=legacy_tok" },
+    }));
+    expect(parsed["__Host-mn_session"]).toBe("first_tok");
+    expect(parsed["mn_session"]).toBe("legacy_tok");
+
+    const deletedHashes = [];
+    const env = {
+      DB: {
+        prepare(sql) {
+          return {
+            bind(h) {
+              return {
+                async first() { return null; },
+                async run() {
+                  if (sql.includes("DELETE FROM sessions")) deletedHashes.push(h);
+                  return { meta: { changes: 1 } };
+                },
+              };
+            },
+          };
+        },
+      },
+    };
+    const req = new Request("https://menyurat.me/api/auth/logout", {
+      method: "POST",
+      headers: {
+        Origin: "https://menyurat.me",
+        Cookie: "__Host-mn_session=tok_new; mn_session=tok_old",
+      },
+    });
+    await destroySession(env, req);
+    expect(deletedHashes).toContain(await sha256Hex("tok_new"));
+    expect(deletedHashes).toContain(await sha256Hex("tok_old"));
+
+    const res = await worker.fetch(req, env);
+    expect(res.status).toBe(200);
+    const setCookies = res.headers.getSetCookie ? res.headers.getSetCookie() : [res.headers.get("set-cookie") || ""];
+    const joined = setCookies.join(" | ");
+    expect(joined).toContain("__Host-mn_session=;");
+    expect(joined).toContain("mn_session=;");
+  });
+
+  it("P1: blocks member 14-day TTL cap bypass via delete + recreate on own tombstone", async () => {
+    const fifteenDaysAgo = Date.now() - 15 * 86400 * 1000;
+    const mockEnv = {
+      INBOX_TTL_SECONDS: "604800",
+      DB: {
+        prepare(sql) {
+          return {
+            bind() {
+              return {
+                async first() {
+                  if (sql.includes("FROM address_tombstones")) {
+                    return { address: "custom@moffe.eu.cc", user_id: "member-1", created_at: fifteenDaysAgo };
+                  }
+                  return null;
+                },
+                async run() { return { meta: { changes: 1 } }; },
+              };
+            },
+          };
+        },
+        async batch() {},
+      },
+    };
+    const memberCapSec = 14 * 86400;
+    const res = await ensureInbox(mockEnv, "custom@moffe.eu.cc", "moffe.eu.cc", "member-1", 7 * 86400, null, null, memberCapSec);
+    expect(res.conflict).toBe(true);
+    expect(res.expired_cap).toBe(true);
+  });
+
+  it("P1/P2: eliminates .slice(0, 25) KV leaks, adds PUT to CORS, blocks API-key outbound send, and keeps exempt emails out of source code", async () => {
+    const inboxSrc = fs.readFileSync(path.resolve("src/routes/inbox.js"), "utf8");
+    const utilsSrc = fs.readFileSync(path.resolve("src/utils.js"), "utf8");
+    const outSrc = fs.readFileSync(path.resolve("src/routes/outbound.js"), "utf8");
+    const whSrc = fs.readFileSync(path.resolve("src/routes/webhooks.js"), "utf8");
+
+    expect(inboxSrc).not.toContain("slice(0, 25)");
+    expect(utilsSrc).not.toContain("RATE_LIMIT_EXEMPT");
+    expect(outSrc).toContain("WHERE t.user_id = ?1 AND u.status = 'approved'");
+    expect(whSrc).toContain("AND (i.user_id IS NULL OR u.status = 'approved')");
+
+    const optRes = await worker.fetch(new Request("https://menyurat.me/api/telegram", {
+      method: "OPTIONS",
+      headers: { Origin: "https://menyurat.me" },
+    }), createMockEnv());
+    expect(optRes.status).toBe(204);
+    expect(optRes.headers.get("access-control-allow-methods")).toContain("PUT");
+
+    const { handleOutboundRoutes } = await import("../src/routes/outbound.js");
+    const apiKeySendRes = await handleOutboundRoutes(
+      new Request("https://menyurat.me/api/send", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ from: "a@moffe.eu.cc", to: "b@example.com", subject: "Hi", text: "Body" }),
+      }),
+      { ...createMockEnv(), RESEND_API_KEY: "re_test" },
+      new URL("https://menyurat.me/api/send"),
+      { id: "u-1", email: "u@menyurat.me", role: "vip", authType: "api_key" },
+    );
+    expect(apiKeySendRes.status).toBe(403);
+    expect((await apiKeySendRes.json()).error).toBe("session_required");
+  });
+});

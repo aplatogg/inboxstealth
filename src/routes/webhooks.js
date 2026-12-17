@@ -173,7 +173,13 @@ export async function hmacHex(secret, data) {
 export async function fireWebhook(env, address, msg) {
   try {
     const { results } = await env.DB.prepare(
-      `SELECT id, url, secret FROM webhooks WHERE address = ?1 AND active = 1 LIMIT 5`
+      `SELECT w.id, w.url, w.secret
+         FROM webhooks w
+         LEFT JOIN inboxes i ON i.address = w.address
+         LEFT JOIN users u ON u.id = i.user_id
+        WHERE w.address = ?1 AND w.active = 1
+          AND (i.user_id IS NULL OR u.status = 'approved')
+        LIMIT 5`
     ).bind(address).all();
     if (!results || !results.length) return;
     await Promise.allSettled(
@@ -253,8 +259,14 @@ export async function handleWebhookRoutes(request, env, url, user, address) {
     const id = crypto.randomUUID(), secret = randomToken(24);
     const storedSecret = await encryptVaultField(env, secret, `webhook:${address}`);
     if (!storedSecret) return json({ error: "vault_unconfigured" }, 503);
-    await env.DB.prepare(`INSERT INTO webhooks (id,address,url,secret,active,created_at) VALUES (?1,?2,?3,?4,1,?5)`)
-      .bind(id, address, whUrl, storedSecret, now()).run();
+    const ins = await env.DB.prepare(
+      `INSERT INTO webhooks (id,address,url,secret,active,created_at)
+       SELECT ?1,?2,?3,?4,1,?5
+        WHERE (SELECT COUNT(*) FROM webhooks WHERE address = ?2 AND active = 1) < 3`
+    ).bind(id, address, whUrl, storedSecret, now()).run();
+    if (ins && ins.meta && ins.meta.changes === 0) {
+      return json({ error: "webhook_limit", max: 3 }, 400);
+    }
     await audit(env, user, "webhook.create", address, { url: whUrl }, request);
     return json({ ok: true, id, secret, note: "Simpan secret untuk verifikasi signature." }, 201);
   }

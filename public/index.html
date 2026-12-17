@@ -748,7 +748,11 @@
   :root[data-theme="dark"] .dlg::backdrop{background:rgba(0,0,0,.62)}
   .dlg h2{margin:0 0 4px;font-family:var(--display);font-size:var(--fs-section);line-height:22px;font-weight:700;letter-spacing:-.015em}
   .dlg .sub{margin:0 0 16px}
-  .dlg .row-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px;flex-wrap:wrap}
+  .row-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px;flex-wrap:wrap}
+  .field textarea{width:100%;padding:10px;border:1px solid var(--control);border-radius:var(--radius-control);background:var(--surface);color:var(--text);font:inherit;resize:vertical}
+  #composeDlg select,#cmpFrom{max-width:100%;width:100%}
+  #tgChatId{flex:0 1 240px}
+  #composeOpenBtn,#refreshBtn{display:inline-flex;align-items:center;gap:6px}
   .dlg .hint{color:var(--muted);font-size:12px;line-height:16px}
   @media (max-width:820px){ .acct-email{display:none} }
   @media (max-width:1120px){
@@ -768,6 +772,7 @@
     .fld input,
     .field input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
     .field select,
+    .field textarea,
     .row-input input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
     .row-input select,
     .mx-grid-form input,
@@ -789,7 +794,7 @@
     .mx-preset-btn{height:34px;padding:0 12px}
     .chart-tab{height:34px;padding:0 12px}
     .theme-icon-btn{width:38px;height:38px}
-    #refreshBtn{min-height:38px}
+    #refreshBtn,#composeOpenBtn{min-height:38px}
     .list-toolbar .list-ic-btn{width:36px;height:36px}
     .urow .acts .btn-sm{min-height:36px;padding:0 12px}
     .card .btn{min-height:38px}
@@ -806,9 +811,9 @@
     .fld input{height:46px}
     .auth-card .btn-block{height:46px;font-size:15px}
     .seg button{height:40px}
-    .app{grid-template-columns:1fr;grid-template-rows:calc(58px + env(safe-area-inset-top,0px)) 1fr}
+    .app{grid-template-columns:minmax(0,1fr);grid-template-rows:calc(58px + env(safe-area-inset-top,0px)) 1fr}
     .sidebar{display:none}
-    .topbar{grid-column:1;padding:calc(6px + env(safe-area-inset-top,0px)) max(14px,env(safe-area-inset-right,0px)) 6px max(14px,env(safe-area-inset-left,0px));gap:8px}
+    .topbar{grid-column:1;min-width:0;padding:calc(6px + env(safe-area-inset-top,0px)) max(14px,env(safe-area-inset-right,0px)) 6px max(14px,env(safe-area-inset-left,0px));gap:8px}
     .menu-btn{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;font-weight:500}
     .sheet{
       grid-column:1;margin:0;border-radius:0;
@@ -833,6 +838,11 @@
   }
   @media (max-width:520px){
     .search{display:none}
+    #refreshBtn{width:38px;padding:0;justify-content:center}
+    #refreshBtn .btn-lbl{display:none}
+    #composeOpenBtn{padding:0 11px}
+    #composeOpenBtn .btn-lbl-extra{display:none}
+    #tgChatId{flex:1 1 100%}
     .mobile-search{display:block}
     .mobile-search input{height:40px}
     h1{font-size:20px}
@@ -868,7 +878,7 @@
     .mx-row .acts{grid-column:2;grid-row:1 / span 4;align-self:start}
     .row-input input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),.row-input select{flex:1 1 100%;height:40px}
     .switch{flex:1 1 calc(50% - 6px);height:40px}
-    .dlg{padding:18px 16px;width:min(460px,94vw);max-height:88dvh;overflow:auto}
+    .dlg{padding:18px 16px;width:min(460px,94vw);max-height:calc(100dvh - 24px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));margin-top:max(12px,env(safe-area-inset-top,0px));overflow:auto}
     .read-foot{flex-direction:column;align-items:stretch}
     .read-foot .kv{margin-left:0!important;padding-top:6px;border-top:1px solid var(--rule)}
   }

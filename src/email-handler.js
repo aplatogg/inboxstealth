@@ -46,7 +46,7 @@ function bytesToBinaryString(bytes) {
   return chunks.join("");
 }
 
-export async function ingest(env, to, bytes, preloadedBox = null) {
+export async function ingest(env, to, bytes, preloadedBox = null, options = {}) {
   const box = preloadedBox || await inboxRow(env, to);
   if (!box) return null;
   const t = now();
@@ -62,16 +62,14 @@ export async function ingest(env, to, bytes, preloadedBox = null) {
   const existingMsg = await env.DB.prepare(`SELECT id FROM messages WHERE inbox = ?1 AND id = ?2`).bind(to, msgId).first();
   if (existingMsg) return msgId;
 
-  let rawKey = null;
-  if (store(env) && bytes.length <= rawKeepBytes(env)) {
-    rawKey = `raw/${to}/${msgId}.eml`;
-    await filePut(env, rawKey, bytes, "message/rfc822");
-  }
+  const canStoreRaw = Boolean(store(env) && bytes.length <= rawKeepBytes(env));
+  let rawKey = canStoreRaw ? `raw/${to}/${msgId}.eml` : null;
 
   const detectedOtp = extractOtpServer(parsed.subject, parsed.text, parsed.html);
   const { category, spam_score } = classifyEmail(parsed, Boolean(detectedOtp));
   const rawSubj = parsed.subject || "(no subject)";
-  const finalSubj = parsed.headers?.injected && !/^\[Injected\]\s/i.test(rawSubj)
+  const isInjected = Boolean(options?.injected || parsed.headers?.injected);
+  const finalSubj = isInjected && !/^\[Injected\]\s/i.test(rawSubj)
     ? `[Injected] ${rawSubj}`
     : rawSubj;
   const exp = box.expires_at && box.expires_at > t ? box.expires_at : t + ttlSeconds(env) * 1000;
@@ -87,55 +85,86 @@ export async function ingest(env, to, bytes, preloadedBox = null) {
   ).run();
   if (ins && ins.meta && ins.meta.changes === 0) return msgId;
 
+  if (rawKey) {
+    try {
+      await filePut(env, rawKey, bytes, "message/rfc822");
+    } catch (e) {
+      console.warn("raw eml put failed:", e?.message || e);
+      rawKey = null;
+      await env.DB.prepare(`UPDATE messages SET raw_key = NULL WHERE inbox = ?1 AND id = ?2`).bind(to, msgId).run().catch(() => {});
+    }
+  }
+
   await env.DB.prepare(
     `INSERT OR IGNORE INTO inbox_log (inbox, domain, peer, peer_name, subject, message_id, first_at)
      VALUES (?1,?2,?3,?4,?5,?6,?7)`
   ).bind(to, to.split("@")[1] || null, parsed.from?.address || null, parsed.from?.name || null,
     finalSubj, msgId, t).run();
 
+  let savedAtts = 0;
   for (const a of boundedAttachments) {
     const attId = crypto.randomUUID();
     const key = `att/${to}/${msgId}/${attId}`;
     if (store(env)) {
-      await filePut(env, key, a.bytes, a.mime);
-      await env.DB.prepare(
-        `INSERT INTO attachments (id, message_id, inbox, filename, mime, size, r2_key, created_at, expires_at)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)`
-      ).bind(attId, msgId, to, a.filename.slice(0, 180), a.mime, a.bytes.length, key, t, exp).run();
+      try {
+        await filePut(env, key, a.bytes, a.mime);
+        await env.DB.prepare(
+          `INSERT INTO attachments (id, message_id, inbox, filename, mime, size, r2_key, created_at, expires_at)
+           VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)`
+        ).bind(attId, msgId, to, a.filename.slice(0, 180), a.mime, a.bytes.length, key, t, exp).run();
+        savedAtts++;
+      } catch (e) {
+        console.warn("attachment put failed:", e?.message || e);
+      }
     }
   }
-  if (box.user_id && category !== "spam") {
-    try {
-      await autoRegisterMatrixFromEmail(
-        env,
-        box.user_id,
-        to,
-        parsed.from?.address || null,
-        parsed.from?.name || null,
-        finalSubj,
-        t
-      );
-    } catch {}
+  if (savedAtts !== boundedAttachments.length) {
+    await env.DB.prepare(`UPDATE messages SET attach_count = ?3 WHERE inbox = ?1 AND id = ?2`)
+      .bind(to, msgId, savedAtts).run().catch(() => {});
   }
-  await fireWebhook(env, to, {
-    id: msgId,
-    from: parsed.from?.address || null,
-    subject: finalSubj,
-    received_at: t,
-    attachments: boundedAttachments.length,
-  });
-  await pushTelegramForEmail(env, box.user_id, {
-    to,
-    from: parsed.from?.address || null,
-    subject: finalSubj,
-    otp: detectedOtp || null,
-    preview: clipBody(parsed.text) || "",
-    category,
-  });
+  if (box.user_id && category !== "spam") {
+    if (!isInjected) {
+      try {
+        await autoRegisterMatrixFromEmail(
+          env,
+          box.user_id,
+          to,
+          parsed.from?.address || null,
+          parsed.from?.name || null,
+          finalSubj,
+          t
+        );
+      } catch {}
+    }
+  }
+  if (!isInjected) {
+    const notifyWork = Promise.allSettled([
+      fireWebhook(env, to, {
+        id: msgId,
+        from: parsed.from?.address || null,
+        subject: finalSubj,
+        received_at: t,
+        attachments: savedAtts,
+      }),
+      pushTelegramForEmail(env, box.user_id, {
+        to,
+        from: parsed.from?.address || null,
+        subject: finalSubj,
+        otp: detectedOtp || null,
+        preview: clipBody(parsed.text) || "",
+        category,
+      }),
+    ]);
+    if (options?.ctx && typeof options.ctx.waitUntil === "function") {
+      options.ctx.waitUntil(notifyWork);
+    } else {
+      await notifyWork;
+    }
+  }
   return msgId;
 }
 
-export async function handleEmail(message, env) {
+export async function handleEmail(message, env, ctx = null) {
   const to = (message.to || "").trim().toLowerCase();
   if (!to.includes("@")) return;
   const row = await getDomain(env, to.split("@")[1]);
@@ -145,5 +174,5 @@ export async function handleEmail(message, env) {
   const maxBytes = maxMailBytes(env);
   const bytes = await streamToBytes(message.raw, maxBytes + 1);
   if (bytes.length > maxBytes) return;
-  await ingest(env, to, bytes, box);
+  await ingest(env, to, bytes, box, { ctx });
 }

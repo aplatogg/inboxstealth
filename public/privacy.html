@@ -17,17 +17,17 @@
 <style>
   :root{
     color-scheme:light;
-    --ground:#f9fbfc; --surface:#ffffff; --raised:#f4f6f8;
-    --border:#e8eaec; --text:#131416; --muted:#5d5f60;
-    --accent:#1b6c80; --radius:12px;
-    --font:"IBM Plex Sans",Inter,system-ui,sans-serif;
-    --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+    --ground:#efeae0; --surface:#fbf9f4; --raised:#f4f0e8;
+    --border:#e0dad0; --text:#181715; --muted:#635f59;
+    --accent:#a8340b; --radius:12px;
+    --font:Inter,system-ui,-apple-system,sans-serif;
+    --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
   }
   :root[data-theme="dark"]{
     color-scheme:dark;
-    --ground:#0f1113; --surface:#16181b; --raised:#1b1e22;
-    --border:#282c31; --text:#e8eaed; --muted:#9aa0a6;
-    --accent:#4cc2dc;
+    --ground:#121110; --surface:#1a1917; --raised:#22201d;
+    --border:#2e2b27; --text:#edeae4; --muted:#9c968e;
+    --accent:#e56b3f;
   }
   *{box-sizing:border-box}
   body{
@@ -72,16 +72,16 @@
     </div>
 
     <h1>Kebijakan Privasi</h1>
-    <p class="meta">Terakhir diperbarui: November 2026</p>
+    <p class="meta">Terakhir diperbarui: Desember 2026</p>
 
     <p><strong>menyurat</strong> adalah layanan pengelolaan kotak masuk (inbox) sementara berbasis domain mandiri di atas infrastruktur Cloudflare Workers, D1, dan KV. Kebijakan ini menjelaskan secara transparan data apa yang disimpan, berapa lama disimpan, dan kapan data dihapus secara otomatis.</p>
 
     <h2>1. Data Apa yang Disimpan</h2>
     <ul>
-      <li><strong>Data Akun Pengguna:</strong> Alamat email pendaftaran, nama tampilan (opsional), peran akun (<code>member</code>, <code>vip</code>, <code>admin</code>, <code>owner</code>), hash kata sandi menggunakan algoritma <code>PBKDF2-SHA256</code> (100.000 iterasi dengan salt unik), serta secret 2FA TOTP apabila diaktifkan.</li>
-      <li><strong>Data Inbox &amp; Pesan Masuk:</strong> Alamat inbox sementara yang dibuat, catatan/label singkat, metadata pengirim (<code>From</code>, <code>To</code>, <code>Subject</code>), isi teks/HTML email, file email mentah (<code>.eml</code> untuk pesan &le; 6 MB), dan lampiran (hingga batas ukuran maksimum 15 MB per email).</li>
-      <li><strong>Data Account Matrix (Vault):</strong> Nama layanan, alamat inbox terkait, kredensial akun/catatan yang disimpan pengguna di dalam vault pribadi masing-masing.</li>
-      <li><strong>Data Keamanan &amp; Log Operasional:</strong> Hash token sesi login, hash API key (<code>SHA-256</code>), pencatatan percobaan login gagal (rate-limit &amp; lockout), serta log audit administratif.</li>
+      <li><strong>Data Akun &amp; Autentikasi:</strong> Alamat email pendaftaran, nama tampilan (opsional), peran akun (<code>member</code>, <code>vip</code>, <code>admin</code>, <code>owner</code>), hash kata sandi menggunakan algoritma <code>PBKDF2-SHA256</code> (100.000 iterasi dengan salt unik), secret 2FA TOTP terenkripsi AES-256-GCM (apabila diaktifkan), serta kunci publik WebAuthn / Passkey (ID kredensial, algoritma, sign counter, label perangkat).</li>
+      <li><strong>Data Inbox, Pesan Masuk, &amp; Email Terkirim:</strong> Alamat inbox sementara yang dibuat, profil identitas sintetis opsional (<code>persona_json</code>), catatan/label singkat, metadata pengirim/penerima (<code>From</code>, <code>To</code>, <code>Subject</code>), isi teks/HTML email masuk, file email mentah (<code>.eml</code> untuk pesan &le; 6 MB), lampiran (hingga 15 MB per email), serta log ringkas pengiriman keluar (<code>sent_messages</code>, hingga 4.000 karakter teks).</li>
+      <li><strong>Data Account Matrix &amp; Integrasi Opsional (Vault AES-256-GCM):</strong> Nama layanan, alamat inbox terkait, kredensial akun/catatan pribadi di Account Matrix, URL &amp; secret Webhook, serta Bot Token &amp; Chat ID Telegram yang dikonfigurasi sendiri oleh pengguna (seluruh secret sensitif dienkripsi AES-256-GCM dengan AAD terikat pengguna).</li>
+      <li><strong>Data Keamanan, Tombstone, &amp; Log Operasional:</strong> Hash token sesi login, hash API key (<code>SHA-256</code>), pencatatan alamat inbox yang pernah dibuat (<code>address_tombstones</code> untuk mencegah daur ulang alamat lintas pengguna), counter rate-limit/lockout, serta log audit administratif.</li>
     </ul>
 
     <h2>2. Berapa Lama Data Disimpan (Masa Retensi)</h2>
@@ -95,7 +95,7 @@
       <tbody>
         <tr>
           <td>Inbox &amp; Email Masuk (Role <strong>Member</strong>)</td>
-          <td><strong>7 hari</strong> sejak alamat dibuat atau diperpanjang</td>
+          <td><strong>7 hari</strong> per siklus (maksimum masa hidup alamat <strong>14 hari</strong> sejak dibuat)</td>
         </tr>
         <tr>
           <td>Inbox &amp; Email Masuk (Role <strong>VIP &amp; Admin</strong>)</td>
@@ -106,8 +106,16 @@
           <td><strong>1 jam hingga 365 hari</strong>, atau selama berstatus <em>Disimpan Permanen (Pinned)</em></td>
         </tr>
         <tr>
+          <td>Log Email Keluar (<code>sent_messages</code>) &amp; Ledger Inbox</td>
+          <td>Dihapus otomatis saat alamat inbox dihapus/kedaluwarsa, atau setelah <strong>30 hari</strong> untuk inbox non-permanen</td>
+        </tr>
+        <tr>
+          <td>Pengaturan Bot Telegram, Passkey, &amp; Account Matrix</td>
+          <td>Hingga dihapus sendiri oleh pengguna atau saat akun dihapus</td>
+        </tr>
+        <tr>
           <td>Tiket Login 2FA &amp; Tautan Reset Sandi</td>
-          <td>Tiket 2FA: <strong>5 menit</strong>; Tautan reset: <strong>30 menit</strong> (rekaman antrean dibersihkan setelah <strong>7 hari</strong>)</td>
+          <td>Tiket 2FA: <strong>5 menit</strong>; Tautan reset: <strong>30 menit</strong> (antrean dibersihkan setelah <strong>7 hari</strong>)</td>
         </tr>
         <tr>
           <td>Counter Rate-Limit &amp; Percobaan Login</td>
@@ -117,17 +125,28 @@
           <td>Log Audit Keamanan</td>
           <td><strong>90 hari</strong></td>
         </tr>
+        <tr>
+          <td>Penanda Kepemilikan Alamat (<code>address_tombstones</code>)</td>
+          <td>Permanen (hanya menyimpan pasangan alamat &amp; ID pemilik agar alamat bekas tidak diambil alih akun lain)</td>
+        </tr>
       </tbody>
     </table>
 
     <h2>3. Kapan &amp; Bagaimana Data Dihapus Otomatis</h2>
     <ul>
-      <li><strong>Pembersihan Terjadwal (Cron Otomatis Tiap 10 Menit):</strong> Worker menjalankan tugas terjadwal (<code>*/10 * * * *</code>) setiap 10 menit untuk menghapus secara permanen seluruh email, lampiran di KV/R2, file <code>.eml</code>, webhook, dan alamat inbox yang telah melewati waktu kedaluwarsa (<code>expires_at</code>) dan tidak berstatus disimpan permanen.</li>
-      <li><strong>Penghapusan Manual Seketika:</strong> Pengguna dapat menghapus pesan satuan, mengosongkan seluruh isi inbox, atau menghapus alamat inbox kapan saja. Penghapusan langsung memusnahkan baris di database D1 sekaligus objek file mentah/lampiran di penyimpanan KV/R2.</li>
+      <li><strong>Pembersihan Terjadwal (Cron Otomatis Tiap 10 Menit):</strong> Worker menjalankan tugas terjadwal (<code>*/10 * * * *</code>) setiap 10 menit untuk menghapus secara permanen seluruh email masuk, log email keluar terkait, lampiran di KV/R2, file <code>.eml</code>, webhook, dan alamat inbox yang telah melewati waktu kedaluwarsa (<code>expires_at</code>) dan tidak berstatus disimpan permanen.</li>
+      <li><strong>Penghapusan Manual Seketika:</strong> Pengguna dapat menghapus pesan satuan, mengosongkan seluruh isi inbox, menghapus riwayat terkirim, mencabut konfigurasi Telegram, atau menghapus alamat inbox kapan saja. Penghapusan langsung memusnahkan objek file mentah/lampiran di KV/R2 terlebih dahulu diikuti baris database D1.</li>
     </ul>
 
-    <h2>4. Perlindungan &amp; Privasi Pihak Ketiga</h2>
-    <p>Kami tidak menjual, membagikan, atau menyewakan data email maupun akun kepada pihak ketiga, serta tidak memasang skrip analitik maupun pelacak iklan. Layanan eksternal yang dipakai terbatas pada <strong>Cloudflare Turnstile</strong> (verifikasi anti-bot pada formulir autentikasi) dan <strong>Google Fonts</strong> (pengiriman font antarmuka pada halaman utama).</p>
+    <h2>4. Perlindungan &amp; Layanan Pihak Ketiga</h2>
+    <p>Kami tidak menjual, membagikan, atau menyewakan data email maupun akun kepada pengiklan, serta tidak memasang skrip analitik maupun pelacak iklan. Pemrosesan pihak ketiga hanya terjadi secara terbatas pada:</p>
+    <ul>
+      <li><strong>Cloudflare (Workers, D1, KV, Email Routing, Turnstile, &amp; DNS-over-HTTPS):</strong> Infrastruktur hosting utama, perutean email masuk, verifikasi anti-bot pada halaman login/registrasi, dan validasi keamanan IP tujuan Webhook.</li>
+      <li><strong>Google Fonts:</strong> Pengiriman font antarmuka pada halaman aplikasi utama.</li>
+      <li><strong>Telegram Bot API (<code>api.telegram.org</code> — Opt-In):</strong> Hanya dipanggil apabila pengguna secara sukarela mengaktifkan fitur Notifikasi Bot Telegram; meneruskan alamat tujuan, pengirim, subjek, kode OTP terdeteksi, dan cuplikan singkat pesan ke chat Telegram pengguna.</li>
+      <li><strong>Resend (<code>api.resend.com</code> — Opt-In):</strong> Hanya dipanggil ketika pengguna secara eksplisit mengirim atau membalas email keluar melalui menu <em>Tulis Email</em> / <em>Balas</em>.</li>
+      <li><strong>Endpoint Webhook Pengguna (Opt-In, VIP+):</strong> Hanya dipanggil ke URL publik HTTPS/HTTP yang didaftarkan sendiri oleh pengguna untuk inbox miliknya.</li>
+    </ul>
 
     <h2>5. Kontak</h2>
     <p>Untuk pertanyaan terkait privasi, permintaan penghapusan akun, atau pelaporan penyalahgunaan, hubungi administrator melalui <a href="mailto:abuse@menyurat.me">abuse@menyurat.me</a>.</p>

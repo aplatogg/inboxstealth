@@ -7,7 +7,7 @@ import {
   now, isStaff, rank, TTL_ROLE, TTL_MAX, TTL_MAX_ROLE, TTL_MIN, ttlFor,
   json, randLocal, digits, validLocal, normalizeLocal, ipOf,
   zipStore, csvCell, paramsFor, isReservedLocal, hitRate, audit,
-  listDomains, getDomain, resolveDomain, inboxRow, tombstoneRow, purgeInboxContents,
+  listDomains, getDomain, resolveDomain, inboxRow, tombstoneRow, purgeInboxContents, deleteFilesBatched,
   ensureInbox, inboxRowOrRestoreFromMatrix, canSee, listMessages, getMessage,
   quotaCheck, store, fileGet, fileDel, safeAttachmentMime,
   isVaultConfigured, encryptVaultField, decryptVaultField
@@ -22,7 +22,7 @@ export async function handleEvents(request, env, url, user) {
   let box = null;
   if (!isAll) {
     box = await inboxRowOrRestoreFromMatrix(env, address, user);
-    if (!box) return json({ error: "not_found" }, 404);
+    if (!box || (box.expires_at <= now() && !box.pinned)) return json({ error: "not_found" }, 404);
     if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
   }
 
@@ -371,6 +371,10 @@ export function matchServiceFuzzy(targetSvcRaw, detectedSvcRaw, fromAddr, fromNa
   return tokens.some((tk) => hay.includes(tk));
 }
 
+function isAutoMatrixTag(tag) {
+  return tag === "#Auto" || tag === "#Inbox" || /^#Alt-\d+$/i.test(String(tag || ""));
+}
+
 export async function ensureMatrixForInbox(env, userId, address, note = null, nowMs = now()) {
   if (!userId || !address) return;
   try {
@@ -421,7 +425,7 @@ export async function autoRegisterMatrixFromEmail(env, userId, inboxAddr, fromAd
     return;
   }
 
-  const placeholder = rows.find((r) => r.status !== "archived" && isAutoDetectPlaceholder(r.service));
+  const placeholder = rows.find((r) => r.status !== "archived" && isAutoMatrixTag(r.tag) && isAutoDetectPlaceholder(r.service));
   if (placeholder) {
     const nextStatus = detStatus === "burned" ? "burned" : (detStatus === "cooldown" && placeholder.status === "active" ? "cooldown" : placeholder.status);
     await env.DB.batch([
@@ -514,11 +518,12 @@ export async function syncMatrixFromInboxes(env, userId, nowMs = now()) {
     svcTotals.set(k, (svcTotals.get(k) || 0) + 1);
   }
 
+  let totalAutoCount = existingList.filter((r) => r.tag === "#Auto" || /^#Alt-\d+$/i.test(String(r.tag || ""))).length;
   let added = 0;
   for (const [key, g] of groups.entries()) {
     if (existingSet.has(key)) continue;
     const addrRows = byAddr.get(g.address) || [];
-    const placeholder = addrRows.find((r) => r.status !== "archived" && isAutoDetectPlaceholder(r.service));
+    const placeholder = addrRows.find((r) => r.status !== "archived" && isAutoMatrixTag(r.tag) && isAutoDetectPlaceholder(r.service));
     if (placeholder) {
       placeholder.service = g.service;
       existingSet.add(key);
@@ -528,10 +533,14 @@ export async function syncMatrixFromInboxes(env, userId, nowMs = now()) {
     }
     const fuzzyMatch = addrRows.find((r) => matchServiceFuzzy(r.service, g.service, "", "", g.subjects.join(" ")));
     if (fuzzyMatch) continue;
-    const activeManual = addrRows.filter((r) => r.status !== "archived" && r.tag !== "#Auto");
+    const activeManual = addrRows.filter((r) => r.status !== "archived" && !isAutoMatrixTag(r.tag));
     if (activeManual.length === 1 && addrRows.length === 1) continue;
 
+    const addrAutoCount = addrRows.filter((r) => r.tag === "#Auto" || /^#Alt-\d+$/i.test(String(r.tag || ""))).length;
+    if (addrAutoCount >= 5 || totalAutoCount >= 25) continue;
+
     existingSet.add(key);
+    totalAutoCount++;
     const svcKey = g.service.toLowerCase();
     const nextIdx = (svcCounts.get(svcKey) || 0) + 1;
     svcCounts.set(svcKey, nextIdx);
@@ -868,6 +877,12 @@ async function handleMatrixApi(request, env, url, user, p, method) {
     const matrixPersona = b._matchedPersona || generatePersona(b.region || "random");
     const memberCap = user.role === "member" ? TTL_ROLE.member * 2 : null;
     const ensured = await ensureInbox(env, fullAddress, domainName, user.id, ttlFor(user, null), boxNote, JSON.stringify(matrixPersona), memberCap);
+    if (ensured.expired_cap) {
+      return json({ error: "extend_limit_reached", note: "Batas masa aktif maksimum 14 hari alamat ini untuk Member telah tercapai." }, 403);
+    }
+    if (ensured.quota_exceeded) {
+      return json({ error: "inbox_quota_reached", scope: "domain", domain: domainName, max: 10 }, 429);
+    }
     if (ensured.conflict) {
       return json({ error: "address_taken", note: "Alamat inbox sudah dipakai pengguna lain." }, 409);
     }
@@ -966,7 +981,13 @@ async function handleMatrixApi(request, env, url, user, p, method) {
       }
       const b = await request.json().catch(() => ({}));
       const service = b.service !== undefined ? (String(b.service || "").trim().slice(0, 60) || row.service) : row.service;
-      const tag     = b.tag !== undefined ? (String(b.tag || "").trim().slice(0, 40) || null) : row.tag;
+      const hasManualSecretEdit =
+        b.password !== undefined || b.totp_secret !== undefined ||
+        b.api_key !== undefined || b.recovery_codes !== undefined ||
+        b.username !== undefined || b.opsec_note !== undefined;
+      const tag = b.tag !== undefined
+        ? (String(b.tag || "").trim().slice(0, 40) || null)
+        : (hasManualSecretEdit && isAutoMatrixTag(row.tag) ? null : row.tag);
       const username = b.username !== undefined ? (String(b.username || "").trim().slice(0, 80) || null) : row.username;
       const password = b.password !== undefined
         ? (b.password === "__GENERATE__" ? generateStrongPassword(18) : (String(b.password || "").trim().slice(0, 200) || null))
@@ -1047,7 +1068,7 @@ async function handleMatrixApi(request, env, url, user, p, method) {
         if (box && box.user_id === user.id) {
           await purgeInboxContents(env, row.address);
           await env.DB.batch([
-            env.DB.prepare(`INSERT OR IGNORE INTO address_tombstones (address, user_id, created_at) VALUES (?1, ?2, ?3)`).bind(row.address, user.id, t),
+            env.DB.prepare(`INSERT OR IGNORE INTO address_tombstones (address, user_id, created_at) VALUES (?1, ?2, ?3)`).bind(row.address, user.id, box.created_at || t),
             env.DB.prepare(`DELETE FROM inboxes WHERE address = ?1`).bind(row.address),
           ]);
         }
@@ -1126,10 +1147,12 @@ export async function handleInboxRoutes(request, env, url, user) {
     const region = qp.get("region") || "random";
     let info = null;
     let persona = null;
+    const memberCapNew = user.role === "member" ? TTL_ROLE.member * 2 : null;
     for (let attempt = 0; attempt < 6; attempt++) {
       persona = generatePersona(region);
       const address = `${localPartFromPersona(persona)}@${r.domain}`;
-      const res = await ensureInbox(env, address, r.domain, user.id, ttl, note, JSON.stringify(persona));
+      const res = await ensureInbox(env, address, r.domain, user.id, ttl, note, JSON.stringify(persona), memberCapNew);
+      if (res.quota_exceeded) return json({ error: "inbox_quota_reached", scope: "domain", domain: r.domain, max: 10 }, 429);
       if (!res.conflict) { info = res; break; }
     }
     if (!info) return json({ error: "address_collision_retry" }, 409);
@@ -1164,6 +1187,12 @@ export async function handleInboxRoutes(request, env, url, user) {
     const persona = generatePersona(region);
     const memberCap = user.role === "member" ? TTL_ROLE.member * 2 : null;
     const info = await ensureInbox(env, address, r.domain, user.id, ttlFor(user, qp.get("ttl")), note, JSON.stringify(persona), memberCap);
+    if (info.expired_cap) {
+      return json({ error: "extend_limit_reached", note: "Batas masa aktif maksimum 14 hari alamat ini untuk Member telah tercapai." }, 403);
+    }
+    if (info.quota_exceeded) {
+      return json({ error: "inbox_quota_reached", scope: "domain", domain: r.domain, max: 10 }, 429);
+    }
     if (info.conflict) {
       return json({ error: "address_taken", note: "Alamat ini sedang digunakan oleh pengguna lain." }, 409);
     }
@@ -1279,13 +1308,13 @@ export async function handleInboxRoutes(request, env, url, user) {
     if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
     const { results: msgs } = await env.DB.prepare(`SELECT raw_key FROM messages WHERE inbox = ?1`).bind(address).all();
     const { results: atts } = await env.DB.prepare(`SELECT r2_key FROM attachments WHERE inbox = ?1`).bind(address).all();
+    const kvKeys = [...(msgs || []).map((m) => m.raw_key), ...(atts || []).map((a) => a.r2_key)].filter(Boolean);
+    if (kvKeys.length) await deleteFilesBatched(env, kvKeys);
     await env.DB.batch([
       env.DB.prepare(`DELETE FROM attachments WHERE inbox = ?1`).bind(address),
       env.DB.prepare(`DELETE FROM messages WHERE inbox = ?1`).bind(address),
       env.DB.prepare(`DELETE FROM inbox_log WHERE inbox = ?1`).bind(address),
     ]);
-    const kvKeys = [...(msgs || []).map((m) => m.raw_key), ...(atts || []).map((a) => a.r2_key)].filter(Boolean).slice(0, 25);
-    if (kvKeys.length) await Promise.allSettled(kvKeys.map((k) => fileDel(env, k)));
     await audit(env, user, "inbox.clear", address, { deleted: (msgs || []).length }, request);
     return json({ ok: true, address, deleted: (msgs || []).length });
   }
@@ -1374,7 +1403,7 @@ export async function handleInboxRoutes(request, env, url, user) {
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const address = decodeURIComponent(mInboxPersona[1]).toLowerCase();
     const box = await inboxRowOrRestoreFromMatrix(env, address, user);
-    if (!box) return json({ error: "not_found" }, 404);
+    if (!box || (box.expires_at <= now() && !box.pinned)) return json({ error: "not_found" }, 404);
     if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
     let body = {};
     try { body = await request.json(); } catch {}
@@ -1387,8 +1416,11 @@ export async function handleInboxRoutes(request, env, url, user) {
   if (mInbox && method === "GET") {
     const address = decodeURIComponent(mInbox[1]).toLowerCase();
     const box = await inboxRowOrRestoreFromMatrix(env, address, user);
-    if (!box) return json({ error: "not_found" }, 404);
+    if (!box || (box.expires_at <= now() && !box.pinned)) return json({ error: "not_found" }, 404);
     if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
+    if (box.user_id && box.user_id !== user.id) {
+      await audit(env, user, "inbox.peek", address, { owner: box.user_id }, request);
+    }
     let persona = parsePersonaJson(box.persona_json);
     if (!persona) {
       persona = generatePersona("random");
@@ -1417,13 +1449,13 @@ export async function handleInboxRoutes(request, env, url, user) {
     if (box.user_id) {
       await env.DB.prepare(
         `INSERT OR IGNORE INTO address_tombstones (address, user_id, created_at) VALUES (?1, ?2, ?3)`
-      ).bind(address, box.user_id, now()).run();
+      ).bind(address, box.user_id, box.created_at || now()).run();
     }
     await env.DB.prepare(`DELETE FROM inboxes WHERE address = ?1`).bind(address).run();
     try {
       await env.DB.prepare(
         `UPDATE matrix_accounts SET status = 'archived', updated_at = ?2
-          WHERE address = ?1 AND (tag = '#Auto' OR tag = '#Inbox')
+          WHERE address = ?1 AND (tag = '#Auto' OR tag = '#Inbox' OR tag LIKE '#Alt-%')
             AND totp_secret IS NULL AND api_key IS NULL AND recovery_codes IS NULL`
       ).bind(address, now()).run();
     } catch {}
@@ -1459,13 +1491,13 @@ export async function handleInboxRoutes(request, env, url, user) {
     if (hasNote) {
       const cleanNote = String(body.note || "").trim().slice(0, 120) || null;
       await env.DB.prepare(`UPDATE inboxes SET note = ?2 WHERE address = ?1`).bind(address, cleanNote).run();
-      if (cleanNote && box.user_id) {
+      if (cleanNote && box.user_id && box.user_id === user.id) {
         try {
           const { results: mxRows } = await env.DB.prepare(
-            `SELECT id, service FROM matrix_accounts WHERE user_id = ?1 AND address = ?2 AND status != 'archived'`
+            `SELECT id, service, tag FROM matrix_accounts WHERE user_id = ?1 AND address = ?2 AND status != 'archived'`
           ).bind(box.user_id, address).all();
-          const list = mxRows || [];
-          const targetRow = list.find((r) => isAutoDetectPlaceholder(r.service)) || (list.length === 1 ? list[0] : null);
+          const autoList = (mxRows || []).filter((r) => isAutoMatrixTag(r.tag));
+          const targetRow = autoList.find((r) => isAutoDetectPlaceholder(r.service)) || (autoList.length === 1 && (mxRows || []).length === 1 ? autoList[0] : null);
           if (targetRow) {
             await env.DB.prepare(`UPDATE matrix_accounts SET service = ?2, updated_at = ?3 WHERE id = ?1`)
               .bind(targetRow.id, cleanNote.slice(0, 60), now()).run();
@@ -1487,7 +1519,7 @@ export async function handleInboxRoutes(request, env, url, user) {
       let newExp = Math.max(Number(box.expires_at) || 0, t + ttl * 1000);
       if (role === "member") {
         const maxExp = Number(box.created_at) + TTL_ROLE.member * 2 * 1000;
-        if (Number(box.expires_at) >= maxExp) {
+        if (Number(box.expires_at) >= maxExp || maxExp <= t) {
           return json({ error: "extend_limit_reached", max_expires_at: maxExp }, 403);
         }
         newExp = Math.min(newExp, maxExp);
@@ -1518,14 +1550,19 @@ export async function handleInboxRoutes(request, env, url, user) {
   if (mMsg) {
     const address = decodeURIComponent(mMsg[1]).toLowerCase();
     const id = decodeURIComponent(mMsg[2]);
-    const box = await inboxRowOrRestoreFromMatrix(env, address, user);
+    const box = method === "DELETE"
+      ? await inboxRow(env, address)
+      : await inboxRowOrRestoreFromMatrix(env, address, user);
     if (!box) return json({ error: "not_found" }, 404);
     if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
 
     if (method === "GET") {
       const msg = await getMessage(env, address, id);
       if (!msg) return json({ error: "message_not_found" }, 404);
-      if (!msg.read_at) {
+      const isOwnerOfBox = !box.user_id || box.user_id === user.id;
+      if (!isOwnerOfBox) {
+        await audit(env, user, "message.peek", `${address}/${id}`, { owner: box.user_id }, request);
+      } else if (!msg.read_at) {
         const t = now();
         await env.DB.prepare(`UPDATE messages SET read_at = ?3 WHERE inbox = ?1 AND id = ?2 AND read_at IS NULL`).bind(address, id, t).run();
         msg.read_at = t;
@@ -1539,8 +1576,8 @@ export async function handleInboxRoutes(request, env, url, user) {
     if (method === "DELETE") {
       const msgRow = await env.DB.prepare(`SELECT raw_key FROM messages WHERE id = ?1 AND inbox = ?2`).bind(id, address).first();
       const { results: attRows } = await env.DB.prepare(`SELECT r2_key FROM attachments WHERE message_id = ?1 AND inbox = ?2`).bind(id, address).all();
-      if (msgRow && msgRow.raw_key) await fileDel(env, msgRow.raw_key);
-      for (const a of attRows || []) if (a.r2_key) await fileDel(env, a.r2_key);
+      const kvKeys = [msgRow?.raw_key, ...(attRows || []).map((a) => a.r2_key)].filter(Boolean);
+      if (kvKeys.length) await deleteFilesBatched(env, kvKeys);
       await env.DB.batch([
         env.DB.prepare(`DELETE FROM messages WHERE id = ?1 AND inbox = ?2`).bind(id, address),
         env.DB.prepare(`DELETE FROM attachments WHERE message_id = ?1 AND inbox = ?2`).bind(id, address),

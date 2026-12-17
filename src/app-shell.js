@@ -80,8 +80,14 @@ export const APP_SHELL_HTML = `
       </svg>
       <input id="searchInput" type="search" placeholder="Cari pengirim atau subjek" aria-label="Cari pesan">
     </div>
-    <button class="btn btn-primary" id="composeOpenBtn" type="button">Tulis Email</button>
-    <button class="btn btn-quiet" id="refreshBtn">Muat ulang</button>
+    <button class="btn btn-primary" id="composeOpenBtn" type="button" aria-label="Tulis Email">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M11.8 2.2a1.5 1.5 0 0 1 2.1 2.1L5.6 12.6l-3 .7.7-3 8.5-8.1Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>
+      <span class="btn-lbl">Tulis<span class="btn-lbl-extra"> Email</span></span>
+    </button>
+    <button class="btn btn-quiet" id="refreshBtn" type="button" title="Muat ulang" aria-label="Muat ulang">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13.2 8a5.2 5.2 0 1 1-1.4-3.6M13.2 2.6v2.6h-2.6" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span class="btn-lbl">Muat ulang</span>
+    </button>
     <button class="btn btn-quiet theme-icon-btn" id="quickThemeBtn" type="button" title="Ganti tema terang / gelap" aria-label="Ganti tema">
       <svg class="ic-sun" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
       <svg class="ic-moon" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13 9.7A5.3 5.3 0 0 1 6.3 3a5.3 5.3 0 1 0 6.7 6.7Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
@@ -360,7 +366,7 @@ export const APP_SHELL_HTML = `
           <select id="cuRole" aria-label="Role"></select>
           <button class="btn btn-primary" id="cuBtn">Buat akun</button>
         </div>
-        <span class="hint" style="display:block;margin-top:10px">Akun langsung aktif tanpa approval. Hanya owner yang bisa membuat admin.</span>
+        <span class="hint" style="display:block;margin-top:10px">Akun langsung aktif tanpa approval. Hanya owner yang bisa membuat akun VIP atau admin.</span>
         <div class="auth-msg" id="cuMsg" hidden></div>
       </div>
     </section>
@@ -570,7 +576,7 @@ export const APP_SHELL_HTML = `
         <p class="hint">Teruskan email masuk &amp; kode OTP langsung ke chat atau grup Telegram Anda (Bot Token dienkripsi di Vault).</p>
         <div class="row-input" style="margin-top:12px">
           <input id="tgBotToken" type="password" placeholder="Bot Token (mis. 123456789:AA...)" autocomplete="off" aria-label="Telegram Bot Token">
-          <input id="tgChatId" placeholder="Chat ID (mis. 123456789 atau -100...)" autocomplete="off" aria-label="Telegram Chat ID" style="flex:0 1 240px">
+          <input id="tgChatId" placeholder="Chat ID (mis. 123456789 atau -100...)" autocomplete="off" aria-label="Telegram Chat ID">
         </div>
         <div class="row-input" style="margin-top:10px;flex-wrap:wrap">
           <label class="switch" for="tgEnabled" style="height:36px"><input type="checkbox" id="tgEnabled" checked> Aktif</label>
@@ -711,7 +717,7 @@ export const APP_SHELL_HTML = `
 </dialog>
 
 <dialog class="dlg" id="composeDlg">
-  <form method="dialog" id="composeForm">
+  <form id="composeForm">
     <h2>Tulis Email Keluar</h2>
     <p class="sub">Kirim atau balas email menggunakan alamat aktif Anda via Resend.</p>
     <div class="field">
@@ -728,12 +734,30 @@ export const APP_SHELL_HTML = `
     </div>
     <div class="field">
       <label for="cmpBody">Pesan</label>
-      <textarea id="cmpBody" rows="6" placeholder="Tulis pesan Anda…" style="width:100%;padding:10px;border:1px solid var(--control);border-radius:var(--radius-control);background:var(--surface);color:var(--text);font:inherit;resize:vertical" required></textarea>
+      <textarea id="cmpBody" rows="6" placeholder="Tulis pesan Anda…" required></textarea>
     </div>
     <div class="auth-msg" id="cmpMsg" hidden></div>
     <div class="row-actions">
       <button type="button" class="btn" id="cmpCancel">Batal</button>
       <button type="submit" class="btn btn-primary" id="cmpSend">Kirim Email</button>
+    </div>
+    <details id="cmpSentWrap" style="margin-top:14px">
+      <summary class="hint" style="cursor:pointer;user-select:none">Riwayat terkirim (<span id="cmpSentCount">0</span>)</summary>
+      <div class="dtable" id="cmpSentList" style="margin-top:8px;max-height:160px;overflow-y:auto"></div>
+    </details>
+  </form>
+</dialog>
+
+<dialog class="dlg" id="uiPromptDlg">
+  <form id="uiPromptForm">
+    <h2 id="uiPromptTitle">Konfirmasi</h2>
+    <p class="sub" id="uiPromptText"></p>
+    <div class="field">
+      <input id="uiPromptInput" type="text" autocomplete="off">
+    </div>
+    <div class="row-actions">
+      <button type="button" class="btn" id="uiPromptCancel">Batal</button>
+      <button type="submit" class="btn btn-primary" id="uiPromptOk">OK</button>
     </div>
   </form>
 </dialog>

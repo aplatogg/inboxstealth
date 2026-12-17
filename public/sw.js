@@ -1,6 +1,6 @@
 /* menyurat service worker - cache aset statis, jaringan utama untuk HTML/API */
-const CACHE = "menyurat-v44";
-const ASSETS = ["/icon.svg", "/icon-192.png", "/manifest.webmanifest", "/qrcode.js", "/app.js"];
+const CACHE = "menyurat-v45";
+const ASSETS = ["/favicon.ico", "/icon.svg", "/icon-maskable.svg", "/icon-192.png", "/icon-512.png", "/manifest.webmanifest", "/qrcode.js", "/app.js"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).catch(() => {}));
@@ -32,11 +32,11 @@ self.addEventListener("fetch", (e) => {
 
   if (url.pathname === "/app.js") {
     e.respondWith(
-      fetch(req)
+      fetch(req, { cache: "no-cache" })
         .then((res) => {
           if (res && res.ok) {
             const copy = res.clone();
-            caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => {});
+            e.waitUntil(caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => {}));
           }
           return res;
         })
@@ -54,12 +54,16 @@ self.addEventListener("fetch", (e) => {
           const cc = (res && res.headers.get("cache-control")) || "";
           if (res && res.ok && !cc.includes("no-store")) {
             const copy = res.clone();
-            caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => {});
+            return caches.open(CACHE).then((c) => c.put(req, copy)).then(() => res, () => res);
           }
           return res;
         })
         .catch(() => hit || new Response("Offline", { status: 503, headers: { "Content-Type": "text/plain" } }));
-      return hit || net;
+      if (hit) {
+        e.waitUntil(net);
+        return hit;
+      }
+      return net;
     })
   );
 });

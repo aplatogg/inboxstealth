@@ -25,8 +25,58 @@ const state = {
 function api(path, opts){
   return fetch(path, Object.assign({ credentials: "same-origin" }, opts)).then(async (r) => {
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) { const e = new Error(j.error || ("HTTP " + r.status)); e.code = j.error; e.status = r.status; throw e; }
+    if (!r.ok) {
+      const e = new Error(j.error || ("HTTP " + r.status));
+      e.code = j.error;
+      e.note = j.note || "";
+      e.retry_after = j.retry_after || 0;
+      e.status = r.status;
+      throw e;
+    }
     return j;
+  });
+}
+
+function uiPrompt(message, opts = {}){
+  return new Promise((resolve) => {
+    let dlg = $("uiPromptDlg");
+    if (!dlg) {
+      dlg = document.createElement("dialog");
+      dlg.className = "dlg";
+      dlg.id = "uiPromptDlg";
+      dlg.innerHTML = `<form id="uiPromptForm"><h2 id="uiPromptTitle"></h2><p class="sub" id="uiPromptText"></p><div class="field"><input id="uiPromptInput" type="text" autocomplete="off"></div><div class="row-actions"><button type="button" class="btn" id="uiPromptCancel">Batal</button><button type="submit" class="btn btn-primary" id="uiPromptOk">OK</button></div></form>`;
+      document.body.appendChild(dlg);
+    }
+    const titleEl = $("uiPromptTitle"), textEl = $("uiPromptText"), inp = $("uiPromptInput"), okBtn = $("uiPromptOk"), cancelBtn = $("uiPromptCancel"), form = $("uiPromptForm");
+    if (titleEl) titleEl.textContent = opts.title || "Konfirmasi";
+    if (textEl) textEl.textContent = message || "";
+    if (okBtn) okBtn.textContent = opts.okText || "OK";
+    if (inp) {
+      inp.type = opts.type || "text";
+      inp.placeholder = opts.placeholder || "";
+      inp.value = opts.defaultValue || "";
+    }
+    let settled = false;
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      form.removeEventListener("submit", onSubmit);
+      cancelBtn.removeEventListener("click", onCancel);
+      dlg.removeEventListener("close", onClose);
+      dlg.removeEventListener("cancel", onCancel);
+      if (inp) inp.value = "";
+      if (dlg.open) { try { dlg.close(); } catch {} }
+      resolve(val);
+    };
+    const onSubmit = (ev) => { ev.preventDefault(); finish(inp ? inp.value : ""); };
+    const onCancel = (ev) => { if (ev) ev.preventDefault(); finish(null); };
+    const onClose = () => finish(null);
+    form.addEventListener("submit", onSubmit);
+    cancelBtn.addEventListener("click", onCancel);
+    dlg.addEventListener("close", onClose);
+    dlg.addEventListener("cancel", onCancel);
+    if (!dlg.open) dlg.showModal();
+    setTimeout(() => { if (inp) inp.focus(); }, 20);
   });
 }
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -244,12 +294,6 @@ $("loginForm").addEventListener("submit", async (e) => {
       setTimeout(() => { if ($("otpCode")) $("otpCode").focus(); }, 30);
       return;
     }
-    if (j.otp_required){
-      state.pendingTicket = j.ticket;
-      authTab("otp");
-      setTimeout(() => { if ($("otpCode")) $("otpCode").focus(); }, 30);
-      return;
-    }
     state.me = j.user;
     await enterApp();
     if (j.new_device) toast("Login dari perangkat/IP baru terdeteksi. Cek Sesi aktif di Pengaturan akun.");
@@ -261,7 +305,8 @@ $("loginForm").addEventListener("submit", async (e) => {
       account_suspended: "Akun ditangguhkan.",
       captcha_required: "Verifikasi keamanan belum selesai. Tunggu widget Turnstile selesai, lalu tekan Masuk lagi.",
       captcha_failed: "Verifikasi keamanan gagal. Muat ulang halaman lalu coba lagi.",
-      too_many_requests: "Terlalu banyak percobaan. Coba lagi beberapa menit."
+      too_many_requests: "Terlalu banyak percobaan. Coba lagi beberapa menit.",
+      too_many_attempts: "Terlalu banyak percobaan gagal. Akun dikunci sementara, coba lagi beberapa menit."
     };
     showMsg(msg, map[err.code] || ("Gagal masuk: " + err.message), "err");
     if (err.code === "captcha_required" || err.code === "captcha_failed") tsReset("login");
@@ -1388,7 +1433,11 @@ async function loadUsers(){
     state.users = j.users || [];
     state.pending = (j.counts && j.counts.pending) || 0;
     $("navPending").textContent = String(state.pending);
-    try { const rr = await api("/api/admin/resets"); state.resetRequests = rr.requests || []; } catch { state.resetRequests = []; }
+    if (state.me && state.me.role === "owner") {
+      try { const rr = await api("/api/admin/resets"); state.resetRequests = rr.requests || []; } catch { state.resetRequests = []; }
+    } else {
+      state.resetRequests = [];
+    }
     fillRoleOptions();
     renderUsers(); renderResetQueue();
     if (state.view === "users") renderTitle();
@@ -1424,7 +1473,8 @@ async function createUser(){
       email_taken: "Email sudah terdaftar.",
       invalid_email: "Format email tidak valid.",
       password_too_short: "Kata sandi minimal 8 karakter.",
-      owner_required_for_admin: "Hanya owner yang bisa membuat admin."
+      owner_required_for_role: "Hanya owner yang bisa membuat akun VIP atau admin.",
+      owner_required_for_admin: "Hanya owner yang bisa membuat akun VIP atau admin."
     };
     showMsg(msg, map[e.code] || ("Gagal membuat akun: " + e.message), "err");
   } finally { btn.disabled = false; }
@@ -1463,8 +1513,8 @@ function renderUsers(){
     if (u.status !== "approved") items.push(`<button class="menu-item" data-act="approve" data-id="${escAttr(u.id)}">Setujui</button>`);
     if (u.status === "approved") items.push(`<button class="menu-item" data-act="suspend" data-id="${escAttr(u.id)}">Tangguhkan</button>`);
     if (u.status !== "rejected") items.push(`<button class="menu-item" data-act="reject" data-id="${escAttr(u.id)}">Tolak</button>`);
-    items.push(`<button class="menu-item" data-reset="${escAttr(u.id)}">Tautan reset</button>`);
     if (isOwner) {
+      items.push(`<button class="menu-item" data-reset="${escAttr(u.id)}">Tautan reset</button>`);
       if (u.role !== "vip") items.push(`<button class="menu-item" data-act="vip" data-id="${escAttr(u.id)}">Jadikan VIP</button>`);
       if (u.role !== "admin") items.push(`<button class="menu-item" data-act="promote" data-id="${escAttr(u.id)}">Jadikan admin</button>`);
       if (u.role !== "member") items.push(`<button class="menu-item" data-act="demote" data-id="${escAttr(u.id)}">Jadikan member</button>`);
@@ -2733,16 +2783,33 @@ async function createKey(){
 
 async function changePassword(){
   const msg = $("pwMsg"); msg.hidden = true;
+  const need2fa = Boolean((state.totp && state.totp.enabled) || (state.me && state.me.totp));
+  let code = "";
+  if (need2fa) {
+    code = await uiPrompt("Masukkan kode 2FA (6 digit TOTP atau kode cadangan) untuk mengganti kata sandi:", { title: "Verifikasi 2FA", placeholder: "123456", okText: "Verifikasi" }) || "";
+    if (!code.trim()) return;
+  }
+  const btn = $("pwBtn"); if (btn) btn.disabled = true;
   try {
     await api("/api/auth/password", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ current: $("pwCurrent").value, next: $("pwNext").value })
+      body: JSON.stringify({ current: $("pwCurrent").value, next: $("pwNext").value, code: code.trim() || undefined })
     });
     showMsg(msg, "Kata sandi diperbarui.", "ok");
     $("pwCurrent").value = ""; $("pwNext").value = "";
+    loadPasskeys();
+    loadSessions();
   } catch (e){
-    const map = { invalid_credentials: "Sandi sekarang salah.", password_too_short: "Sandi baru minimal 8 karakter." };
-    showMsg(msg, map[e.code] || ("Gagal: " + e.message), "err");
+    const map = {
+      invalid_credentials: "Sandi sekarang salah.",
+      password_too_short: "Sandi baru minimal 8 karakter.",
+      totp_required: "Kode 2FA diperlukan.",
+      invalid_totp: "Kode 2FA tidak valid.",
+      totp_replayed: "Kode 2FA baru saja dipakai. Tunggu kode 30 detik berikutnya."
+    };
+    showMsg(msg, e.note || map[e.code] || ("Gagal: " + e.message), "err");
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -2876,7 +2943,8 @@ async function registerPasskey(){
   const password = await uiPrompt("Konfirmasi kata sandi saat ini untuk menambah Passkey:", { title: "Tambah Passkey", placeholder: "Kata sandi saat ini", type: "password", okText: "Lanjut" });
   if (!password) return;
   let code = "";
-  if (state.me && state.me.totp) {
+  const has2fa = Boolean((state.totp && state.totp.enabled) || (state.me && state.me.totp));
+  if (has2fa) {
     code = await uiPrompt("Masukkan kode 2FA (6 digit TOTP atau kode cadangan):", { title: "Verifikasi 2FA", placeholder: "123456", okText: "Verifikasi" }) || "";
     if (!code.trim()) return;
   }
@@ -3337,6 +3405,7 @@ function nsInit(){
 async function loadTOTP(){
   try { state.totp = await api("/api/auth/2fa"); }
   catch { state.totp = { enabled: false, recovery_left: 0 }; }
+  if (state.me) state.me.totp = Boolean(state.totp && state.totp.enabled);
   renderTOTP();
 }
 
@@ -3725,9 +3794,18 @@ function bindAppShellEvents(){
     if ($("allMsgList")) $("allMsgList").innerHTML = "";
     if ($("banner")) { $("banner").innerHTML = ""; $("banner").hidden = true; }
     if ($("totpQrImg")) $("totpQrImg").removeAttribute("src");
-    for (const id of ["mxePass", "mxeTotp", "mxeApiKey", "mxeRecovery"]) {
+    for (const id of ["mxePass", "mxeTotp", "mxeApiKey", "mxeRecovery", "tgBotToken", "tgChatId", "cmpTo", "cmpSubject", "cmpBody"]) {
       if ($(id)) $(id).value = "";
     }
+    if ($("tgBotToken")) $("tgBotToken").placeholder = "Bot Token (mis. 123456789:AA...)";
+    if ($("tgEnabled")) $("tgEnabled").checked = true;
+    if ($("tgOtpOnly")) $("tgOtpOnly").checked = false;
+    if ($("tgSkipSpam")) $("tgSkipSpam").checked = true;
+    if ($("tgMsg")) { $("tgMsg").textContent = ""; $("tgMsg").hidden = true; }
+    if ($("cmpFrom")) $("cmpFrom").innerHTML = "";
+    if ($("cmpMsg")) { $("cmpMsg").textContent = ""; $("cmpMsg").hidden = true; }
+    if ($("cmpSentList")) $("cmpSentList").innerHTML = "";
+    if ($("cmpSentCount")) $("cmpSentCount").textContent = "0";
     document.querySelectorAll("dialog[open]").forEach((d) => { try { d.close(); } catch {} });
     closeAcct();
     if ($("keyMsg")) { $("keyMsg").textContent = ""; $("keyMsg").hidden = true; }
@@ -4051,6 +4129,18 @@ function bindAppShellEvents(){
   on("uAll", "click", () => { state.userFilter = "all"; userTab("uAll","uPending","uApproved"); renderUsers(); });
   on("uPending", "click", () => { state.userFilter = "pending"; userTab("uPending","uAll","uApproved"); renderUsers(); });
   on("uApproved", "click", () => { state.userFilter = "approved"; userTab("uApproved","uAll","uPending"); renderUsers(); });
+  on("tgSaveBtn", "click", () => saveTelegramSettings());
+  on("tgTestBtn", "click", testTelegramSettings);
+  on("tgDelBtn", "click", deleteTelegramSettings);
+  on("composeOpenBtn", "click", () => openComposeModal());
+  on("cmpCancel", "click", () => $("composeDlg")?.close());
+  on("composeForm", "submit", sendOutboundEmail);
+  on("cmpBody", "keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      e.preventDefault();
+      sendOutboundEmail(e);
+    }
+  });
 }
 
 on("mobileLoginJump", "click", (e) => {
@@ -4611,10 +4701,26 @@ async function loadTelegramSettings(){
   } catch {}
 }
 
-async function saveTelegramSettings(){
-  const msg = $("tgMsg"), btn = $("tgSaveBtn");
-  if (msg) msg.hidden = true;
-  if (btn) btn.disabled = true;
+function setTgBusy(busy){
+  for (const id of ["tgSaveBtn", "tgTestBtn", "tgDelBtn"]) {
+    if ($(id)) $(id).disabled = Boolean(busy);
+  }
+}
+
+const OUTBOUND_ERR_MAP = {
+  telegram_not_configured: "Simpan Bot Token dan Chat ID terlebih dahulu.",
+  telegram_failed: "Gagal mengirim pesan ke Bot Telegram.",
+  resend_unconfigured: "Pengiriman keluar belum diaktifkan (RESEND_API_KEY belum diset).",
+  resend_failed: "Gagal mengirim email keluar.",
+  from_not_owned: "Alamat pengirim harus milik Anda dan masih aktif.",
+  too_many_requests: "Terlalu banyak permintaan. Coba lagi beberapa saat.",
+  session_required: "Aksi ini memerlukan sesi login browser."
+};
+
+async function saveTelegramSettings(opts = {}){
+  const msg = $("tgMsg");
+  if (msg && !opts.silent) msg.hidden = true;
+  setTgBusy(true);
   try {
     await api("/api/telegram", {
       method: "PUT",
@@ -4628,33 +4734,40 @@ async function saveTelegramSettings(){
       }),
     });
     if ($("tgBotToken")) $("tgBotToken").value = "";
-    toast("Pengaturan Telegram disimpan");
+    if (!opts.silent) toast("Pengaturan Telegram disimpan");
     await loadTelegramSettings();
+    return true;
   } catch (e) {
-    if (msg) showMsg(msg, e.message || "Gagal menyimpan pengaturan Telegram.", "err");
+    if (msg) showMsg(msg, e.note || OUTBOUND_ERR_MAP[e.code] || e.message || "Gagal menyimpan pengaturan Telegram.", "err");
+    return false;
   } finally {
-    if (btn) btn.disabled = false;
+    setTgBusy(false);
   }
 }
 
 async function testTelegramSettings(){
-  const msg = $("tgMsg"), btn = $("tgTestBtn");
+  const msg = $("tgMsg");
   if (msg) msg.hidden = true;
-  if (btn) btn.disabled = true;
+  if (($("tgBotToken")?.value || "").trim()) {
+    const saved = await saveTelegramSettings({ silent: true });
+    if (!saved) return;
+  }
+  setTgBusy(true);
   try {
     await api("/api/telegram/test", { method: "POST" });
     if (msg) showMsg(msg, "Pesan tes berhasil dikirim ke Telegram!", "ok");
   } catch (e) {
-    if (msg) showMsg(msg, e.message || "Gagal mengirim tes Telegram.", "err");
+    if (msg) showMsg(msg, e.note || OUTBOUND_ERR_MAP[e.code] || e.message || "Gagal mengirim tes Telegram.", "err");
   } finally {
-    if (btn) btn.disabled = false;
+    setTgBusy(false);
   }
 }
 
 async function deleteTelegramSettings(){
-  const msg = $("tgMsg"), btn = $("tgDelBtn");
+  if (!confirm("Hapus konfigurasi Bot Telegram dari akun Anda?")) return;
+  const msg = $("tgMsg");
   if (msg) msg.hidden = true;
-  if (btn) btn.disabled = true;
+  setTgBusy(true);
   try {
     await api("/api/telegram", { method: "DELETE" });
     if ($("tgBotToken")) $("tgBotToken").value = "";
@@ -4662,36 +4775,70 @@ async function deleteTelegramSettings(){
     toast("Notifikasi Telegram dihapus");
     await loadTelegramSettings();
   } catch (e) {
-    if (msg) showMsg(msg, e.message || "Gagal menghapus pengaturan.", "err");
+    if (msg) showMsg(msg, e.note || OUTBOUND_ERR_MAP[e.code] || e.message || "Gagal menghapus pengaturan.", "err");
   } finally {
-    if (btn) btn.disabled = false;
+    setTgBusy(false);
   }
 }
 
+async function loadSentHistory(){
+  const listEl = $("cmpSentList"), cntEl = $("cmpSentCount"), msg = $("cmpMsg"), btn = $("cmpSend");
+  try {
+    const j = await api("/api/send");
+    const rows = j.sent || [];
+    if (cntEl) cntEl.textContent = String(rows.length);
+    if (listEl) {
+      listEl.innerHTML = rows.length
+        ? rows.map((s) => `<div class="drow2"><span class="name"><b>${esc(s.to_addr)}</b> — ${esc(s.subject)}</span><span class="def">${fmtDate(s.created_at)}</span></div>`).join("")
+        : '<div class="hint">Belum ada riwayat email terkirim.</div>';
+    }
+    if (j.configured === false) {
+      if (msg) showMsg(msg, "Layanan pengiriman keluar belum aktif (RESEND_API_KEY belum dikonfigurasi).", "err");
+      if (btn) btn.disabled = true;
+    }
+  } catch {}
+}
+
 async function openComposeModal(prefill = {}){
-  const dlg = $("composeDlg"), sel = $("cmpFrom"), msg = $("cmpMsg");
+  const dlg = $("composeDlg"), sel = $("cmpFrom"), msg = $("cmpMsg"), btn = $("cmpSend");
   if (!dlg || !sel) return;
   if (msg) msg.hidden = true;
-  try {
-    const j = await api("/api/my/inboxes");
-    const list = j.inboxes || [];
+  const applyOptions = (list) => {
     sel.innerHTML = list.length
       ? list.map((b) => `<option value="${escAttr(b.address)}">${esc(b.address)}</option>`).join("")
       : '<option value="">Belum ada inbox aktif</option>';
-  } catch {
-    sel.innerHTML = state.address ? `<option value="${escAttr(state.address)}">${esc(state.address)}</option>` : '<option value="">Belum ada inbox aktif</option>';
-  }
-  if (prefill.from && [...sel.options].some((o) => o.value === prefill.from)) sel.value = prefill.from;
-  else if (state.address && [...sel.options].some((o) => o.value === state.address)) sel.value = state.address;
+    if (btn) btn.disabled = list.length === 0;
+    if (prefill.from && [...sel.options].some((o) => o.value === prefill.from)) sel.value = prefill.from;
+    else if (state.address && [...sel.options].some((o) => o.value === state.address)) sel.value = state.address;
+  };
+  const cached = (state.addressList || []).filter((b) => b.expires_at > Date.now() || b.pinned);
+  applyOptions(cached.length ? cached : (state.address ? [{ address: state.address }] : []));
   if ($("cmpTo")) $("cmpTo").value = prefill.to || "";
   if ($("cmpSubject")) $("cmpSubject").value = prefill.subject || "";
   if ($("cmpBody")) $("cmpBody").value = prefill.text || "";
-  dlg.showModal();
+  dlg.dataset.inReplyTo = prefill.in_reply_to || "";
+  if (!dlg.open) dlg.showModal();
+  setTimeout(() => {
+    if (prefill.to && $("cmpBody")) $("cmpBody").focus();
+    else if ($("cmpTo")) $("cmpTo").focus();
+  }, 20);
+  try {
+    const j = await api("/api/my/inboxes");
+    applyOptions(j.inboxes || []);
+  } catch {}
+  loadSentHistory();
 }
 
 async function sendOutboundEmail(e){
   if (e) e.preventDefault();
+  if (sendOutboundEmail._busy) return;
   const dlg = $("composeDlg"), msg = $("cmpMsg"), btn = $("cmpSend");
+  const fromVal = $("cmpFrom")?.value || "";
+  if (!fromVal) {
+    if (msg) showMsg(msg, "Buat atau pilih inbox aktif terlebih dahulu.", "err");
+    return;
+  }
+  sendOutboundEmail._busy = true;
   if (msg) msg.hidden = true;
   if (btn) btn.disabled = true;
   try {
@@ -4699,17 +4846,19 @@ async function sendOutboundEmail(e){
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        from: $("cmpFrom")?.value || "",
+        from: fromVal,
         to: ($("cmpTo")?.value || "").trim(),
         subject: ($("cmpSubject")?.value || "").trim(),
         text: ($("cmpBody")?.value || "").trim(),
+        in_reply_to: dlg?.dataset?.inReplyTo || undefined,
       }),
     });
     if (dlg) dlg.close();
     toast("Email berhasil dikirim!");
   } catch (err) {
-    if (msg) showMsg(msg, err.message || "Gagal mengirim email.", "err");
+    if (msg) showMsg(msg, err.note || OUTBOUND_ERR_MAP[err.code] || err.message || "Gagal mengirim email.", "err");
   } finally {
+    sendOutboundEmail._busy = false;
     if (btn) btn.disabled = false;
   }
 }
@@ -4719,13 +4868,7 @@ async function sendOutboundEmail(e){
   initTurnstile();
   if ($("passkeyLoginBtn") && window.PublicKeyCredential) $("passkeyLoginBtn").hidden = false;
   on("passkeyLoginBtn", "click", loginWithPasskey);
-  on("tgSaveBtn", "click", saveTelegramSettings);
-  on("tgTestBtn", "click", testTelegramSettings);
-  on("tgDelBtn", "click", deleteTelegramSettings);
-  on("composeOpenBtn", "click", () => openComposeModal());
-  on("cmpCancel", "click", () => $("composeDlg")?.close());
-  on("composeForm", "submit", sendOutboundEmail);
-  if ("serviceWorker" in navigator) { navigator.serviceWorker.register("/sw.js").catch(() => {}); }
+  if ("serviceWorker" in navigator) { navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => {}); }
   // izin audio dibuka pada interaksi pertama di halaman mana pun
   ["pointerdown","keydown","touchstart"].forEach((ev) =>
     document.addEventListener(ev, nsUnlock, { once: true, passive: true }));

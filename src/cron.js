@@ -13,26 +13,37 @@ export async function handleScheduled(event, env) {
     ).bind(t).all();
     const deadRows = dead || [];
     if (deadRows.length) {
-      const kvKeys = [];
-      for (const m of deadRows) {
-        if (m.raw_key) kvKeys.push(m.raw_key);
-      }
+      const deadKeySet = new Set(deadRows.map((m) => `${m.inbox}\0${m.id}`));
+      let attsByMsg = new Map();
       if (store(env)) {
         const msgIds = deadRows.map((m) => m.id);
-        const deadKeySet = new Set(deadRows.map((m) => `${m.inbox}\0${m.id}`));
         const placeholders = msgIds.map((_, idx) => `?${idx + 1}`).join(",");
         const { results: atts } = await env.DB.prepare(
           `SELECT inbox, message_id, r2_key FROM attachments WHERE message_id IN (${placeholders})`
         ).bind(...msgIds).all();
         for (const a of atts || []) {
-          if (a.r2_key && deadKeySet.has(`${a.inbox}\0${a.message_id}`)) kvKeys.push(a.r2_key);
-        }
-        if (kvKeys.length) {
-          await deleteFilesBatched(env, kvKeys);
+          const k = `${a.inbox}\0${a.message_id}`;
+          if (a.r2_key && deadKeySet.has(k)) {
+            if (!attsByMsg.has(k)) attsByMsg.set(k, []);
+            attsByMsg.get(k).push(a.r2_key);
+          }
         }
       }
-      const delStmts = [];
+      const chosenRows = [];
+      const kvKeys = [];
       for (const m of deadRows) {
+        const extra = attsByMsg.get(`${m.inbox}\0${m.id}`) || [];
+        const need = (m.raw_key ? 1 : 0) + extra.length;
+        if (chosenRows.length > 0 && kvKeys.length + need > 30) break;
+        chosenRows.push(m);
+        if (m.raw_key) kvKeys.push(m.raw_key);
+        kvKeys.push(...extra);
+      }
+      if (store(env) && kvKeys.length) {
+        await deleteFilesBatched(env, kvKeys, 15);
+      }
+      const delStmts = [];
+      for (const m of chosenRows) {
         delStmts.push(env.DB.prepare(`DELETE FROM attachments WHERE message_id = ?1 AND inbox = ?2`).bind(m.id, m.inbox));
         delStmts.push(env.DB.prepare(`DELETE FROM messages WHERE id = ?1 AND inbox = ?2`).bind(m.id, m.inbox));
       }
@@ -60,6 +71,13 @@ export async function handleScheduled(event, env) {
 
   const cleanups = [
     env.DB.prepare(
+      `UPDATE matrix_accounts SET status = 'archived', updated_at = ?1
+        WHERE status != 'archived'
+          AND (tag = '#Auto' OR tag = '#Inbox' OR tag LIKE '#Alt-%')
+          AND totp_secret IS NULL AND api_key IS NULL AND recovery_codes IS NULL
+          AND address IN (SELECT address FROM inboxes WHERE expires_at <= ?1 AND pinned = 0)`
+    ).bind(t),
+    env.DB.prepare(
       `INSERT OR IGNORE INTO address_tombstones (address, user_id, created_at)
        SELECT address, user_id, created_at FROM inboxes
         WHERE expires_at <= ?1 AND pinned = 0 AND user_id IS NOT NULL
@@ -75,6 +93,11 @@ export async function handleScheduled(event, env) {
       `DELETE FROM inbox_log
         WHERE inbox NOT IN (SELECT address FROM inboxes)
            OR (first_at <= ?1 AND inbox NOT IN (SELECT address FROM inboxes WHERE pinned = 1))`
+    ).bind(t - 30 * 86400_000),
+    env.DB.prepare(
+      `DELETE FROM sent_messages
+        WHERE from_addr NOT IN (SELECT address FROM inboxes)
+           OR (created_at <= ?1 AND from_addr NOT IN (SELECT address FROM inboxes WHERE pinned = 1))`
     ).bind(t - 30 * 86400_000),
     env.DB.prepare(`DELETE FROM webhooks WHERE address NOT IN (SELECT address FROM inboxes)`),
     env.DB.prepare(`DELETE FROM password_resets WHERE (expires_at > 0 AND expires_at <= ?1) OR created_at <= ?2`).bind(t, t - 7 * 86400_000),

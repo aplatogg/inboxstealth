@@ -84,7 +84,7 @@ export function parseCookies(request) {
     if (i < 0) continue;
     const k = part.slice(0, i).trim();
     const v = part.slice(i + 1).trim();
-    if (k) {
+    if (k && !(k in out)) {
       try { out[k] = decodeURIComponent(v); }
       catch { out[k] = v; }
     }
@@ -92,11 +92,43 @@ export function parseCookies(request) {
   return out;
 }
 
-export function sessionCookie(token, maxAge = SESSION_TTL) {
+function isPlainHttpLocal(request) {
+  if (!request) return false;
+  try {
+    const u = new URL(request.url);
+    return u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1");
+  } catch {
+    return false;
+  }
+}
+
+export function sessionCookie(token, maxAge = SESSION_TTL, request = null) {
+  if (isPlainHttpLocal(request)) {
+    return `${LEGACY_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}`;
+  }
   return `${COOKIE}=${encodeURIComponent(token)}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${maxAge}`;
 }
-export function clearCookie() {
+export function clearCookie(request = null) {
+  if (isPlainHttpLocal(request)) {
+    return `${LEGACY_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`;
+  }
   return `${COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`;
+}
+export function sessionCookieHeaders(token, request = null, maxAge = SESSION_TTL) {
+  const h = new Headers();
+  h.append("set-cookie", sessionCookie(token, maxAge, request));
+  if (!isPlainHttpLocal(request)) {
+    h.append("set-cookie", `${LEGACY_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`);
+  }
+  return h;
+}
+export function clearCookieHeaders(request = null) {
+  const h = new Headers();
+  h.append("set-cookie", clearCookie(request));
+  if (!isPlainHttpLocal(request)) {
+    h.append("set-cookie", `${LEGACY_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`);
+  }
+  return h;
 }
 
 /* ---------- session store ---------- */
@@ -119,10 +151,12 @@ export async function getCurrentSessionHash(request) {
 }
 
 export async function destroySession(env, request) {
-  const token = readSessionToken(request);
-  if (!token) return;
-  const tokenHash = await sha256Hex(token);
-  await env.DB.prepare(`DELETE FROM sessions WHERE token_hash = ?1`).bind(tokenHash).run();
+  const cookies = parseCookies(request);
+  const tokens = [...new Set([cookies[COOKIE], cookies[LEGACY_COOKIE]].filter(Boolean))];
+  for (const tok of tokens) {
+    const tokenHash = await sha256Hex(tok);
+    await env.DB.prepare(`DELETE FROM sessions WHERE token_hash = ?1`).bind(tokenHash).run();
+  }
 }
 
 export async function getSessionUser(env, request) {

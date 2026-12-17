@@ -85,13 +85,22 @@ export async function handleAdmin(request, env, url, user) {
        WHERE id = ?1`
     ).bind(id, status, role, now(), user.id).run();
 
+    const sideStmts = [];
     if (status && status !== "approved") {
-      await env.DB.batch([
+      sideStmts.push(
         env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?1`).bind(id),
         env.DB.prepare(`DELETE FROM login_tickets WHERE user_id = ?1`).bind(id),
+        env.DB.prepare(`DELETE FROM webauthn_challenges WHERE user_id = ?1`).bind(id),
         env.DB.prepare(`UPDATE api_keys SET revoked_at = ?2 WHERE user_id = ?1 AND revoked_at IS NULL`).bind(id, now()),
-      ]);
+      );
     }
+    if (role === "member") {
+      const clampExp = now() + 7 * 86400_000;
+      sideStmts.push(
+        env.DB.prepare(`UPDATE inboxes SET pinned = 0, expires_at = CASE WHEN expires_at > ?2 THEN ?2 ELSE expires_at END WHERE user_id = ?1`).bind(id, clampExp),
+      );
+    }
+    if (sideStmts.length) await env.DB.batch(sideStmts);
     await audit(env, user, "user.update", target.email, { status, role }, request);
     return json({ ok: true, user: await getUserById(env, id) });
   }
@@ -114,6 +123,9 @@ export async function handleAdmin(request, env, url, user) {
       ...(attRes.results || []).map((a) => a.r2_key),
     ].filter(Boolean);
 
+    if (kvKeys.length) {
+      await deleteFilesBatched(env, kvKeys);
+    }
     await env.DB.batch([
       env.DB.prepare(`INSERT OR IGNORE INTO address_tombstones (address, user_id, created_at) SELECT address, user_id, created_at FROM inboxes WHERE user_id = ?1`).bind(id),
       env.DB.prepare(`INSERT OR IGNORE INTO address_tombstones (address, user_id, created_at) SELECT address, user_id, created_at FROM matrix_accounts WHERE user_id = ?1`).bind(id),
@@ -134,9 +146,6 @@ export async function handleAdmin(request, env, url, user) {
       env.DB.prepare(`DELETE FROM sent_messages WHERE user_id = ?1`).bind(id),
       env.DB.prepare(`DELETE FROM users WHERE id = ?1`).bind(id),
     ]);
-    if (kvKeys.length) {
-      await deleteFilesBatched(env, kvKeys);
-    }
     await audit(env, user, "user.delete", target.email, { role: target.role }, request);
     return json({ ok: true, deleted: target.email });
   }
@@ -205,7 +214,8 @@ export async function handleAdmin(request, env, url, user) {
     if (!EMAIL_RE.test(to)) return json({ error: "invalid_email" }, 400);
     if (!b.raw) return json({ error: "raw_required" }, 400);
     const domain = to.split("@")[1];
-    if (!(await getDomain(env, domain))) return json({ error: "domain_unknown" }, 400);
+    const domRow = await getDomain(env, domain);
+    if (!domRow || !domRow.is_active) return json({ error: "domain_unknown" }, 400);
     const existingBox = await inboxRow(env, to);
     if (existingBox) {
       // Admin tidak boleh menyuntikkan email ke inbox milik Owner atau sesama Admin
@@ -243,7 +253,7 @@ export async function handleAdmin(request, env, url, user) {
     const enc = new TextEncoder().encode(injectedRaw);
     if (enc.length > maxMailBytes(env))
       return json({ error: "message_too_large", max_bytes: maxMailBytes(env) }, 413);
-    const id = await ingest(env, to, enc);
+    const id = await ingest(env, to, enc, null, { injected: true });
     if (!id) return json({ error: "ingest_rejected" }, 409);
     await audit(env, user, "message.inject", to, null, request);
     return json({ ok: true, id, address: to }, 201);
@@ -270,7 +280,10 @@ export async function handleAdmin(request, env, url, user) {
     return json({ inboxes: results || [] });
   }
 
-  if (p === "/api/admin/domains" && method === "GET") return json({ domains: await listDomains(env, false) });
+  if (p === "/api/admin/domains" && method === "GET") {
+    if (!hasSession) return json({ error: "session_required" }, 403);
+    return json({ domains: await listDomains(env, false) });
+  }
 
   if (p === "/api/admin/domains" && method === "POST") {
     if (!hasSession) return json({ error: "session_required" }, 403);
@@ -338,11 +351,26 @@ export async function handleAdmin(request, env, url, user) {
           )
           AND NOT EXISTS (
             SELECT 1 FROM inboxes i JOIN users iu ON iu.id = i.user_id
-             WHERE iu.role = 'owner' AND (i.address = a.target OR a.target LIKE i.address || '/%')
+             WHERE (iu.role = 'owner' OR (iu.role = 'admin' AND iu.id != ?1))
+               AND (i.address = a.target OR a.target LIKE i.address || '/%')
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM address_tombstones t JOIN users tu ON tu.id = t.user_id
+             WHERE (tu.role = 'owner' OR (tu.role = 'admin' AND tu.id != ?1))
+               AND (t.address = a.target OR a.target LIKE t.address || '/%')
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM matrix_accounts mx JOIN users mu ON mu.id = mx.user_id
+             WHERE (mu.role = 'owner' OR (mu.role = 'admin' AND mu.id != ?1))
+               AND (mx.address = a.target OR a.target LIKE mx.address || '/%')
           )
         ORDER BY a.created_at DESC LIMIT ?3`
     ).bind(user.id, ownerEmail, limit).all();
-    return json({ entries: results || [] });
+    return json({
+      entries: (results || []).map((r) => (
+        !r.actor_email && r.action === "login.fail" ? { ...r, ip: null, meta: null } : r
+      )),
+    });
   }
 
   if (p === "/api/admin/log" && method === "GET") {
@@ -377,8 +405,10 @@ export async function handleAdmin(request, env, url, user) {
   }
 
   if (p === "/api/admin/stats" && method === "GET") {
+    if (!hasSession) return json({ error: "session_required" }, 403);
     const days = Math.min(Math.max(parseInt(url.searchParams.get("days") || "14", 10) || 14, 7), 30);
     const since = now() - days * 86400_000;
+    const isOwner = user.role === "owner";
     const [inbox, mail, top, tot] = await Promise.all([
       env.DB.prepare(`SELECT date(created_at/1000,'unixepoch') AS d, COUNT(*) AS n
                         FROM inboxes WHERE created_at >= ?1 GROUP BY d ORDER BY d`).bind(since).all(),
@@ -386,10 +416,15 @@ export async function handleAdmin(request, env, url, user) {
                         FROM messages WHERE received_at >= ?1 GROUP BY d ORDER BY d`).bind(since).all(),
       env.DB.prepare(`SELECT domain, COUNT(*) AS inboxes FROM inboxes
                        WHERE (expires_at > ?1 OR pinned = 1) GROUP BY domain ORDER BY inboxes DESC LIMIT 8`).bind(now()).all(),
-      env.DB.prepare(`SELECT (SELECT COUNT(*) FROM inboxes WHERE expires_at > ?1 OR pinned = 1) AS inboxes,
-                             (SELECT COUNT(*) FROM messages m LEFT JOIN inboxes i ON i.address = m.inbox WHERE m.expires_at > ?1 OR i.pinned = 1) AS messages,
-                             (SELECT COUNT(*) FROM users) AS users,
-                             (SELECT COUNT(*) FROM users WHERE status = 'pending') AS pending`).bind(now()).first(),
+      isOwner
+        ? env.DB.prepare(`SELECT (SELECT COUNT(*) FROM inboxes WHERE expires_at > ?1 OR pinned = 1) AS inboxes,
+                                 (SELECT COUNT(*) FROM messages m LEFT JOIN inboxes i ON i.address = m.inbox WHERE m.expires_at > ?1 OR i.pinned = 1) AS messages,
+                                 (SELECT COUNT(*) FROM users) AS users,
+                                 (SELECT COUNT(*) FROM users WHERE status = 'pending') AS pending`).bind(now()).first()
+        : env.DB.prepare(`SELECT (SELECT COUNT(*) FROM inboxes i LEFT JOIN users u ON u.id = i.user_id WHERE (i.expires_at > ?1 OR i.pinned = 1) AND (u.role IS NULL OR u.role != 'owner')) AS inboxes,
+                                 (SELECT COUNT(*) FROM messages m LEFT JOIN inboxes i ON i.address = m.inbox LEFT JOIN users u ON u.id = i.user_id WHERE (m.expires_at > ?1 OR i.pinned = 1) AND (u.role IS NULL OR u.role != 'owner')) AS messages,
+                                 (SELECT COUNT(*) FROM users WHERE role != 'owner') AS users,
+                                 (SELECT COUNT(*) FROM users WHERE status = 'pending' AND role != 'owner') AS pending`).bind(now()).first(),
     ]);
     const inboxRows = inbox.results || [];
     const mailRows = mail.results || [];
@@ -412,6 +447,7 @@ export async function handleAdmin(request, env, url, user) {
   }
 
   if (p === "/api/admin/announcements" && method === "GET") {
+    if (!hasSession) return json({ error: "session_required" }, 403);
     const { results } = await env.DB.prepare(
       `SELECT id, message, level, active, created_at FROM announcements ORDER BY created_at DESC LIMIT 50`
     ).all();

@@ -1,6 +1,6 @@
 // src/routes/outbound.js — Telegram Bot push notifications & Resend outbound email
 import {
-  now, json, audit, hitRate, EMAIL_RE, inboxRow,
+  now, isStaff, json, audit, hitRate, EMAIL_RE, getDomain, inboxRowOrRestoreFromMatrix,
   isVaultConfigured, encryptVaultField, decryptVaultField,
 } from "../utils.js";
 
@@ -16,26 +16,43 @@ export function escapeTgHtml(str) {
     .replace(/>/g, "&gt;");
 }
 
-async function sendTelegramMessage(token, chatId, htmlText) {
-  const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      chat_id: chatId,
-      text: htmlText,
-      parse_mode: "HTML",
-      disable_web_page_preview: true,
-    }),
-  });
-  const data = await res.json().catch(() => ({}));
-  return { ok: Boolean(res.ok && data.ok), detail: data.description || `HTTP ${res.status}` };
+async function sendTelegramMessage(token, chatId, htmlText, timeoutMs = 4500) {
+  const cleanToken = String(token || "").trim();
+  const cleanChat = String(chatId || "").trim();
+  if (!TG_TOKEN_RE.test(cleanToken) || !TG_CHAT_RE.test(cleanChat)) {
+    return { ok: false, detail: "Konfigurasi token atau chat ID Telegram tidak valid." };
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${cleanToken}/sendMessage`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        chat_id: cleanChat,
+        text: htmlText,
+        parse_mode: "HTML",
+        disable_web_page_preview: true,
+      }),
+      signal: ctrl.signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    return { ok: Boolean(res.ok && data.ok), detail: data.description || `HTTP ${res.status}` };
+  } catch (e) {
+    return { ok: false, detail: e?.name === "AbortError" ? "Timeout menghubungi server Telegram." : "Gagal menghubungi server Telegram." };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function pushTelegramForEmail(env, userId, payload) {
   if (!userId || !env.DB) return false;
   try {
     const row = await env.DB.prepare(
-      `SELECT bot_token, chat_id, enabled, otp_only, skip_spam FROM telegram_settings WHERE user_id = ?1`
+      `SELECT t.bot_token, t.chat_id, t.enabled, t.otp_only, t.skip_spam
+         FROM telegram_settings t
+         JOIN users u ON u.id = t.user_id
+        WHERE t.user_id = ?1 AND u.status = 'approved'`
     ).bind(userId).first();
     if (!row || !row.enabled) return false;
     if (row.skip_spam && payload.category === "spam") return false;
@@ -157,6 +174,7 @@ export async function handleOutboundRoutes(request, env, url, user) {
       token,
       row.chat_id,
       `<b>Tes Notifikasi — menyurat.me</b>\nTerhubung untuk akun <code>${escapeTgHtml(user.email)}</code>.`,
+      8000,
     );
     if (!sent.ok) {
       return json({ error: "telegram_failed", note: sent.detail }, 502);
@@ -166,6 +184,7 @@ export async function handleOutboundRoutes(request, env, url, user) {
 
   /* ---------- Outbound Email via Resend ---------- */
   if (p === "/api/send" && method === "GET") {
+    if (user.authType !== "session") return json({ error: "session_required" }, 403);
     const { results } = await env.DB.prepare(
       `SELECT id, from_addr, to_addr, subject, resend_id, status, created_at
          FROM sent_messages WHERE user_id = ?1 ORDER BY created_at DESC LIMIT 30`
@@ -173,20 +192,30 @@ export async function handleOutboundRoutes(request, env, url, user) {
     return json({ configured: Boolean(env.RESEND_API_KEY), sent: results || [] });
   }
 
+  if (p === "/api/send" && method === "DELETE") {
+    if (user.authType !== "session") return json({ error: "session_required" }, 403);
+    await env.DB.prepare(`DELETE FROM sent_messages WHERE user_id = ?1`).bind(user.id).run();
+    await audit(env, user, "email.sent_clear", null, null, request);
+    return json({ ok: true });
+  }
+
   if (p === "/api/send" && method === "POST") {
+    if (user.authType !== "session") {
+      return json({ error: "session_required", note: "Pengiriman email keluar hanya diizinkan dari sesi browser." }, 403);
+    }
     if (!env.RESEND_API_KEY) {
       return json({ error: "resend_unconfigured", note: "RESEND_API_KEY belum diset di Worker secret." }, 503);
     }
-    const maxPerHour = SEND_LIMIT_BY_ROLE[user.role] || 5;
-    const rl = await hitRate(env, "send|" + user.id, maxPerHour, 3600_000);
-    if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429, { "retry-after": String(rl.retry) });
 
     const b = await request.json().catch(() => ({}));
     const from = String(b.from || "").trim().toLowerCase();
     const to = String(b.to || "").trim().toLowerCase();
-    const subject = String(b.subject || "").trim().slice(0, 200);
+    const subject = String(b.subject || "").replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 200);
     const text = String(b.text || "").trim().slice(0, 50_000);
-    const inReplyTo = b.in_reply_to ? String(b.in_reply_to).replace(/[\r\n]/g, "").slice(0, 200) : "";
+    const rawReply = b.in_reply_to ? String(b.in_reply_to).replace(/[\x00-\x1f\x7f\s]+/g, "").slice(0, 200) : "";
+    const inReplyTo = /^<?[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+>?$/.test(rawReply)
+      ? (rawReply.startsWith("<") ? rawReply : `<${rawReply}>`)
+      : "";
 
     if (!EMAIL_RE.test(from) || !EMAIL_RE.test(to)) {
       return json({ error: "invalid_email", note: "Alamat pengirim atau tujuan tidak valid." }, 400);
@@ -195,25 +224,63 @@ export async function handleOutboundRoutes(request, env, url, user) {
       return json({ error: "subject_and_body_required", note: "Subjek dan isi pesan wajib diisi." }, 400);
     }
 
-    const box = await inboxRow(env, from);
+    const box = await inboxRowOrRestoreFromMatrix(env, from, user);
     if (!box || box.user_id !== user.id || (box.expires_at <= now() && !box.pinned)) {
       return json({ error: "from_not_owned", note: "Alamat pengirim harus milik Anda dan masih aktif." }, 403);
     }
 
+    const dom = await getDomain(env, box.domain);
+    if (!dom || !dom.is_active) {
+      return json({ error: "domain_not_available", note: "Domain pengirim sedang tidak aktif." }, 403);
+    }
+    if (dom.is_premium && user.role === "member") {
+      return json({ error: "domain_premium", note: "Domain pengirim khusus untuk pengguna VIP ke atas." }, 403);
+    }
+
+    const toDomain = to.split("@")[1] || "";
+    if (!isStaff(user)) {
+      const internalTarget = await getDomain(env, toDomain);
+      if (internalTarget) {
+        return json({ error: "internal_recipient_blocked", note: "Tidak dapat mengirim ke domain internal menyurat.me." }, 403);
+      }
+    }
+
+    const maxPerHour = SEND_LIMIT_BY_ROLE[user.role] || 5;
+    const rl = await hitRate(env, "send|" + user.id, maxPerHour, 3600_000);
+    if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry, note: `Batas kirim ${maxPerHour} email/jam tercapai.` }, 429, { "retry-after": String(rl.retry) });
+
     const resendPayload = { from, to: [to], subject, text };
     if (inReplyTo) resendPayload.headers = { "In-Reply-To": inReplyTo };
 
-    const res = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${env.RESEND_API_KEY}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(resendPayload),
-    });
-    const resBody = await res.json().catch(() => ({}));
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    let res;
+    let resBody = {};
+    try {
+      res = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${env.RESEND_API_KEY}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(resendPayload),
+        signal: ctrl.signal,
+      });
+      resBody = await res.json().catch(() => ({}));
+    } catch (e) {
+      return json({
+        error: "resend_failed",
+        note: e?.name === "AbortError" ? "Timeout menghubungi layanan pengiriman email." : "Layanan pengiriman email sedang tidak dapat dihubungi.",
+      }, 502);
+    } finally {
+      clearTimeout(timer);
+    }
     if (!res.ok) {
-      return json({ error: "resend_failed", note: resBody.message || `Resend HTTP ${res.status}` }, 502);
+      console.warn("resend api error:", res.status, resBody?.message || resBody);
+      const safeNote = isStaff(user)
+        ? (resBody.message || `Resend HTTP ${res.status}`)
+        : "Gagal mengirim email (domain belum terverifikasi di penyedia outbound atau ditolak tujuan).";
+      return json({ error: "resend_failed", note: safeNote }, 502);
     }
 
     const id = crypto.randomUUID();
