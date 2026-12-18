@@ -743,7 +743,10 @@ export const APP_SHELL_HTML = `
       <button type="submit" class="btn btn-primary" id="cmpSend">Kirim Email</button>
     </div>
     <details id="cmpSentWrap" style="margin-top:14px">
-      <summary class="hint" style="cursor:pointer;user-select:none">Riwayat terkirim (<span id="cmpSentCount">0</span>)</summary>
+      <summary class="hint" style="cursor:pointer;user-select:none;display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <span>Riwayat terkirim (<span id="cmpSentCount">0</span>)</span>
+        <button type="button" class="btn btn-sm" id="cmpClearSent" title="Hapus seluruh riwayat email terkirim">Hapus riwayat</button>
+      </summary>
       <div class="dtable" id="cmpSentList" style="margin-top:8px;max-height:160px;overflow-y:auto"></div>
     </details>
   </form>

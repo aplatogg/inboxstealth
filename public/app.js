@@ -166,7 +166,7 @@ function renderTs(which){
   try {
     tsIds[which] = window.turnstile.render(el, {
       sitekey: TS_SITEKEY,
-      theme: "light",
+      theme: document.documentElement.dataset.theme === "dark" ? "dark" : "light",
       size: "flexible",
       language: "id",
       appearance: "always",
@@ -699,20 +699,20 @@ function extractVerifyLink(textBody, htmlBody){
 
 function hasExternalImages(html){
   if (!html) return false;
-  return /<img\b[^>]*?\bsrc\s*=\s*(?:["']?(?:https?:)?\/\/)|\bsrcset\s*=\s*["'][^"']*(?:https?:)?\/\//i.test(html);
+  return /<img\b[^>]*?\bsrc\s*=\s*(?:["']?(?:https?:)?\/\/)|\bsrcset\s*=\s*["'][^"']*(?:https?:)?\/\/|url\(\s*['"]?(?:https?:)?\/\/|\bbackground\s*=\s*['"]?(?:https?:)?\/\//i.test(html);
 }
 
 function prepareEmailHtml(rawHtml, allowExternalImages){
-  let html = String(rawHtml || "").replace(/<(?:base|meta)\b[^>]*>/gi, "");
+  let html = String(rawHtml || "").replace(/<(?:base|meta|link)\b[^>]*>/gi, "");
   if (!allowExternalImages) {
     const blank = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
     html = html
-      .replace(/(<img\b[^>]*?)\bsrc\s*=\s*(["'])((?:https?:)?\/\/[^"']*)\2/gi, `$1src="${blank}" data-blocked-src="$3"`)
-      .replace(/(<img\b[^>]*?)\bsrc\s*=\s*((?:https?:)?\/\/[^\s>]+)/gi, `$1src="${blank}" data-blocked-src="$2"`)
-      .replace(/(<img\b[^>]*?)\bsrcset\s*=\s*(["'])([^"']*(?:https?:)?\/\/[^"']*)\2/gi, `$1data-blocked-srcset="$3"`);
+      .replace(/(<img\b[^>]*?)\bsrc\s*=\s*(["'])((?:https?:)?\/\/[^"']*)\2/gi, (_, p1, _q, u) => `${p1}src="${blank}" data-blocked-src="${escAttr(u)}"`)
+      .replace(/(<img\b[^>]*?)\bsrc\s*=\s*((?:https?:)?\/\/[^\s>]+)/gi, (_, p1, u) => `${p1}src="${blank}" data-blocked-src="${escAttr(u)}"`)
+      .replace(/(<img\b[^>]*?)\bsrcset\s*=\s*(["'])([^"']*(?:https?:)?\/\/[^"']*)\2/gi, (_, p1, _q, u) => `${p1}data-blocked-srcset="${escAttr(u)}"`);
   }
-  const frameCsp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src ${allowExternalImages ? "data: https:" : "data:"}; font-src data:;">`;
-  const headInject = frameCsp + '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base target="_blank" rel="noopener noreferrer">' +
+  const frameCsp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; object-src 'none'; form-action 'none'; style-src 'unsafe-inline'; img-src ${allowExternalImages ? "data: https:" : "data:"}; font-src data:;">`;
+  const headInject = frameCsp + '<meta http-equiv="x-dns-prefetch-control" content="off"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base target="_blank">' +
     '<style>html,body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.5;margin:12px;color:#142126;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;box-sizing:border-box}a{word-break:break-word}img{max-width:100%!important;height:auto!important}table{max-width:100%!important}img[data-blocked-src]{opacity:0;pointer-events:none}</style>';
   return "<!doctype html><html><head>" + headInject + "</head><body>" + html + "</body></html>";
 }
@@ -1749,6 +1749,7 @@ function toast(msg, bad){
 const VIEWS = ["inbox", "all", "addresses", "matrix", "domains", "account", "users", "audit", "dashboard"];
 
 function route(){
+  if (!state.me || !$("appShell")) return;
   const h = location.hash.replace(/^#\/?/, "") || "inbox";
   state.view = VIEWS.includes(h) ? h : "inbox";
   if ((state.view === "users" || state.view === "audit" || state.view === "dashboard") && !isStaff()) state.view = "inbox";
@@ -1799,10 +1800,17 @@ function route(){
 }
 
 /* ---------- alamat saya ---------- */
+let _addrReqSeq = 0;
 async function loadAddresses(){
-  try { const j = await api("/api/my/inboxes"); state.addressList = j.inboxes || []; }
-  catch { state.addressList = []; }
-  $("navAddr").textContent = String(state.addressList.length);
+  const reqSeq = ++_addrReqSeq;
+  try {
+    const j = await api("/api/my/inboxes");
+    if (!state.me || reqSeq !== _addrReqSeq) return;
+    state.addressList = j.inboxes || [];
+  } catch {
+    if (!state.me || reqSeq !== _addrReqSeq) return;
+  }
+  $("navAddr").textContent = String((state.addressList || []).length);
   renderAddresses();
   renderAddrSwitcher();
   renderAllAddrFilter();
@@ -2718,7 +2726,7 @@ async function openUserInbox(user){
         + '<span class="act">'
         + '<button class="btn btn-sm" data-peek-box="' + escAttr(a.address) + '" data-exp="' + a.expires_at + '" data-pinned="' + (isPinned ? 1 : 0) + '">Buka</button>'
         + '<button class="btn btn-sm" data-pext="' + escAttr(a.address) + '">Perpanjang</button>'
-        + '<button class="btn btn-sm" data-ppin="' + escAttr(a.address) + '" data-pinned="' + (isPinned ? 1 : 0) + '">' + (isPinned ? "Lepas Pin" : "Permanen") + '</button>'
+        + '<button class="btn btn-sm" data-ppin="' + escAttr(a.address) + '" data-pinned="' + (isPinned ? 1 : 0) + '">' + (isPinned ? "Lepas permanen" : "Permanen") + '</button>'
         + '<button class="btn btn-sm danger" data-pdel="' + escAttr(a.address) + '">Hapus</button>'
         + '</span></div>';
     }).join("");
@@ -3826,7 +3834,10 @@ function bindAppShellEvents(){
     state.messages = []; state.selected = null; state.seen = null; state.seenReady = false; state.read = new Set();
     try { localStorage.removeItem("menyurat.read"); } catch {}
     if (state.sel) state.sel.clear();
+    syncBulkBar();
     state.allMessages = []; state.allTotal = 0; state.allSelected = null; state.allSelectedAddr = ""; state.allSeen = null; state.allSeenReady = false;
+    state.allFilter = "all"; state.allAddrFilter = ""; state.filter = "all"; state.mxStatus = "all"; state.userFilter = "all";
+    state.addrPinOnly = false; state.addrPage = 1;
     state.matrixList = []; state.addressList = []; state.mxSeenOtps = null; state.mxSeenReady = false;
     state.keys = []; state.resetRequests = []; state.pending = 0; state.pendingTicket = null;
     state.query = ""; state.allQuery = ""; state.addrQuery = ""; state.mxQuery = "";
@@ -3835,6 +3846,17 @@ function bindAppShellEvents(){
     if ($("navMatrix")) $("navMatrix").textContent = "0";
     if ($("navAllCount")) $("navAllCount").textContent = "0";
     if ($("navAddr")) $("navAddr").textContent = "0";
+    if ($("navCount")) $("navCount").textContent = "0";
+    if ($("navPending")) $("navPending").textContent = "0";
+    if ($("addrPinCount")) $("addrPinCount").textContent = "0";
+    if ($("addrPinFilter")) { $("addrPinFilter").classList.remove("active"); $("addrPinFilter").setAttribute("aria-pressed", "false"); }
+    if ($("addrSwitchList")) $("addrSwitchList").innerHTML = "";
+    if ($("addrSwitchWrap")) { $("addrSwitchWrap").hidden = true; $("addrSwitchWrap").removeAttribute("open"); }
+    if ($("allAddrFilter")) $("allAddrFilter").innerHTML = '<option value="">Semua alamat terdaftar</option>';
+    if ($("addrPager")) { $("addrPager").innerHTML = ""; $("addrPager").hidden = true; }
+    if ($("uiRows")) $("uiRows").innerHTML = "";
+    if ($("logRows")) $("logRows").innerHTML = "";
+    if ($("whList")) $("whList").innerHTML = "";
     if ($("matrixRows")) $("matrixRows").innerHTML = "";
     if ($("keyList")) $("keyList").innerHTML = "";
     if ($("passkeyList")) $("passkeyList").innerHTML = "";
@@ -3845,7 +3867,7 @@ function bindAppShellEvents(){
     if ($("allMsgList")) $("allMsgList").innerHTML = "";
     if ($("banner")) { $("banner").innerHTML = ""; $("banner").hidden = true; }
     if ($("totpQrImg")) $("totpQrImg").removeAttribute("src");
-    for (const id of ["mxePass", "mxeTotp", "mxeApiKey", "mxeRecovery", "tgBotToken", "tgChatId", "cmpTo", "cmpSubject", "cmpBody"]) {
+    for (const id of ["mxePass", "mxeTotp", "mxeApiKey", "mxeRecovery", "tgBotToken", "tgChatId", "cmpTo", "cmpSubject", "cmpBody", "addrSearch", "mxSearch", "searchInput", "mobileSearchInput", "allMobileSearchInput", "pwCurrent", "pwNext", "cuPass", "cuEmail", "cuName", "localInput"]) {
       if ($(id)) $(id).value = "";
     }
     if ($("tgBotToken")) $("tgBotToken").placeholder = "Bot Token (mis. 123456789:AA...)";
@@ -4018,10 +4040,16 @@ function bindAppShellEvents(){
   on("whClose", "click", () => { const d = $("whDlg"); if (d) d.close(); });
   on("whAdd", "click", addWebhook);
   on("annBtn", "click", createAnnouncement);
-  on("addrSearch", "input", (e) => { state.addrQuery = e.target.value; state.addrPage = 1; renderAddresses(); });
+  on("addrSearch", "input", (e) => {
+    state.addrQuery = e.target.value;
+    state.addrPage = 1;
+    if (state.sel && state.sel.size) { state.sel.clear(); syncBulkBar(); }
+    renderAddresses();
+  });
   on("addrPinFilter", "click", () => {
     state.addrPinOnly = !state.addrPinOnly;
     state.addrPage = 1;
+    if (state.sel && state.sel.size) { state.sel.clear(); syncBulkBar(); }
     renderAddresses();
   });
   on("mxSpawnBtn", "click", () => spawnMatrixAccount());
@@ -4191,10 +4219,22 @@ function bindAppShellEvents(){
   on("composeOpenBtn", "click", () => openComposeModal());
   on("cmpCancel", "click", () => $("composeDlg")?.close());
   on("composeForm", "submit", sendOutboundEmail);
+  on("cmpClearSent", "click", async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!confirm("Hapus seluruh riwayat email terkirim?")) return;
+    try {
+      await api("/api/send", { method: "DELETE" });
+      toast("Riwayat terkirim dihapus");
+      await loadSentHistory();
+    } catch (err) {
+      toast("Gagal: " + err.message, true);
+    }
+  });
   on("cmpBody", "keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
       e.preventDefault();
-      sendOutboundEmail(e);
+      $("composeForm")?.requestSubmit();
     }
   });
 }
@@ -4236,7 +4276,8 @@ async function loadBanner(){
     const j = await api("/api/announcement");
     const a = j && j.announcement;
     if (!a || !a.message) { el.hidden = true; return; }
-    el.className = "banner" + (a.level && a.level !== "info" ? " " + a.level : "");
+    const lvl = ["info", "warning", "critical"].includes(a.level) ? a.level : "info";
+    el.className = "banner" + (lvl !== "info" ? " " + lvl : "");
     el.innerHTML = '<span class="banner-text">' + esc(a.message) + '</span>' +
       '<button class="banner-x" type="button" aria-label="Tutup">&times;</button>';
     el.hidden = false;
@@ -4553,41 +4594,59 @@ function syncBulkBar(){
 }
 async function bulkPatch(body){
   const list = [...(state.sel || [])];
-  if (!list.length) return;
+  if (!list.length || bulkPatch._busy) return;
+  bulkPatch._busy = true;
+  const barBtns = [...document.querySelectorAll("#bulkBar button")];
+  barBtns.forEach((b) => { b.disabled = true; });
   let ok = 0, fail = 0;
-  for (const address of list) {
-    try {
-      await api("/api/inbox/" + encodeURIComponent(address), {
-        method: "PATCH", headers: { "content-type": "application/json" },
-        body: JSON.stringify(body)
-      });
-      ok++;
-    } catch { fail++; }
-  }
-  state.sel.clear();
-  syncBulkBar();
-  if (state.address && list.includes(state.address)) {
-    if (body && typeof body.pinned === "boolean") {
-      state.pinned = body.pinned;
-      store.pinned = body.pinned;
+  try {
+    for (const address of list) {
+      try {
+        await api("/api/inbox/" + encodeURIComponent(address), {
+          method: "PATCH", headers: { "content-type": "application/json" },
+          body: JSON.stringify(body)
+        });
+        ok++;
+      } catch { fail++; }
     }
-    loadInbox();
-    tick();
-    renderTitle();
+    state.sel.clear();
+    syncBulkBar();
+    if (body && body.favorite === true && ok > 0) state.addrPage = 1;
+    if (state.address && list.includes(state.address)) {
+      if (body && typeof body.pinned === "boolean") {
+        state.pinned = body.pinned;
+        store.pinned = body.pinned;
+      }
+      loadInbox();
+      tick();
+      renderTitle();
+    }
+    const label = body && body.favorite === true
+      ? "Dipin ke atas"
+      : body && body.favorite === false
+        ? "Pin dilepas"
+        : "Diperbarui";
+    toast(`${label}: ${ok}` + (fail ? `, gagal: ${fail}` : ""));
+    loadAddresses();
+  } finally {
+    barBtns.forEach((b) => { b.disabled = false; });
+    bulkPatch._busy = false;
   }
-  toast("Diperbarui: " + ok + (fail ? ", gagal: " + fail : ""));
-  loadAddresses();
 }
 async function bulkDelete(){
   const list = [...(state.sel || [])];
-  if (!list.length) return;
+  if (!list.length || bulkDelete._busy) return;
   if (!confirm("Hapus " + list.length + " alamat terpilih?")) return;
+  bulkDelete._busy = true;
+  const barBtns = [...document.querySelectorAll("#bulkBar button")];
+  barBtns.forEach((b) => { b.disabled = true; });
   let ok = 0, fail = 0;
   const deletedList = [];
-  for (const address of list) {
-    try { await api("/api/inbox/" + encodeURIComponent(address), { method: "DELETE" }); ok++; deletedList.push(address); }
-    catch { fail++; }
-  }
+  try {
+    for (const address of list) {
+      try { await api("/api/inbox/" + encodeURIComponent(address), { method: "DELETE" }); ok++; deletedList.push(address); }
+      catch { fail++; }
+    }
   const delSet = new Set(deletedList.map((a) => a.toLowerCase()));
   const beforeAll = (state.allMessages || []).length;
   state.allMessages = (state.allMessages || []).filter((m) => !delSet.has((m.inbox || "").toLowerCase()));
@@ -4605,6 +4664,10 @@ async function bulkDelete(){
     if (evtSource) { try { evtSource.close(); } catch {} evtSource = null; }
     setSseLive(false);
     render();
+  }
+  } finally {
+    barBtns.forEach((b) => { b.disabled = false; });
+    bulkDelete._busy = false;
   }
   state.sel.clear();
   syncBulkBar();

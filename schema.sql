@@ -10,6 +10,8 @@ CREATE TABLE IF NOT EXISTS domains (
   label       TEXT,                 -- nama tampilan opsional
   created_at  INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_sent_from
+  ON sent_messages(from_addr);
 
 -- Inbox: alamat lengkap <local>@<domain>
 CREATE TABLE IF NOT EXISTS inboxes (
@@ -133,6 +135,8 @@ CREATE TABLE IF NOT EXISTS audit_log (
   ip          TEXT,
   created_at  INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_sent_from
+  ON sent_messages(from_addr);
 CREATE INDEX IF NOT EXISTS idx_audit_time ON audit_log(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_log(actor_id, action);
 
@@ -226,6 +230,8 @@ CREATE TABLE IF NOT EXISTS webhooks (
   last_at     INTEGER,
   created_at  INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_sent_from
+  ON sent_messages(from_addr);
 CREATE INDEX IF NOT EXISTS idx_webhooks_address ON webhooks(address);
 
 CREATE TABLE IF NOT EXISTS announcements (

@@ -230,25 +230,30 @@ export function parseEmail(raw) {
     text: null,
     html: null,
     attachments: [],
-    cids: {},
+    cids: Object.create(null),
     headers: {
       authResults: h["authentication-results"] || "",
       listUnsub: h["list-unsubscribe"] || "",
       precedence: h["precedence"] || "",
       spamFlag: h["x-spam-flag"] || "",
       spamScore: h["x-spam-score"] || "",
-      injected: /^1|true$/i.test(String(h["x-menyurat-injected"] || "").trim()),
+      injected: /^(?:1|true)$/i.test(String(h["x-menyurat-injected"] || "").trim()),
     },
   };
 
   walk(headerText, body, out, 0);
 
   if (out.html && Object.keys(out.cids).length) {
+    let expandedBytes = 0;
+    const MAX_CID_EXPAND = 512 * 1024;
     out.html = out.html.replace(/\b(src\s*=\s*["'])cid:([^"'>\s]+)(["'])/gi, (full, pre, rawCid, post) => {
       let clean = rawCid.trim().replace(/^<|>$/g, "");
       try { clean = decodeURIComponent(clean); } catch {}
       const dataUri = out.cids[clean] || out.cids[clean.split("@")[0]];
-      return dataUri ? (pre + dataUri + post) : full;
+      if (!dataUri) return full;
+      if (expandedBytes + dataUri.length > MAX_CID_EXPAND) return full;
+      expandedBytes += dataUri.length;
+      return pre + dataUri + post;
     });
   }
 

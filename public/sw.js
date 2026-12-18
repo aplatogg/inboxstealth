@@ -1,9 +1,13 @@
 /* menyurat service worker - cache aset statis, jaringan utama untuk HTML/API */
-const CACHE = "menyurat-v47";
+const CACHE = "menyurat-v48";
 const ASSETS = ["/favicon.ico", "/icon.svg", "/icon-maskable.svg", "/icon-192.png", "/icon-512.png", "/manifest.webmanifest", "/qrcode.js", "/app.js"];
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).catch(() => {}));
+  e.waitUntil(
+    caches.open(CACHE)
+      .then((c) => Promise.all(ASSETS.map((u) => c.add(new Request(u, { cache: "reload" })).catch(() => {}))))
+      .catch(() => {})
+  );
   self.skipWaiting();
 });
 

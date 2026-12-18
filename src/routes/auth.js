@@ -5,7 +5,7 @@ import {
 } from "../auth.js";
 import { newSecret, verifyTotp, otpauthUri, recoveryCodes } from "../totp.js";
 import {
-  now, isStaff, json, normalizeEmail, EMAIL_RE, ipOf,
+  now, isStaff, json, normalizeEmail, EMAIL_RE, ipOf, normalizeClientIpBucket,
   verifyTurnstile, hitRate, audit, currentUser, hitLogin, failLogin, clearLogin,
   encryptVaultField, decryptVaultField, isVaultConfigured, allowedOriginsFor
 } from "../utils.js";
@@ -27,7 +27,7 @@ function jsonWithCookies(data, status, cookieHeaders) {
 async function detectNewDevice(env, userId, ip, ua) {
   try {
     const prior = await env.DB.prepare(
-      `SELECT 1 AS ok FROM audit_log WHERE actor_id = ?1 AND action IN ('login.ok','login.2fa_ok') LIMIT 1`
+      `SELECT 1 AS ok FROM audit_log WHERE actor_id = ?1 AND action IN ('login.ok','login.2fa_ok','login.passkey_ok') LIMIT 1`
     ).bind(userId).first();
     if (!prior) return false;
     const knownSess = await env.DB.prepare(
@@ -36,7 +36,7 @@ async function detectNewDevice(env, userId, ip, ua) {
     if (knownSess) return false;
     const knownIp = ip
       ? await env.DB.prepare(
-          `SELECT 1 AS ok FROM audit_log WHERE actor_id = ?1 AND action IN ('login.ok','login.2fa_ok') AND ip = ?2 LIMIT 1`
+          `SELECT 1 AS ok FROM audit_log WHERE actor_id = ?1 AND action IN ('login.ok','login.2fa_ok','login.passkey_ok') AND ip = ?2 LIMIT 1`
         ).bind(userId, ip).first()
       : null;
     return !knownIp;
@@ -84,7 +84,7 @@ export async function handleAuth(request, env, url) {
   }
 
   if (p === "/api/auth/register" && method === "POST") {
-    const rlIp = await hitRate(env, "reg|" + ipOf(request), 5, 3600_000);
+    const rlIp = await hitRate(env, "reg|" + normalizeClientIpBucket(ipOf(request)), 5, 3600_000);
     if (!rlIp.ok) return json({ error: "too_many_requests", retry_after: rlIp.retry }, 429, { "retry-after": String(rlIp.retry) });
     const b = await request.json().catch(() => ({}));
     const cap = await verifyTurnstile(env, request, b.captcha);
@@ -130,7 +130,7 @@ export async function handleAuth(request, env, url) {
     const password = String(b.password || "");
     const ip = ipOf(request);
 
-    const rlIp = await hitRate(env, "login|" + ip, 30, 15 * 60_000);
+    const rlIp = await hitRate(env, "login|" + normalizeClientIpBucket(ip), 30, 15 * 60_000);
     if (!rlIp.ok) return json({ error: "too_many_requests", retry_after: rlIp.retry }, 429, { "retry-after": String(rlIp.retry) });
 
     const cap = await verifyTurnstile(env, request, b.captcha);
@@ -270,7 +270,7 @@ export async function handleAuth(request, env, url) {
   }
 
   if (p === "/api/auth/2fa/verify" && method === "POST") {
-    const rl = await hitRate(env, "2fa|" + ipOf(request), 20, 15 * 60_000);
+    const rl = await hitRate(env, "2fa|" + normalizeClientIpBucket(ipOf(request)), 20, 15 * 60_000);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const b = await request.json().catch(() => ({}));
     const ticket = String(b.ticket || "");
@@ -289,6 +289,8 @@ export async function handleAuth(request, env, url) {
       `SELECT id,email,name,role,status,totp_secret,totp_enabled FROM users WHERE id = ?1`
     ).bind(t.user_id).first();
     if (!u || u.status !== "approved") return json({ error: "account_unavailable" }, 403);
+    const userRl = await hitRate(env, `2fa-user|${u.id}`, 15, 15 * 60_000);
+    if (!userRl.ok) return json({ error: "too_many_requests", retry_after: userRl.retry }, 429);
 
     const cleanCode = code.replace(/\D/g, "");
     const plainSecret = u.totp_secret ? await decryptVaultField(env, u.totp_secret, `totp:${u.id}`) : null;
@@ -342,7 +344,7 @@ export async function handleAuth(request, env, url) {
   }
 
   if (p === "/api/auth/forgot" && method === "POST") {
-    const rlIp = await hitRate(env, "forgot|" + ipOf(request), 3, 3600_000);
+    const rlIp = await hitRate(env, "forgot|" + normalizeClientIpBucket(ipOf(request)), 3, 3600_000);
     if (!rlIp.ok) return json({ error: "too_many_requests", retry_after: rlIp.retry }, 429, { "retry-after": String(rlIp.retry) });
     const b = await request.json().catch(() => ({}));
     const cap = await verifyTurnstile(env, request, b.captcha);
@@ -366,7 +368,7 @@ export async function handleAuth(request, env, url) {
   }
 
   if (p === "/api/auth/reset" && method === "POST") {
-    const rlIp = await hitRate(env, "reset|" + ipOf(request), 10, 15 * 60_000);
+    const rlIp = await hitRate(env, "reset|" + normalizeClientIpBucket(ipOf(request)), 10, 15 * 60_000);
     if (!rlIp.ok) return json({ error: "too_many_requests", retry_after: rlIp.retry }, 429, { "retry-after": String(rlIp.retry) });
     const b = await request.json().catch(() => ({}));
     const token = String(b.token || "").trim();
@@ -614,10 +616,8 @@ export async function handleAuth(request, env, url) {
   }
 
   if (p === "/api/auth/passkeys/login/options" && method === "POST") {
-    const rl = await hitRate(env, "pk-log-opt|" + ipOf(request), 30, 15 * 60_000);
+    const rl = await hitRate(env, "pk-log-opt|" + normalizeClientIpBucket(ipOf(request)), 30, 15 * 60_000);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
-    const b = await request.json().catch(() => ({}));
-    const email = normalizeEmail(b.email || "");
     const chBytes = new Uint8Array(32);
     crypto.getRandomValues(chBytes);
     const challenge = bytesToB64u(chBytes);
@@ -626,30 +626,20 @@ export async function handleAuth(request, env, url) {
       `INSERT INTO webauthn_challenges (challenge, user_id, kind, expires_at) VALUES (?1, NULL, 'login', ?2)`
     ).bind(challenge, t + 5 * 60_000).run();
 
-    let allowCredentials = [];
-    if (EMAIL_RE.test(email)) {
-      const u = await env.DB.prepare(`SELECT id, status FROM users WHERE email = ?1`).bind(email).first();
-      if (u && u.status === "approved") {
-        const { results } = await env.DB.prepare(`SELECT id, transports FROM passkeys WHERE user_id = ?1`).bind(u.id).all();
-        allowCredentials = (results || []).map((x) => {
-          let tr = [];
-          try { if (x.transports) tr = JSON.parse(x.transports); } catch {}
-          return { type: "public-key", id: x.id, transports: Array.isArray(tr) ? tr : [] };
-        });
-      }
-    }
+    // Return empty allowCredentials (discoverable passkey flow) so unauthenticated
+    // callers cannot enumerate passkey enrollment or credential IDs by email.
     return json({
       challenge,
       rpId: rpIdFor(request),
       timeout: 60000,
       userVerification: "required",
-      allowCredentials,
+      allowCredentials: [],
     });
   }
 
   if (p === "/api/auth/passkeys/login/verify" && method === "POST") {
     const ip = ipOf(request);
-    const rl = await hitRate(env, "pk-log-ver|" + ip, 30, 15 * 60_000);
+    const rl = await hitRate(env, "pk-log-ver|" + normalizeClientIpBucket(ip), 30, 15 * 60_000);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
 
     const b = await request.json().catch(() => ({}));

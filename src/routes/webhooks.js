@@ -134,8 +134,8 @@ export async function resolveAndValidateWebhookHost(u, selfHost = "", fetchFn = 
       });
       if (!res.ok) return { ok: false, records: [] };
       const data = await res.json().catch(() => null);
-      if (!data || data.Status !== 0 || !Array.isArray(data.Answer)) return { ok: false, records: [] };
-      return { ok: true, records: data.Answer };
+      if (!data || data.Status !== 0) return { ok: false, records: [] };
+      return { ok: true, records: Array.isArray(data.Answer) ? data.Answer : [] };
     };
 
     const [resA, resAAAA] = await Promise.all([
@@ -143,10 +143,15 @@ export async function resolveAndValidateWebhookHost(u, selfHost = "", fetchFn = 
       queryDoh("AAAA").catch(() => ({ ok: false, records: [] })),
     ]);
 
-    if (!resA.ok && !resAAAA.ok) return false;
+    if (!resA.ok || !resAAAA.ok) return false;
 
-    const aRecords = resA.ok ? resA.records.filter((a) => a && a.type === 1 && typeof a.data === "string") : [];
-    const aaaaRecords = resAAAA.ok ? resAAAA.records.filter((a) => a && a.type === 28 && typeof a.data === "string") : [];
+    const aRecords = resA.records.filter((a) => a && a.type === 1 && typeof a.data === "string");
+    const aaaaRecords = resAAAA.records.filter((a) => a && a.type === 28 && typeof a.data === "string");
+    const cnameRecords = [...resA.records, ...resAAAA.records].filter((a) => a && a.type === 5 && typeof a.data === "string");
+
+    for (const rec of cnameRecords) {
+      if (!isSafeWebhookUrl(`https://${rec.data.trim().replace(/\.$/, "")}/`, selfHost)) return false;
+    }
 
     for (const rec of aRecords) {
       if (!isSafeWebhookUrl(`https://${rec.data.trim()}/`, selfHost)) return false;
@@ -178,7 +183,7 @@ export async function fireWebhook(env, address, msg) {
          LEFT JOIN inboxes i ON i.address = w.address
          LEFT JOIN users u ON u.id = i.user_id
         WHERE w.address = ?1 AND w.active = 1
-          AND (i.user_id IS NULL OR u.status = 'approved')
+          AND (i.user_id IS NULL OR (u.status = 'approved' AND u.role != 'member'))
         LIMIT 5`
     ).bind(address).all();
     if (!results || !results.length) return;
@@ -189,7 +194,7 @@ export async function fireWebhook(env, address, msg) {
         const ownDom = whHost
           ? await env.DB.prepare(`SELECT domain FROM domains WHERE domain = ?1 OR ?1 LIKE '%.' || domain LIMIT 1`).bind(whHost).first()
           : null;
-        if (!whHost || ownDom || !(await resolveAndValidateWebhookHost(h.url))) {
+        if (!whHost || ownDom || !(await resolveAndValidateWebhookHost(h.url, env.APP_HOST || "menyurat.me"))) {
           await env.DB.prepare(`UPDATE webhooks SET last_status = -2, last_at = ?2 WHERE id = ?1`)
             .bind(h.id, now()).run();
           return;

@@ -39,33 +39,50 @@ export async function handleScheduled(event, env) {
         if (m.raw_key) kvKeys.push(m.raw_key);
         kvKeys.push(...extra);
       }
+      let kvDeletedCount = 0;
+      let failedKv = new Set();
       if (store(env) && kvKeys.length) {
-        await deleteFilesBatched(env, kvKeys, 15);
+        const res = await deleteFilesBatched(env, kvKeys, 15);
+        failedKv = res?.failed || new Set();
+        kvDeletedCount = kvKeys.length;
       }
       const delStmts = [];
       for (const m of chosenRows) {
+        const extra = attsByMsg.get(`${m.inbox}\0${m.id}`) || [];
+        if ((m.raw_key && failedKv.has(m.raw_key)) || extra.some((k) => failedKv.has(k))) {
+          continue;
+        }
         delStmts.push(env.DB.prepare(`DELETE FROM attachments WHERE message_id = ?1 AND inbox = ?2`).bind(m.id, m.inbox));
         delStmts.push(env.DB.prepare(`DELETE FROM messages WHERE id = ?1 AND inbox = ?2`).bind(m.id, m.inbox));
       }
       if (delStmts.length) await env.DB.batch(delStmts);
+      env._cronKvBudgetLeft = Math.max(0, 30 - kvDeletedCount);
     }
   } catch {}
 
   try {
+    const budgetLeft = env._cronKvBudgetLeft !== undefined ? env._cronKvBudgetLeft : 30;
+    delete env._cronKvBudgetLeft;
     const { results: orphanAtts } = await env.DB.prepare(
       `SELECT id, r2_key FROM attachments
         WHERE expires_at <= ?1
           AND inbox NOT IN (SELECT address FROM inboxes WHERE pinned = 1)
         LIMIT 20`
     ).bind(t).all();
-    if ((orphanAtts || []).length) {
+    const orphanList = (orphanAtts || []).slice(0, budgetLeft);
+    if (orphanList.length) {
+      let failedAttKv = new Set();
       if (store(env)) {
-        const keys = orphanAtts.map((a) => a.r2_key).filter(Boolean);
-        if (keys.length) await deleteFilesBatched(env, keys);
+        const keys = orphanList.map((a) => a.r2_key).filter(Boolean);
+        if (keys.length) {
+          const res = await deleteFilesBatched(env, keys);
+          failedAttKv = res?.failed || new Set();
+        }
       }
-      await env.DB.batch(
-        orphanAtts.map((a) => env.DB.prepare(`DELETE FROM attachments WHERE id = ?1`).bind(a.id)),
-      );
+      const delAtts = orphanList
+        .filter((a) => !a.r2_key || !failedAttKv.has(a.r2_key))
+        .map((a) => env.DB.prepare(`DELETE FROM attachments WHERE id = ?1`).bind(a.id));
+      if (delAtts.length) await env.DB.batch(delAtts);
     }
   } catch {}
 

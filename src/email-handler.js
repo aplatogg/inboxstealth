@@ -68,7 +68,7 @@ export async function ingest(env, to, bytes, preloadedBox = null, options = {}) 
   const detectedOtp = extractOtpServer(parsed.subject, parsed.text, parsed.html);
   const { category, spam_score } = classifyEmail(parsed, Boolean(detectedOtp));
   const rawSubj = parsed.subject || "(no subject)";
-  const isInjected = Boolean(options?.injected || parsed.headers?.injected);
+  const isInjected = Boolean(options?.injected);
   const finalSubj = isInjected && !/^\[Injected\]\s/i.test(rawSubj)
     ? `[Injected] ${rawSubj}`
     : rawSubj;
@@ -84,6 +84,7 @@ export async function ingest(env, to, bytes, preloadedBox = null, options = {}) 
     bytes.length, t, exp, rawKey, boundedAttachments.length, category, spam_score
   ).run();
   if (ins && ins.meta && ins.meta.changes === 0) return msgId;
+  await env.DB.prepare(`UPDATE inboxes SET last_seen = ?2 WHERE address = ?1`).bind(to, t).run().catch(() => {});
 
   if (rawKey) {
     try {

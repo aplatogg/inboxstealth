@@ -98,6 +98,9 @@ export async function handleAdmin(request, env, url, user) {
       const clampExp = now() + 7 * 86400_000;
       sideStmts.push(
         env.DB.prepare(`UPDATE inboxes SET pinned = 0, expires_at = CASE WHEN expires_at > ?2 THEN ?2 ELSE expires_at END WHERE user_id = ?1`).bind(id, clampExp),
+        env.DB.prepare(`UPDATE messages SET expires_at = ?2 WHERE inbox IN (SELECT address FROM inboxes WHERE user_id = ?1) AND expires_at > ?2`).bind(id, clampExp),
+        env.DB.prepare(`UPDATE attachments SET expires_at = ?2 WHERE inbox IN (SELECT address FROM inboxes WHERE user_id = ?1) AND expires_at > ?2`).bind(id, clampExp),
+        env.DB.prepare(`UPDATE webhooks SET active = 0 WHERE address IN (SELECT address FROM inboxes WHERE user_id = ?1)`).bind(id),
       );
     }
     if (sideStmts.length) await env.DB.batch(sideStmts);
@@ -170,10 +173,10 @@ export async function handleAdmin(request, env, url, user) {
     if (target.id !== user.id && !canManage(user, target))
       return json({ error: "not_permitted", reason: "target_rank_higher_or_equal" }, 403);
     const { results } = await env.DB.prepare(
-      `SELECT i.address, i.domain, i.created_at, i.expires_at, i.pinned, i.note,
+      `SELECT i.address, i.domain, i.created_at, i.expires_at, i.pinned, i.favorite, i.note,
               (SELECT COUNT(*) FROM messages m WHERE m.inbox = i.address AND (m.expires_at > ?2 OR i.pinned = 1)) AS messages
          FROM inboxes i WHERE i.user_id = ?1 AND (i.expires_at > ?2 OR i.pinned = 1)
-        ORDER BY i.pinned DESC, i.created_at DESC LIMIT 200`
+        ORDER BY i.favorite DESC, i.pinned DESC, i.created_at DESC LIMIT 200`
     ).bind(target.id, now()).all();
     await audit(env, user, "user.peek", target.email, null, request);
     return json({
@@ -263,7 +266,7 @@ export async function handleAdmin(request, env, url, user) {
     if (!hasSession) return json({ error: "session_required" }, 403);
     const limit = Math.max(1, Math.min(parseInt(url.searchParams.get("limit") || "200", 10) || 200, 500));
     const dom = normalizeDomain(url.searchParams.get("domain") || "");
-    let sql = `SELECT i.address, i.domain, i.created_at, i.expires_at, i.pinned, i.user_id, i.note,
+    let sql = `SELECT i.address, i.domain, i.created_at, i.expires_at, i.pinned, i.favorite, i.user_id, i.note,
                       u.email AS owner_email, u.role AS owner_role,
                       (SELECT COUNT(*) FROM messages m WHERE m.inbox = i.address AND (m.expires_at > ?1 OR i.pinned = 1)) AS messages
                  FROM inboxes i LEFT JOIN users u ON u.id = i.user_id
@@ -410,12 +413,24 @@ export async function handleAdmin(request, env, url, user) {
     const since = now() - days * 86400_000;
     const isOwner = user.role === "owner";
     const [inbox, mail, top, tot] = await Promise.all([
-      env.DB.prepare(`SELECT date(created_at/1000,'unixepoch') AS d, COUNT(*) AS n
-                        FROM inboxes WHERE created_at >= ?1 GROUP BY d ORDER BY d`).bind(since).all(),
-      env.DB.prepare(`SELECT date(received_at/1000,'unixepoch') AS d, COUNT(*) AS n
-                        FROM messages WHERE received_at >= ?1 GROUP BY d ORDER BY d`).bind(since).all(),
-      env.DB.prepare(`SELECT domain, COUNT(*) AS inboxes FROM inboxes
-                       WHERE (expires_at > ?1 OR pinned = 1) GROUP BY domain ORDER BY inboxes DESC LIMIT 8`).bind(now()).all(),
+      isOwner
+        ? env.DB.prepare(`SELECT date(created_at/1000,'unixepoch') AS d, COUNT(*) AS n
+                            FROM inboxes WHERE created_at >= ?1 GROUP BY d ORDER BY d`).bind(since).all()
+        : env.DB.prepare(`SELECT date(i.created_at/1000,'unixepoch') AS d, COUNT(*) AS n
+                            FROM inboxes i LEFT JOIN users u ON u.id = i.user_id
+                           WHERE i.created_at >= ?1 AND (u.role IS NULL OR u.role != 'owner') GROUP BY d ORDER BY d`).bind(since).all(),
+      isOwner
+        ? env.DB.prepare(`SELECT date(received_at/1000,'unixepoch') AS d, COUNT(*) AS n
+                            FROM messages WHERE received_at >= ?1 GROUP BY d ORDER BY d`).bind(since).all()
+        : env.DB.prepare(`SELECT date(m.received_at/1000,'unixepoch') AS d, COUNT(*) AS n
+                            FROM messages m LEFT JOIN inboxes i ON i.address = m.inbox LEFT JOIN users u ON u.id = i.user_id
+                           WHERE m.received_at >= ?1 AND (u.role IS NULL OR u.role != 'owner') GROUP BY d ORDER BY d`).bind(since).all(),
+      isOwner
+        ? env.DB.prepare(`SELECT domain, COUNT(*) AS inboxes FROM inboxes
+                           WHERE (expires_at > ?1 OR pinned = 1) GROUP BY domain ORDER BY inboxes DESC LIMIT 8`).bind(now()).all()
+        : env.DB.prepare(`SELECT i.domain, COUNT(*) AS inboxes FROM inboxes i LEFT JOIN users u ON u.id = i.user_id
+                           WHERE (i.expires_at > ?1 OR i.pinned = 1) AND (u.role IS NULL OR u.role != 'owner')
+                           GROUP BY i.domain ORDER BY inboxes DESC LIMIT 8`).bind(now()).all(),
       isOwner
         ? env.DB.prepare(`SELECT (SELECT COUNT(*) FROM inboxes WHERE expires_at > ?1 OR pinned = 1) AS inboxes,
                                  (SELECT COUNT(*) FROM messages m LEFT JOIN inboxes i ON i.address = m.inbox WHERE m.expires_at > ?1 OR i.pinned = 1) AS messages,

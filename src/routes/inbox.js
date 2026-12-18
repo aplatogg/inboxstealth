@@ -5,17 +5,17 @@ import { handleWebhookRoutes } from "./webhooks.js";
 import { generatePersona, localPartFromPersona, parsePersonaJson } from "../persona.js";
 import {
   now, isStaff, rank, TTL_ROLE, TTL_MAX, TTL_MAX_ROLE, TTL_MIN, ttlFor,
-  json, randLocal, digits, validLocal, normalizeLocal, ipOf,
+  json, randLocal, digits, validLocal, normalizeLocal, ipOf, normalizeClientIpBucket,
   zipStore, csvCell, paramsFor, isReservedLocal, hitRate, audit,
   listDomains, getDomain, resolveDomain, inboxRow, tombstoneRow, purgeInboxContents, deleteFilesBatched,
   ensureInbox, inboxRowOrRestoreFromMatrix, canSee, listMessages, getMessage,
-  quotaCheck, store, fileGet, fileDel, safeAttachmentMime,
+  quotaCheck, MEMBER_QUOTA_PER_DOMAIN, store, fileGet, fileDel, safeAttachmentMime,
   isVaultConfigured, encryptVaultField, decryptVaultField
 } from "../utils.js";
 
 /* ---------------- SSE ---------------- */
 export async function handleEvents(request, env, url, user) {
-  const rl = await hitRate(env, "sse|" + ipOf(request), 180, 5 * 60_000);
+  const rl = await hitRate(env, "sse|" + normalizeClientIpBucket(ipOf(request)), 180, 5 * 60_000);
   if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
   const address = (url.searchParams.get("address") || "").toLowerCase();
   const isAll = address === "__all__";
@@ -471,8 +471,11 @@ export async function syncMatrixFromInboxes(env, userId, nowMs = now()) {
        FROM messages m
        JOIN inboxes i ON i.address = m.inbox
       WHERE i.user_id = ?1
+        AND COALESCE(m.category, 'primary') != 'spam'
+        AND (m.expires_at > ?2 OR i.pinned = 1)
+        AND COALESCE(m.subject, '') NOT LIKE '[Injected] %'
       ORDER BY m.received_at DESC LIMIT 1000`
-  ).bind(userId).all();
+  ).bind(userId, nowMs).all();
 
   const { results: existingRows } = await env.DB.prepare(
     `SELECT id, service, tag, address, status FROM matrix_accounts WHERE user_id = ?1`
@@ -603,8 +606,10 @@ async function fetchInboxMessagesForMatrix(env, address, ownerUserId) {
        FROM messages m
        JOIN inboxes i ON i.address = m.inbox
       WHERE m.inbox = ?1 AND i.user_id = ?2
+        AND COALESCE(m.category, 'primary') != 'spam'
+        AND (m.expires_at > ?3 OR i.pinned = 1)
       ORDER BY m.received_at DESC LIMIT 25`
-  ).bind(address, ownerUserId).all();
+  ).bind(address, ownerUserId, now()).all();
   return results || [];
 }
 
@@ -1012,7 +1017,15 @@ async function handleMatrixApi(request, env, url, user, p, method) {
 
       let expiresAt = row.expires_at;
       if (b.expires_at !== undefined) {
-        expiresAt = b.expires_at ? Number(b.expires_at) : null;
+        if (b.expires_at === null || b.expires_at === "") {
+          expiresAt = null;
+        } else {
+          const parsedExp = Number(b.expires_at);
+          if (!Number.isFinite(parsedExp) || parsedExp <= 0) {
+            return json({ error: "invalid_expires_at" }, 400);
+          }
+          expiresAt = parsedExp;
+        }
       } else if (b.trial_days !== undefined) {
         const td = Number(b.trial_days);
         expiresAt = (Number.isFinite(td) && td > 0) ? (t + Math.min(3650, td) * 86400_000) : null;
@@ -1480,12 +1493,46 @@ export async function handleInboxRoutes(request, env, url, user) {
 
     const wantPinTrue = hasPinned && (body.pinned === true || body.pinned === 1 || body.pinned === "1");
     if (wantPinTrue && user.role === "member") {
-      return json({ error: "pin_requires_vip", note: "Fitur pin inbox khusus untuk VIP ke atas." }, 403);
+      return json({ error: "pin_requires_vip", note: "Fitur simpan permanen khusus untuk VIP ke atas." }, 403);
     }
     const wasActive = box.expires_at > now() || box.pinned === 1;
+    if (!wasActive && !hasTtl && !wantPinTrue) {
+      return json({ error: "not_found" }, 404);
+    }
     if (!wasActive && (hasTtl || wantPinTrue)) {
       const q = await quotaCheck(env, user, box.domain);
       if (q) return json(q, 429);
+    }
+
+    let ttlPlan = null;
+    if (hasTtl) {
+      const role = user.role;
+      const requested = body.days !== undefined ? Number(body.days) * 86400 : Number(body.ttl);
+      let ttl;
+      if (role === "member") ttl = TTL_ROLE.member;
+      else if (!Number.isFinite(requested) || requested <= 0) ttl = TTL_ROLE[role] || 14 * 86400;
+      else ttl = Math.min(Math.max(requested, TTL_MIN), TTL_MAX_ROLE[role] || TTL_MAX);
+      const t = now();
+      let newExp = Math.max(Number(box.expires_at) || 0, t + ttl * 1000);
+      if (role === "member") {
+        const maxExp = Number(box.created_at) + TTL_ROLE.member * 2 * 1000;
+        if (Number(box.expires_at) >= maxExp || maxExp <= t) {
+          return json({ error: "extend_limit_reached", max_expires_at: maxExp }, 403);
+        }
+        newExp = Math.min(newExp, maxExp);
+      }
+      ttlPlan = { ttl, newExp, t };
+    }
+
+    if (!wasActive && user.role === "member" && hasTtl && ttlPlan) {
+      const revRes = await env.DB.prepare(
+        `UPDATE inboxes SET expires_at = ?2
+          WHERE address = ?1
+            AND (SELECT COUNT(*) FROM inboxes WHERE user_id = ?3 AND domain = ?4 AND (expires_at > ?5 OR pinned = 1)) < ?6`
+      ).bind(address, ttlPlan.newExp, user.id, box.domain, ttlPlan.t, MEMBER_QUOTA_PER_DOMAIN).run();
+      if (revRes && revRes.meta && revRes.meta.changes === 0) {
+        return json({ error: "inbox_quota_reached", scope: "domain", domain: box.domain, max: MEMBER_QUOTA_PER_DOMAIN }, 429);
+      }
     }
 
     const out = { ok: true, address };
@@ -1509,22 +1556,8 @@ export async function handleInboxRoutes(request, env, url, user) {
       out.note = cleanNote;
     }
 
-    if (hasTtl) {
-      const role = user.role;
-      const requested = body.days !== undefined ? Number(body.days) * 86400 : Number(body.ttl);
-      let ttl;
-      if (role === "member") ttl = TTL_ROLE.member;
-      else if (!Number.isFinite(requested) || requested <= 0) ttl = TTL_ROLE[role] || 14 * 86400;
-      else ttl = Math.min(Math.max(requested, TTL_MIN), TTL_MAX_ROLE[role] || TTL_MAX);
-      const t = now();
-      let newExp = Math.max(Number(box.expires_at) || 0, t + ttl * 1000);
-      if (role === "member") {
-        const maxExp = Number(box.created_at) + TTL_ROLE.member * 2 * 1000;
-        if (Number(box.expires_at) >= maxExp || maxExp <= t) {
-          return json({ error: "extend_limit_reached", max_expires_at: maxExp }, 403);
-        }
-        newExp = Math.min(newExp, maxExp);
-      }
+    if (ttlPlan) {
+      const { ttl, newExp } = ttlPlan;
       await env.DB.batch([
         env.DB.prepare(`UPDATE inboxes SET expires_at = ?2 WHERE address = ?1`).bind(address, newExp),
         env.DB.prepare(`UPDATE messages SET expires_at = ?2 WHERE inbox = ?1 AND expires_at < ?2`).bind(address, newExp),
@@ -1638,12 +1671,13 @@ export async function handleInboxRoutes(request, env, url, user) {
     const obj = await fileGet(env, att.r2_key);
     if (!obj) return json({ error: "attachment_not_found" }, 404);
     const safe = String(att.filename || "lampiran").replace(/["\\\r\n]/g, "_");
+    const asciiSafe = safe.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_") || "lampiran";
     const safeMime = safeAttachmentMime(att.mime);
     await audit(env, user, "attachment.download", `${address}/${attId}`, null, request);
     return new Response(obj.body, {
       headers: {
         "content-type": safeMime,
-        "content-disposition": `attachment; filename="${safe}"; filename*=UTF-8''${encodeURIComponent(safe)}`,
+        "content-disposition": `attachment; filename="${asciiSafe}"; filename*=UTF-8''${encodeURIComponent(safe)}`,
         "cache-control": "no-store",
       },
     });

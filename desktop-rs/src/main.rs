@@ -118,7 +118,15 @@ fn suggest_download_path(url_str: &str, default_path: &std::path::Path) -> PathB
         })
         .unwrap_or_else(|| "menyurat-download".to_string());
 
-    let safe_name = sanitize_filename(&filename);
+    let mut safe_name = sanitize_filename(&filename);
+    const DANGEROUS_EXTS: &[&str] = &[
+        ".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".jse",
+        ".scr", ".com", ".pif", ".lnk", ".hta", ".cpl", ".reg", ".msc",
+    ];
+    let lower_name = safe_name.to_ascii_lowercase();
+    if DANGEROUS_EXTS.iter().any(|ext| lower_name.ends_with(ext)) {
+        safe_name.push_str(".download");
+    }
 
     let mut target = base_dir.join(&safe_name);
     if target.exists() {
@@ -132,12 +140,21 @@ fn suggest_download_path(url_str: &str, default_path: &std::path::Path) -> PathB
             .and_then(|s| s.to_str())
             .map(|e| format!(".{e}"))
             .unwrap_or_default();
+        let mut found = false;
         for idx in 1..1000 {
             let candidate = base_dir.join(format!("{stem} ({idx}){ext}"));
             if !candidate.exists() {
                 target = candidate;
+                found = true;
                 break;
             }
+        }
+        if !found {
+            let ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            target = base_dir.join(format!("{stem}-{ts}{ext}"));
         }
     }
     target
@@ -152,7 +169,15 @@ fn main() -> wry::Result<()> {
             } else {
                 p.scheme() == "https"
             };
-            if scheme_ok {
+            let host_ok = if cfg!(debug_assertions) {
+                true
+            } else {
+                p.host_str().is_some_and(|h| {
+                    let hl = h.to_ascii_lowercase();
+                    hl == "menyurat.me" || hl.ends_with(".menyurat.me")
+                })
+            };
+            if scheme_ok && host_ok {
                 p.host_str().map(|h| (
                     u.to_string(),
                     (p.scheme().to_string(), h.to_ascii_lowercase(), p.port_or_known_default()),
@@ -214,11 +239,12 @@ fn main() -> wry::Result<()> {
             let effective = req_url.strip_prefix("blob:").unwrap_or(&req_url);
             if let Ok(parsed) = Url::parse(effective) {
                 let is_cf_challenge = parsed.host_str().is_some_and(|h| h.eq_ignore_ascii_case("challenges.cloudflare.com"));
-                if !is_cf_challenge && is_internal_url(&parsed, win_custom_origin.as_ref()) {
+                let is_api_path = parsed.path().starts_with("/api/");
+                if !is_cf_challenge && !is_api_path && is_internal_url(&parsed, win_custom_origin.as_ref()) {
                     let _ = proxy.send_event(req_url);
                     return false;
                 }
-                if !req_url.starts_with("blob:") && matches!(parsed.scheme(), "http" | "https" | "mailto") {
+                if !is_api_path && !req_url.starts_with("blob:") && matches!(parsed.scheme(), "http" | "https" | "mailto") {
                     let _ = open::that(&req_url);
                 }
             }
@@ -226,9 +252,10 @@ fn main() -> wry::Result<()> {
         })
         .with_download_started_handler(move |req_url, default_path| {
             let effective_url = req_url.strip_prefix("blob:").unwrap_or(&req_url);
-            let allowed = Url::parse(effective_url)
-                .ok()
-                .is_some_and(|p| is_internal_url(&p, dl_custom_origin.as_ref()));
+            let allowed = Url::parse(effective_url).ok().is_some_and(|p| {
+                let is_cf = p.host_str().is_some_and(|h| h.eq_ignore_ascii_case("challenges.cloudflare.com"));
+                !is_cf && is_internal_url(&p, dl_custom_origin.as_ref())
+            });
             if !allowed {
                 return false;
             }

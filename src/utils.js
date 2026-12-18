@@ -166,7 +166,7 @@ export const SEC_HEADERS = {
   "x-frame-options": "DENY",
   "referrer-policy": "no-referrer",
   "permissions-policy": "geolocation=(), microphone=(), camera=()",
-  "content-security-policy": "default-src 'self'; script-src 'self' https://challenges.cloudflare.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https://challenges.cloudflare.com https://cloudflareinsights.com; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests",
+  "content-security-policy": "default-src 'self'; script-src 'self' https://challenges.cloudflare.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://challenges.cloudflare.com https://cloudflareinsights.com; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests",
   "cross-origin-opener-policy": "same-origin",
   "cross-origin-resource-policy": "same-origin",
 };
@@ -223,7 +223,7 @@ export async function paramsFor(request, url) {
 
 const CSP_INLINE_CACHE = new Map();
 const CSP_CACHE_MAX = 32;
-const CSP_BASE = "default-src 'self'; script-src 'self' %HASHES% https://challenges.cloudflare.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https://challenges.cloudflare.com https://cloudflareinsights.com; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests";
+const CSP_BASE = "default-src 'self'; script-src 'self' %HASHES% https://challenges.cloudflare.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https://challenges.cloudflare.com https://cloudflareinsights.com; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests";
 
 function b64(buf) {
   const bytes = new Uint8Array(buf);
@@ -449,9 +449,17 @@ export const tombstoneRow = (env, address) =>
 
 export async function deleteFilesBatched(env, keys, batchSize = 20) {
   const unique = [...new Set((keys || []).filter(Boolean))];
+  const failed = new Set();
   for (let i = 0; i < unique.length; i += batchSize) {
-    await Promise.allSettled(unique.slice(i, i + batchSize).map((k) => fileDel(env, k)));
+    const chunk = unique.slice(i, i + batchSize);
+    const res = await Promise.allSettled(chunk.map((k) => fileDel(env, k)));
+    res.forEach((r, idx) => {
+      if (r.status !== "fulfilled" || r.value === false) {
+        failed.add(chunk[idx]);
+      }
+    });
   }
+  return { failed };
 }
 
 export async function purgeInboxContents(env, address) {
@@ -507,20 +515,42 @@ export async function ensureInbox(env, address, domain, userId = null, ttlSec = 
         safeExp = Math.min(safeExp, Math.max(Number(existing.expires_at) || 0, capExp));
       }
       const nextNote = cleanNote !== null ? cleanNote : existing.note || null;
-      const nextPersona = personaJson !== null ? personaJson : existing.persona_json || null;
-      await env.DB.batch([
+      const nextPersona = existing.persona_json || personaJson || null;
+      const stmts = [
         env.DB.prepare(`UPDATE inboxes SET last_seen = ?2, expires_at = ?3, note = ?4, persona_json = ?5 WHERE address = ?1`).bind(address, t, safeExp, nextNote, nextPersona),
         env.DB.prepare(`INSERT OR IGNORE INTO address_tombstones (address, user_id, created_at) VALUES (?1, ?2, ?3)`).bind(address, userId, baseCreated),
-      ]);
+      ];
+      if (safeExp > Number(existing.expires_at || 0)) {
+        stmts.push(
+          env.DB.prepare(`UPDATE messages SET expires_at = ?2 WHERE inbox = ?1 AND expires_at < ?2`).bind(address, safeExp),
+          env.DB.prepare(`UPDATE attachments SET expires_at = ?2 WHERE inbox = ?1 AND expires_at < ?2`).bind(address, safeExp),
+        );
+      }
+      await env.DB.batch(stmts);
       return { address, domain, created_at: existing.created_at, expires_at: safeExp, note: nextNote, persona_json: nextPersona };
     }
-    await purgeInboxContents(env, address);
-    const claimRes = await env.DB.prepare(
-      `UPDATE inboxes SET user_id = ?2, created_at = ?3, expires_at = ?4, last_seen = ?5, pinned = 0, note = ?6, persona_json = ?7 WHERE address = ?1 AND user_id IS NULL`
-    ).bind(address, userId, origCreated, exp, t, cleanNote, personaJson).run();
+    const enforceMemberQuotaOnClaim = Boolean(maxTotalSec && userId);
+    const claimRes = enforceMemberQuotaOnClaim
+      ? await env.DB.prepare(
+          `UPDATE inboxes SET user_id = ?2, created_at = ?3, expires_at = ?4, last_seen = ?5, pinned = 0, favorite = 0, note = ?6, persona_json = ?7
+            WHERE address = ?1 AND user_id IS NULL
+              AND (SELECT COUNT(*) FROM inboxes WHERE user_id = ?2 AND domain = ?8 AND (expires_at > ?5 OR pinned = 1)) < ?9`
+        ).bind(address, userId, origCreated, exp, t, cleanNote, personaJson, domain, MEMBER_QUOTA_PER_DOMAIN).run()
+      : await env.DB.prepare(
+          `UPDATE inboxes SET user_id = ?2, created_at = ?3, expires_at = ?4, last_seen = ?5, pinned = 0, favorite = 0, note = ?6, persona_json = ?7 WHERE address = ?1 AND user_id IS NULL`
+        ).bind(address, userId, origCreated, exp, t, cleanNote, personaJson).run();
     if (claimRes && claimRes.meta && claimRes.meta.changes === 0) {
+      if (enforceMemberQuotaOnClaim) {
+        const cntRow = await env.DB.prepare(
+          `SELECT COUNT(*) AS n FROM inboxes WHERE user_id = ?1 AND domain = ?2 AND (expires_at > ?3 OR pinned = 1)`
+        ).bind(userId, domain, t).first();
+        if (cntRow && cntRow.n >= MEMBER_QUOTA_PER_DOMAIN) {
+          return { conflict: true, quota_exceeded: true, address, domain };
+        }
+      }
       return { conflict: true, address, domain };
     }
+    await purgeInboxContents(env, address);
     const stmts = [
       env.DB.prepare(
         `UPDATE matrix_accounts SET status = 'archived', updated_at = ?3 WHERE address = ?1 AND user_id != ?2 AND status != 'archived'`
@@ -578,7 +608,7 @@ export async function inboxRowOrRestoreFromMatrix(env, address, actingUser = nul
     if (actingUser && mx.user_id !== actingUser.id) return box;
     const domain = address.split("@")[1] || "";
     const u = await env.DB.prepare(`SELECT role, status, email FROM users WHERE id = ?1`).bind(mx.user_id).first();
-    if (u && u.status && u.status !== "approved") return box;
+    if (!u || u.status !== "approved") return box;
     const role = u ? (u.role || "member") : "member";
     const isAutoTag = mx.tag === "#Auto" || mx.tag === "#Inbox" || /^#Alt-\d+$/i.test(String(mx.tag || ""));
     if (role === "member") {

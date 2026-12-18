@@ -99,11 +99,11 @@
         </tr>
         <tr>
           <td>Inbox &amp; Email Masuk (Role <strong>VIP &amp; Admin</strong>)</td>
-          <td><strong>1 jam hingga 90 hari</strong> (sesuai pilihan), atau selama berstatus <em>Disimpan Permanen (Pinned)</em></td>
+          <td><strong>1 jam hingga 90 hari</strong> (sesuai pilihan), atau permanen jika diaktifkan opsi <em>Simpan permanen</em> (berbeda dari <em>Pin favorit</em> yang hanya menyematkan posisi di atas)</td>
         </tr>
         <tr>
           <td>Inbox &amp; Email Masuk (Role <strong>Owner</strong>)</td>
-          <td><strong>1 jam hingga 365 hari</strong>, atau selama berstatus <em>Disimpan Permanen (Pinned)</em></td>
+          <td><strong>1 jam hingga 365 hari</strong>, atau permanen jika diaktifkan opsi <em>Simpan permanen</em></td>
         </tr>
         <tr>
           <td>Log Email Keluar (<code>sent_messages</code>) &amp; Ledger Inbox</td>
@@ -134,7 +134,7 @@
 
     <h2>3. Kapan &amp; Bagaimana Data Dihapus Otomatis</h2>
     <ul>
-      <li><strong>Pembersihan Terjadwal (Cron Otomatis Tiap 10 Menit):</strong> Worker menjalankan tugas terjadwal (<code>*/10 * * * *</code>) setiap 10 menit untuk menghapus secara permanen seluruh email masuk, log email keluar terkait, lampiran di KV/R2, file <code>.eml</code>, webhook, dan alamat inbox yang telah melewati waktu kedaluwarsa (<code>expires_at</code>) dan tidak berstatus disimpan permanen.</li>
+      <li><strong>Pembersihan Terjadwal (Cron Otomatis Tiap 10 Menit):</strong> Worker menjalankan tugas terjadwal (<code>*/10 * * * *</code>) setiap 10 menit untuk menghapus secara permanen seluruh email masuk, log email keluar terkait, lampiran di KV/R2, file <code>.eml</code>, webhook, dan alamat inbox yang telah melewati waktu kedaluwarsa (<code>expires_at</code>) dan tidak berstatus <em>Simpan permanen</em> (alamat dengan <em>Pin favorit</em> biasa tetap tunduk pada masa aktif).</li>
       <li><strong>Penghapusan Manual Seketika:</strong> Pengguna dapat menghapus pesan satuan, mengosongkan seluruh isi inbox, menghapus riwayat terkirim, mencabut konfigurasi Telegram, atau menghapus alamat inbox kapan saja. Penghapusan langsung memusnahkan objek file mentah/lampiran di KV/R2 terlebih dahulu diikuti baris database D1.</li>
     </ul>
 

@@ -63,9 +63,9 @@ export async function pushTelegramForEmail(env, userId, payload) {
 
     const lines = [
       `<b>Email Masuk — menyurat.me</b>`,
-      `<b>Ke:</b> <code>${escapeTgHtml(payload.to)}</code>`,
-      `<b>Dari:</b> ${escapeTgHtml(payload.from || "-")}`,
-      `<b>Subjek:</b> ${escapeTgHtml(payload.subject || "(tanpa subjek)")}`,
+      `<b>Ke:</b> <code>${escapeTgHtml(String(payload.to || "").slice(0, 200))}</code>`,
+      `<b>Dari:</b> ${escapeTgHtml(String(payload.from || "-").slice(0, 200))}`,
+      `<b>Subjek:</b> ${escapeTgHtml(String(payload.subject || "(tanpa subjek)").slice(0, 300))}`,
     ];
     if (payload.otp) {
       lines.push(`<b>Kode OTP:</b> <code>${escapeTgHtml(payload.otp)}</code>`);
@@ -85,6 +85,7 @@ export async function handleOutboundRoutes(request, env, url, user) {
 
   /* ---------- Telegram Bot Settings ---------- */
   if (p === "/api/telegram" && method === "GET") {
+    if (user.authType !== "session") return json({ error: "session_required" }, 403);
     const row = await env.DB.prepare(
       `SELECT chat_id, enabled, otp_only, skip_spam, updated_at FROM telegram_settings WHERE user_id = ?1`
     ).bind(user.id).first();

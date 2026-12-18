@@ -150,14 +150,14 @@ describe("1. Login + Lockout & Guest /api/auth/me", () => {
     for (let i = 1; i <= 4; i++) {
       const state = await hitLogin(env, ip, email);
       expect(state.blocked).toBe(false);
-      const res = await failLogin(env, state.key, state.row);
+      const res = await failLogin(env, state.key, state.acctKey);
       expect(res.remaining).toBe(5 - i);
     }
 
     // 5th failure triggers 15-minute lockout (900 seconds)
     const fifth = await hitLogin(env, ip, email);
     expect(fifth.blocked).toBe(false);
-    const lockRes = await failLogin(env, fifth.key, fifth.row);
+    const lockRes = await failLogin(env, fifth.key, fifth.acctKey);
     expect(lockRes.locked_for).toBe(900);
 
     // Subsequent check must be blocked
@@ -742,7 +742,7 @@ describe("6. Hardening Regressions (Atomic hitRate, CSP Hash Key, Schema Complet
     expect(whSrc).toContain("inboxRowOrRestoreFromMatrix(env, address, user)");
     expect(whSrc).toContain('if (!isVaultConfigured(env)) return json({ error: "vault_unconfigured" }, 503);');
     expect(whSrc).not.toContain("(await encryptVaultField(env, secret)) || secret");
-    expect(whSrc).toContain("if (!whHost || ownDom || !(await resolveAndValidateWebhookHost(h.url)))");
+    expect(whSrc).toContain("if (!whHost || ownDom || !(await resolveAndValidateWebhookHost(h.url, env.APP_HOST || \"menyurat.me\")))");
   });
 
   it("strips HTML payloads in detectServiceFromEmail and revokes API keys on password change", () => {
@@ -1169,7 +1169,7 @@ describe("9. Post-Audit Security Regressions (Vault AAD, MIME, WebAuthn UV, 2FA,
 
   it("prepareEmailHtml strips <meta> tags and admin endpoints clamp limit >= 1", () => {
     const appSrc = fs.readFileSync(path.resolve("public/app.js"), "utf8");
-    expect(appSrc).toContain(".replace(/<(?:base|meta)\\b[^>]*>/gi");
+    expect(appSrc).toContain(".replace(/<(?:base|meta|link)\\b[^>]*>/gi");
 
     const adminSrc = fs.readFileSync(path.resolve("src/routes/admin.js"), "utf8");
     const matches = adminSrc.match(/Math\.max\(1,\s*Math\.min\(/g) || [];
@@ -1471,7 +1471,7 @@ describe("12. Post-Audit P0/P1/P2 Regression Suite", () => {
     expect(appSrc).toContain('on("addrPinFilter"');
     expect(appSrc).toContain('data-fav=');
     expect(appSrc).toContain('favorite: next');
-    expect(swSrc).toContain('const CACHE = "menyurat-v47";');
+    expect(swSrc).toContain('const CACHE = "menyurat-v48";');
   });
 
   it("P1: destroys both __Host-mn_session and legacy mn_session on logout and keeps first cookie occurrence", async () => {
@@ -1557,7 +1557,7 @@ describe("12. Post-Audit P0/P1/P2 Regression Suite", () => {
     expect(inboxSrc).not.toContain("slice(0, 25)");
     expect(utilsSrc).not.toContain("RATE_LIMIT_EXEMPT");
     expect(outSrc).toContain("WHERE t.user_id = ?1 AND u.status = 'approved'");
-    expect(whSrc).toContain("AND (i.user_id IS NULL OR u.status = 'approved')");
+    expect(whSrc).toContain("AND (i.user_id IS NULL OR (u.status = 'approved' AND u.role != 'member'))");
 
     const optRes = await worker.fetch(new Request("https://menyurat.me/api/telegram", {
       method: "OPTIONS",
@@ -1579,5 +1579,32 @@ describe("12. Post-Audit P0/P1/P2 Regression Suite", () => {
     );
     expect(apiKeySendRes.status).toBe(403);
     expect((await apiKeySendRes.json()).error).toBe("session_required");
+  });
+
+  it("13. Deep Audit Regressions: blocks external X-Menyurat-Injected spoofing, Unicode filename HTTP 500, dark-mode pin token, and GET /api/telegram API-key access", async () => {
+    const emailSrc = fs.readFileSync(path.resolve("src/email-handler.js"), "utf8");
+    const inboxSrc = fs.readFileSync(path.resolve("src/routes/inbox.js"), "utf8");
+    const utilsSrc = fs.readFileSync(path.resolve("src/utils.js"), "utf8");
+    const indexSrc = fs.readFileSync(path.resolve("public/index.html"), "utf8");
+    const appSrc = fs.readFileSync(path.resolve("public/app.js"), "utf8");
+
+    expect(emailSrc).toContain("const isInjected = Boolean(options?.injected);");
+    expect(emailSrc).not.toContain("parsed.headers?.injected");
+    expect(inboxSrc).toContain("const asciiSafe =");
+    expect(inboxSrc).toContain("COALESCE(m.category, 'primary') != 'spam'");
+    expect(utilsSrc).toContain("pinned = 0, favorite = 0");
+    expect(indexSrc).not.toContain("--accent-soft");
+    expect(appSrc).toContain("if (!state.me || !$(\"appShell\")) return;");
+    expect(appSrc).toContain("x-dns-prefetch-control");
+
+    const { handleOutboundRoutes } = await import("../src/routes/outbound.js");
+    const tgGetRes = await handleOutboundRoutes(
+      new Request("https://menyurat.me/api/telegram", { method: "GET" }),
+      createMockEnv(),
+      new URL("https://menyurat.me/api/telegram"),
+      { id: "u-1", email: "u@menyurat.me", role: "vip", authType: "api_key" },
+    );
+    expect(tgGetRes.status).toBe(403);
+    expect((await tgGetRes.json()).error).toBe("session_required");
   });
 });
