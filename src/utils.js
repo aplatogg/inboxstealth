@@ -36,27 +36,36 @@ const FIRST = [
   "dimas","intan","fajar","nadia","reza","sari","yoga","lia","hafiz","tari",
   "galih","wulan","arif","ratna","bayu","sinta","eko","mega","hendra","vina",
   "irfan","citra","doni","ayu","fauzi","nisa","gunawan","tika","ilham","diah",
-  "joko","lisa","kurnia","mira","lukman","okta","maulana","prima","nanda","rika"
+  "joko","lisa","kurnia","mira","lukman","okta","maulana","prima","nanda","rika",
+  "aditya","bagas","bima","naufal","rafi","satria","teguh","yusuf","zaki","alya",
+  "anisa","kartika","lestari","rahma","zahra","dina","rina","indah","kirana","salma"
+];
+const MIDDLE = [
+  "adi","alam","arga","bagus","bintang","candra","darma","dewa","dwi","erlangga",
+  "galang","guntur","hadi","jaya","kusuma","maha","nugraha","pradipta","raka","surya",
+  "wira","wisnu","yudha","ayu","cahaya","dara","dian","fitria","gita","harum",
+  "kemala","kencana","larasati","mayang","melati","mutiara","nirmala","permata","puspita","ratna"
 ];
 const LAST = [
   "janeru","pratama","saputra","wijaya","nugroho","rahmawati","setiawan","kusuma",
   "haryanto","permata","firdaus","anggraini","wibowo","lestari","sanjaya","maulida",
   "prakoso","safitri","gunadi","ardiani","susanto","handayani","nurhadi","oktaviani",
   "purnama","suryani","taufik","utami","wahyudi","yuliani","firmansyah","ginting",
-  "habibi","iswara","jailani","karim","lubis","mahardika","nasution","pradana"
+  "habibi","iswara","jailani","karim","lubis","mahardika","nasution","pradana",
+  "budiman","cahyono","darmawan","hakim","hermawan","irawan","iskandar","lesmana","mulyadi","pangestu"
 ];
 const pickOne = (arr) => arr[Math.floor(Math.random() * arr.length)];
 export const digits = (n) => String(Math.floor(Math.random() * Math.pow(10, n))).padStart(n, "0");
 
 export function randLocal() {
   const f = pickOne(FIRST);
-  const l = pickOne(LAST);
-  if (f === l) return `${f}.${pickOne(LAST.filter((x) => x !== f))}`;
+  const m = pickOne(MIDDLE.filter((x) => x !== f));
+  const l = pickOne(LAST.filter((x) => x !== f && x !== m));
   const r = Math.random();
-  if (r < 0.55) return `${f}.${l}`;
-  if (r < 0.72) return `${f}${l}`;
-  if (r < 0.86) return `${f}.${l}${digits(2)}`;
-  return `${f}${digits(3)}`;
+  if (r < 0.45) return `${f}.${m}.${l}${digits(2)}`;
+  if (r < 0.70) return `${f}.${m}.${l}`;
+  if (r < 0.85) return `${f}.${l}${digits(2)}`;
+  return `${f}${m}${l}${digits(2)}`;
 }
 
 export function validLocal(s) {

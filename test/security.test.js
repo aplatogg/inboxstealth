@@ -6,6 +6,7 @@ import worker, {
   generatePersona,
   localPartFromPersona,
   generateFixedPassword,
+  getPersonaPoolStats,
   isValidCsrfRequest,
   isSafeWebhookUrl,
   isSafePublicIpv6,
@@ -835,12 +836,25 @@ describe("6. Hardening Regressions (Atomic hitRate, CSP Hash Key, Schema Complet
 });
 
 describe("Worldwide Persona Generator", () => {
-  it("generates complete Google-Maps-valid personas across all 18 countries, eu, and random with full state names", () => {
+  it("generates complete Google-Maps-valid 3-word personas across all 18 countries, eu, and random with large pools", () => {
     const regions = ["id", "us", "gb", "de", "fr", "nl", "es", "it", "jp", "kr", "cn", "sg", "my", "th", "au", "ca", "br", "ae"];
+    const poolStats = getPersonaPoolStats();
     for (const r of regions) {
+      expect(poolStats[r].maleFirst).toBeGreaterThanOrEqual(50);
+      expect(poolStats[r].femaleFirst).toBeGreaterThanOrEqual(50);
+      expect(poolStats[r].maleMiddle).toBeGreaterThanOrEqual(30);
+      expect(poolStats[r].femaleMiddle).toBeGreaterThanOrEqual(30);
+      expect(poolStats[r].last).toBeGreaterThanOrEqual(50);
+
       const p = generatePersona(r);
       expect(p.region).toBe(r);
-      expect(p.full_name).toBeTruthy();
+      expect(p.first_name).toBeTruthy();
+      expect(p.middle_name).toBeTruthy();
+      expect(p.last_name).toBeTruthy();
+      expect(p.first_name.toLowerCase()).not.toBe(p.middle_name.toLowerCase());
+      expect(p.first_name.toLowerCase()).not.toBe(p.last_name.toLowerCase());
+      expect(p.middle_name.toLowerCase()).not.toBe(p.last_name.toLowerCase());
+      expect(p.full_name.trim().split(/\s+/).length).toBeGreaterThanOrEqual(3);
       expect(p.username).toMatch(/^[a-z0-9]+$/);
       expect(["Male", "Female"]).toContain(p.gender);
       expect(p.dob).toMatch(/^\d{4}-\d{2}-\d{2}$/);
@@ -857,7 +871,17 @@ describe("Worldwide Persona Generator", () => {
       expect(p.maps_url).toBe(`https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`);
 
       const local = localPartFromPersona(p);
-      expect(local).toMatch(/^[a-z0-9]+\.[a-z0-9]+\d{2,3}$/);
+      expect(local).toMatch(/^[a-z0-9]+(?:\.[a-z0-9]+){1,2}\d{2,3}$/);
+      expect(local.length).toBeGreaterThanOrEqual(3);
+      expect(local.length).toBeLessThanOrEqual(64);
+    }
+
+    for (const sampleRegion of ["id", "us", "jp", "de", "random"]) {
+      const seen = new Set();
+      for (let i = 0; i < 100; i++) {
+        seen.add(generatePersona(sampleRegion).full_name);
+      }
+      expect(seen.size).toBeGreaterThanOrEqual(95);
     }
 
     const eu = generatePersona("eu");
