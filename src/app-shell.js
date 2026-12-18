@@ -374,13 +374,14 @@ export const APP_SHELL_HTML = `
     <section id="addressesView" hidden>
       <div class="searchaddr">
         <input id="addrSearch" type="search" placeholder="Cari alamat" aria-label="Cari alamat">
+        <button type="button" class="btn btn-sm addr-pin-filter" id="addrPinFilter" aria-pressed="false" title="Tampilkan hanya alamat yang dipin">Dipin <span class="n" id="addrPinCount">0</span></button>
         <label class="selall"><input type="checkbox" id="selAll"> Pilih semua</label>
       </div>
       <div class="bulkbar" id="bulkBar" hidden>
         <span class="n" id="bulkCount">0 dipilih</span>
         <button class="btn btn-sm" id="bulkExtend">Perpanjang</button>
-        <button class="btn btn-sm" id="bulkPin">Simpan</button>
-        <button class="btn btn-sm" id="bulkUnpin">Lepas</button>
+        <button class="btn btn-sm" id="bulkPin">Pin</button>
+        <button class="btn btn-sm" id="bulkUnpin">Lepas pin</button>
         <span class="sp"></span>
         <button class="btn btn-sm" id="bulkExport">Ekspor</button>
         <button class="btn btn-sm" id="bulkDel">Hapus</button>

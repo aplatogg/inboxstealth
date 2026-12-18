@@ -452,6 +452,8 @@
   .aitem:only-child{border-radius:var(--radius-card)}
   .aitem:hover{background:var(--raised)}
   .aitem.live{box-shadow:inset 3px 0 0 var(--accent)}
+  .aitem.pinned{background:color-mix(in srgb,var(--accent-soft, #f7ede4) 48%,var(--surface))}
+  .aitem.pinned:hover{background:color-mix(in srgb,var(--accent-soft, #f7ede4) 72%,var(--surface))}
   .aitem .addr{min-width:0;display:flex;align-items:center}
   .aitem .addr-open{
     display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;
@@ -466,6 +468,17 @@
   .aitem .meta .chip{justify-content:center;text-align:center;font-variant-numeric:tabular-nums;width:100%}
   .aitem .acts{display:flex;gap:6px;align-items:center;justify-content:flex-end;position:relative}
   .aitem .more-btn{min-width:32px;padding:0 10px;font-size:15px;font-weight:600;line-height:1}
+  .aitem .pin-btn{display:inline-flex;align-items:center;justify-content:center;width:32px;min-width:32px;height:30px;padding:0;color:var(--muted)}
+  .aitem .pin-btn:hover{color:var(--accent);border-color:var(--accent)}
+  .aitem .pin-btn.active{color:var(--accent);background:var(--accent-soft, #f7ede4);border-color:color-mix(in srgb,var(--accent) 45%,transparent)}
+  .aitem .pin-btn svg,.pin-ico{width:14px;height:14px;display:inline-block;vertical-align:-2px;flex:0 0 auto}
+  .pin-ico{color:var(--accent)}
+  .addr-pin-filter{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+  .addr-pin-filter .n{font-variant-numeric:tabular-nums;opacity:.75;font-size:11.5px}
+  .addr-pin-filter.active{background:var(--accent);color:#fff;border-color:var(--accent)}
+  .addr-pin-filter.active .n{opacity:1}
+  .asi-pin{color:var(--accent);margin-right:4px;display:inline-flex;align-items:center}
+  .asi-pin svg{width:13px;height:13px;display:block}
 
   /* AccountMatrix (#/matrix) */
   .mx-composer{
@@ -869,7 +882,7 @@
     .aitem .addr-open .addr-txt{white-space:normal;word-break:break-all}
     .aitem .meta{display:flex;grid-column:2;grid-row:2;justify-content:flex-start;gap:6px}
     .aitem .meta .chip{width:auto}
-    .aitem .acts{grid-column:3;grid-row:1 / span 2;align-self:center}
+    .aitem .acts{grid-column:3;grid-row:1 / span 2;align-self:center;gap:6px}
     .mx-row{grid-template-columns:minmax(0,1fr) auto;gap:8px 10px;padding:12px 14px}
     .mx-svc{grid-column:1;grid-row:1}
     .mx-id{grid-column:1;grid-row:2}

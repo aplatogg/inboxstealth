@@ -1467,7 +1467,10 @@ describe("12. Post-Audit P0/P1/P2 Regression Suite", () => {
     expect(shellSrc).toContain('<form id="composeForm">');
     expect(shellSrc).not.toContain('method="dialog" id="composeForm"');
     expect(shellSrc).toContain('id="uiPromptDlg"');
-    expect(swSrc).toContain('const CACHE = "menyurat-v45";');
+    expect(shellSrc).toContain('id="addrPinFilter"');
+    expect(appSrc).toContain('on("addrPinFilter"');
+    expect(appSrc).toContain('class="btn btn-sm pin-btn');
+    expect(swSrc).toContain('const CACHE = "menyurat-v46";');
   });
 
   it("P1: destroys both __Host-mn_session and legacy mn_session on logout and keeps first cookie occurrence", async () => {
