@@ -1203,10 +1203,10 @@ export async function handleInboxRoutes(request, env, url, user) {
 
   if (p === "/api/my/inboxes" && method === "GET") {
     const { results } = await env.DB.prepare(
-      `SELECT i.address, i.domain, i.created_at, i.expires_at, i.pinned, i.note,
+      `SELECT i.address, i.domain, i.created_at, i.expires_at, i.pinned, i.favorite, i.note,
               (SELECT COUNT(*) FROM messages m WHERE m.inbox = i.address AND (m.expires_at > ?2 OR i.pinned = 1)) AS messages
          FROM inboxes i WHERE i.user_id = ?1 AND (i.expires_at > ?2 OR i.pinned = 1)
-        ORDER BY i.pinned DESC, i.last_seen DESC LIMIT 100`
+        ORDER BY i.favorite DESC, i.last_seen DESC LIMIT 100`
     ).bind(user.id, now()).all();
     return json({ inboxes: results || [] });
   }
@@ -1426,7 +1426,7 @@ export async function handleInboxRoutes(request, env, url, user) {
       persona = generatePersona("random");
       await env.DB.prepare(`UPDATE inboxes SET persona_json = ?2 WHERE address = ?1`).bind(address, JSON.stringify(persona)).run();
     }
-    return json({ address, domain: box.domain, expires_at: box.expires_at, pinned: box.pinned, note: box.note || null, persona, messages: await listMessages(env, address) });
+    return json({ address, domain: box.domain, expires_at: box.expires_at, pinned: box.pinned, favorite: box.favorite || 0, note: box.note || null, persona, messages: await listMessages(env, address) });
   }
 
   if (mInbox && method === "DELETE") {
@@ -1473,7 +1473,8 @@ export async function handleInboxRoutes(request, env, url, user) {
     const hasNote = body && body.note !== undefined;
     const hasTtl = body && (body.ttl !== undefined || body.days !== undefined);
     const hasPinned = body && body.pinned !== undefined;
-    if (!hasNote && !hasTtl && !hasPinned) {
+    const hasFavorite = body && body.favorite !== undefined;
+    if (!hasNote && !hasTtl && !hasPinned && !hasFavorite) {
       return json({ error: "nothing_to_update" }, 400);
     }
 
@@ -1539,6 +1540,13 @@ export async function handleInboxRoutes(request, env, url, user) {
       await env.DB.prepare(`UPDATE inboxes SET pinned = ?2 WHERE address = ?1`).bind(address, pinned).run();
       await audit(env, user, "inbox.pin", address, { pinned }, request);
       out.pinned = pinned;
+    }
+
+    if (hasFavorite) {
+      const favorite = (body.favorite === true || body.favorite === 1 || body.favorite === "1") ? 1 : 0;
+      await env.DB.prepare(`UPDATE inboxes SET favorite = ?2 WHERE address = ?1`).bind(address, favorite).run();
+      await audit(env, user, "inbox.favorite", address, { favorite }, request);
+      out.favorite = favorite;
     }
 
     return json(out);

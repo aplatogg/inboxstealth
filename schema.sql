@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS inboxes (
   last_seen   INTEGER NOT NULL,
   user_id     TEXT,
   pinned      INTEGER NOT NULL DEFAULT 0,
+  favorite    INTEGER NOT NULL DEFAULT 0,
   note        TEXT,
   persona_json TEXT
 );
@@ -55,6 +56,8 @@ CREATE INDEX IF NOT EXISTS idx_inboxes_domain
   ON inboxes(domain);
 CREATE INDEX IF NOT EXISTS idx_inboxes_user
   ON inboxes(user_id, pinned DESC, last_seen DESC);
+CREATE INDEX IF NOT EXISTS idx_inboxes_user_fav
+  ON inboxes(user_id, favorite DESC, last_seen DESC);
 
 -- Seed domain dipisah ke seed.sql (dibuat otomatis oleh deploy.ps1 / diisi manual).
 

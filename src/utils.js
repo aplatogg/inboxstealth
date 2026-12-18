@@ -442,7 +442,7 @@ export async function streamToBytes(stream, limit = 10 * 1024 * 1024) {
 
 /* ---------------- inbox ---------------- */
 export const inboxRow = (env, address) =>
-  env.DB.prepare(`SELECT address, domain, user_id, created_at, expires_at, pinned, note, persona_json FROM inboxes WHERE address = ?1`).bind(address).first();
+  env.DB.prepare(`SELECT address, domain, user_id, created_at, expires_at, pinned, favorite, note, persona_json FROM inboxes WHERE address = ?1`).bind(address).first();
 
 export const tombstoneRow = (env, address) =>
   env.DB.prepare(`SELECT address, user_id, created_at FROM address_tombstones WHERE address = ?1`).bind(address).first();

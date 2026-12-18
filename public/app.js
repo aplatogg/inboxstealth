@@ -1254,7 +1254,7 @@ function renderAllAddrFilter(){
     const a = (m.inbox || "").toLowerCase();
     counts.set(a, (counts.get(a) || 0) + 1);
   }
-  const pinnedSet = new Set(addrs.filter((a) => !!a.pinned).map((a) => a.address.toLowerCase()));
+  const favSet = new Set(addrs.filter((a) => !!a.favorite).map((a) => a.address.toLowerCase()));
   const allKnown = new Map();
   for (const a of addrs) allKnown.set(a.address.toLowerCase(), a.note || "");
   for (const m of state.allMessages || []) {
@@ -1264,12 +1264,12 @@ function renderAllAddrFilter(){
   const prev = state.allAddrFilter || "";
   const optsHtml = ['<option value="">Semua alamat terdaftar (' + (state.allMessages || []).length + ')</option>']
     .concat([...allKnown.entries()].sort((a, b) => {
-      const pinDiff = (pinnedSet.has(b[0]) ? 1 : 0) - (pinnedSet.has(a[0]) ? 1 : 0);
-      if (pinDiff !== 0) return pinDiff;
+      const favDiff = (favSet.has(b[0]) ? 1 : 0) - (favSet.has(a[0]) ? 1 : 0);
+      if (favDiff !== 0) return favDiff;
       return (counts.get(b[0]) || 0) - (counts.get(a[0]) || 0);
     }).map(([addr, note]) => {
       const cnt = counts.get(addr) || 0;
-      const prefix = pinnedSet.has(addr) ? "★ " : "";
+      const prefix = favSet.has(addr) ? "★ " : "";
       const lbl = prefix + addr + (note ? " · " + note : "") + " (" + cnt + ")";
       return `<option value="${escAttr(addr)}">${esc(lbl)}</option>`;
     }));
@@ -1815,7 +1815,7 @@ const PIN_SVG_FILLED = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden
 function renderAddrSwitcher(){
   const wrap = $("addrSwitchWrap"), list = $("addrSwitchList");
   if (!wrap || !list) return;
-  const rows = [...(state.addressList || [])].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
+  const rows = [...(state.addressList || [])].sort((a, b) => (b.favorite ? 1 : 0) - (a.favorite ? 1 : 0));
   if (!state.address || rows.length <= 1) {
     wrap.hidden = true;
     wrap.removeAttribute("open");
@@ -1826,7 +1826,7 @@ function renderAddrSwitcher(){
     const cur = a.address === state.address;
     return `<button type="button" class="menu-item addr-switch-item" data-switch-addr="${escAttr(a.address)}" data-current="${cur}">
       <span class="asi-main">
-        <span class="asi-addr">${a.pinned ? `<span class="asi-pin" title="Dipin">${PIN_SVG_FILLED}</span>` : ""}${esc(a.address)}</span>
+        <span class="asi-addr">${a.favorite ? `<span class="asi-pin" title="Dipin">${PIN_SVG_FILLED}</span>` : ""}${esc(a.address)}</span>
         ${a.note ? `<span class="asi-note">${esc(a.note)}</span>` : ""}
       </span>
       <span class="chip${cur ? " ok" : ""}">${a.messages || 0}</span>
@@ -1855,20 +1855,20 @@ function renderAddresses(){
   const wrap = $("addressRows");
   if (!wrap) return;
   const all = state.addressList || [];
-  const pinnedCount = all.filter((a) => !!a.pinned).length;
-  if ($("addrPinCount")) $("addrPinCount").textContent = String(pinnedCount);
+  const favCount = all.filter((a) => !!a.favorite).length;
+  if ($("addrPinCount")) $("addrPinCount").textContent = String(favCount);
   const pf = $("addrPinFilter");
   if (pf) {
     pf.classList.toggle("active", !!state.addrPinOnly);
     pf.setAttribute("aria-pressed", state.addrPinOnly ? "true" : "false");
   }
   const q = (state.addrQuery || "").trim().toLowerCase();
-  const baseRows = state.addrPinOnly ? all.filter((a) => !!a.pinned) : all;
+  const baseRows = state.addrPinOnly ? all.filter((a) => !!a.favorite) : all;
   const filtered = q ? baseRows.filter((a) =>
     a.address.toLowerCase().includes(q) ||
     (a.note || "").toLowerCase().includes(q)
   ) : baseRows;
-  const rows = [...filtered].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
+  const rows = [...filtered].sort((a, b) => (b.favorite ? 1 : 0) - (a.favorite ? 1 : 0));
   const bb = $("bulkBar");
   if (bb) bb.hidden = !(state.sel && state.sel.size);
   if (!rows.length){
@@ -1889,13 +1889,14 @@ function renderAddresses(){
     const expTxt = left > 0 ? "sisa " + fmtLeft(left) : "kedaluwarsa";
     const live = state.address === a.address;
     const pinned = !!a.pinned;
+    const fav = !!a.favorite;
     const checked = state.sel && state.sel.has(a.address);
     const noteBadge = a.note ? `<span class="chip note-chip" title="${escAttr(a.note)}">${esc(a.note)}</span>` : "";
-    return `<div class="aitem${live ? " live" : ""}${pinned ? " pinned" : ""}">
+    return `<div class="aitem${live ? " live" : ""}${fav ? " pinned" : ""}">
       <span class="sel"><input type="checkbox" data-sel="${escAttr(a.address)}"${checked ? " checked" : ""} aria-label="Pilih ${escAttr(a.address)}"></span>
       <span class="addr">
         <button type="button" class="addr-open" data-open="${escAttr(a.address)}" title="Klik untuk membuka inbox ${escAttr(a.address)}">
-          ${pinned ? `<span class="pin-ico" title="Alamat dipin" aria-hidden="true">${PIN_SVG_FILLED}</span>` : ""}
+          ${fav ? `<span class="pin-ico" title="Alamat dipin" aria-hidden="true">${PIN_SVG_FILLED}</span>` : ""}
           <span class="addr-txt">${esc(a.address)}</span>
           ${noteBadge}
         </button>
@@ -1905,15 +1906,16 @@ function renderAddresses(){
         <span class="chip ${pinned || left > 0 ? "ok" : "no"}">${pinned ? "disimpan permanen" : expTxt}</span>
       </span>
       <span class="acts">
-        <button type="button" class="btn btn-sm pin-btn${pinned ? " active" : ""}" data-pin="${escAttr(a.address)}" data-pinned="${pinned ? 1 : 0}" title="${pinned ? "Lepas pin alamat" : "Pin alamat favorit (selalu di atas & permanen)"}" aria-label="${pinned ? "Lepas pin " : "Pin "}${escAttr(a.address)}" aria-pressed="${pinned ? "true" : "false"}">${pinned ? PIN_SVG_FILLED : PIN_SVG}</button>
+        <button type="button" class="btn btn-sm pin-btn${fav ? " active" : ""}" data-fav="${escAttr(a.address)}" data-faved="${fav ? 1 : 0}" title="${fav ? "Lepas pin alamat" : "Pin alamat favorit (tampil paling atas)"}" aria-label="${fav ? "Lepas pin " : "Pin "}${escAttr(a.address)}" aria-pressed="${fav ? "true" : "false"}">${fav ? PIN_SVG_FILLED : PIN_SVG}</button>
         <details class="rowmenu">
           <summary class="btn btn-sm more-btn" title="Menu aksi" aria-label="Menu aksi">⋯</summary>
           <div class="menu-pop">
             <button type="button" class="menu-item" data-copy="${escAttr(a.address)}">Salin alamat</button>
             <button type="button" class="menu-item" data-open-mx="${escAttr(a.address)}">Buka di Account Matrix</button>
             <button type="button" class="menu-item" data-note="${escAttr(a.address)}" data-cur-note="${escAttr(a.note || "")}">Label / catatan</button>
+            <button type="button" class="menu-item" data-fav="${escAttr(a.address)}" data-faved="${fav ? 1 : 0}">${fav ? "Lepas pin favorit" : "Pin favorit"}</button>
             <button type="button" class="menu-item" data-extend="${escAttr(a.address)}">Perpanjang masa aktif</button>
-            <button type="button" class="menu-item" data-pin="${escAttr(a.address)}" data-pinned="${pinned ? 1 : 0}">${pinned ? "Lepas pin" : "Pin alamat (permanen)"}</button>
+            <button type="button" class="menu-item" data-pin="${escAttr(a.address)}" data-pinned="${pinned ? 1 : 0}">${pinned ? "Lepas simpanan permanen" : "Simpan permanen"}</button>
             <button type="button" class="menu-item" data-qr="${escAttr(a.address)}">Kode QR</button>
             <button type="button" class="menu-item" data-export="${escAttr(a.address)}">Ekspor pesan</button>
             <button type="button" class="menu-item" data-wh="${escAttr(a.address)}">Webhook</button>
@@ -2011,6 +2013,27 @@ function renderAddresses(){
     b.addEventListener("click", () => openExport(b.dataset.export)));
   wrap.querySelectorAll("[data-wh]").forEach((b) =>
     b.addEventListener("click", () => openWebhook(b.dataset.wh)));
+  wrap.querySelectorAll("[data-fav]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      if (b.disabled) return;
+      const addr = b.dataset.fav;
+      const next = b.dataset.faved !== "1";
+      b.disabled = true;
+      try {
+        await api("/api/inbox/" + encodeURIComponent(addr), {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ favorite: next })
+        });
+        if (next) state.addrPage = 1;
+        toast(next ? "Alamat dipin ke atas" : "Pin alamat dilepas");
+        await loadAddresses();
+      } catch (e){
+        toast("Gagal: " + e.message, true);
+      } finally {
+        b.disabled = false;
+      }
+    }));
   wrap.querySelectorAll("[data-pin]").forEach((b) =>
     b.addEventListener("click", async () => {
       if (b.disabled) return;
@@ -2023,16 +2046,15 @@ function renderAddresses(){
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ pinned: next })
         });
-        if (next) state.addrPage = 1;
         if (state.address === addr) {
           state.pinned = next;
           store.pinned = next;
           tick(); renderTitle();
         }
-        toast(next ? "Alamat dipin ke atas & disimpan permanen" : "Pin alamat dilepas");
+        toast(next ? "Alamat disimpan permanen" : "Penyimpanan permanen dilepas");
         await loadAddresses();
       } catch (e){
-        const msg = e.code === "pin_requires_vip" ? "Fitur pin alamat khusus VIP ke atas." : e.message;
+        const msg = e.code === "pin_requires_vip" ? "Fitur simpan permanen khusus VIP ke atas." : e.message;
         toast("Gagal: " + msg, true);
       } finally {
         b.disabled = false;
@@ -4023,8 +4045,8 @@ function bindAppShellEvents(){
     const role = state.me ? state.me.role : "member";
     bulkPatch(role === "member" ? { days: 0 } : { ttl: 1209600 });
   });
-  on("bulkPin", "click", () => bulkPatch({ pinned: true }));
-  on("bulkUnpin", "click", () => bulkPatch({ pinned: false }));
+  on("bulkPin", "click", () => bulkPatch({ favorite: true }));
+  on("bulkUnpin", "click", () => bulkPatch({ favorite: false }));
   on("bulkDel", "click", bulkDelete);
   on("bulkExport", "click", bulkExport);
   on("createBtn", "click", () => createInbox($("localInput").value, null, ($("setupTtlWrap") && !$("setupTtlWrap").hidden) ? $("setupTtl").value : null, null, $("setupRegion") ? $("setupRegion").value : "random"));
