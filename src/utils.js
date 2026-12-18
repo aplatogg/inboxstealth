@@ -442,7 +442,7 @@ export async function streamToBytes(stream, limit = 10 * 1024 * 1024) {
 
 /* ---------------- inbox ---------------- */
 export const inboxRow = (env, address) =>
-  env.DB.prepare(`SELECT address, domain, user_id, created_at, expires_at, pinned, favorite, note, persona_json FROM inboxes WHERE address = ?1`).bind(address).first();
+  env.DB.prepare(`SELECT address, domain, user_id, created_at, expires_at, pinned, favorite, note, persona_json, fixed_password FROM inboxes WHERE address = ?1`).bind(address).first();
 
 export const tombstoneRow = (env, address) =>
   env.DB.prepare(`SELECT address, user_id, created_at FROM address_tombstones WHERE address = ?1`).bind(address).first();
@@ -527,17 +527,17 @@ export async function ensureInbox(env, address, domain, userId = null, ttlSec = 
         );
       }
       await env.DB.batch(stmts);
-      return { address, domain, created_at: existing.created_at, expires_at: safeExp, note: nextNote, persona_json: nextPersona };
+      return { address, domain, created_at: existing.created_at, expires_at: safeExp, note: nextNote, persona_json: nextPersona, fixed_password: existing.fixed_password || null };
     }
     const enforceMemberQuotaOnClaim = Boolean(maxTotalSec && userId);
     const claimRes = enforceMemberQuotaOnClaim
       ? await env.DB.prepare(
-          `UPDATE inboxes SET user_id = ?2, created_at = ?3, expires_at = ?4, last_seen = ?5, pinned = 0, favorite = 0, note = ?6, persona_json = ?7
+          `UPDATE inboxes SET user_id = ?2, created_at = ?3, expires_at = ?4, last_seen = ?5, pinned = 0, favorite = 0, note = ?6, persona_json = ?7, fixed_password = NULL
             WHERE address = ?1 AND user_id IS NULL
               AND (SELECT COUNT(*) FROM inboxes WHERE user_id = ?2 AND domain = ?8 AND (expires_at > ?5 OR pinned = 1)) < ?9`
         ).bind(address, userId, origCreated, exp, t, cleanNote, personaJson, domain, MEMBER_QUOTA_PER_DOMAIN).run()
       : await env.DB.prepare(
-          `UPDATE inboxes SET user_id = ?2, created_at = ?3, expires_at = ?4, last_seen = ?5, pinned = 0, favorite = 0, note = ?6, persona_json = ?7 WHERE address = ?1 AND user_id IS NULL`
+          `UPDATE inboxes SET user_id = ?2, created_at = ?3, expires_at = ?4, last_seen = ?5, pinned = 0, favorite = 0, note = ?6, persona_json = ?7, fixed_password = NULL WHERE address = ?1 AND user_id IS NULL`
         ).bind(address, userId, origCreated, exp, t, cleanNote, personaJson).run();
     if (claimRes && claimRes.meta && claimRes.meta.changes === 0) {
       if (enforceMemberQuotaOnClaim) {
@@ -558,7 +558,7 @@ export async function ensureInbox(env, address, domain, userId = null, ttlSec = 
     ];
     if (userId) stmts.push(env.DB.prepare(`INSERT OR IGNORE INTO address_tombstones (address, user_id, created_at) VALUES (?1, ?2, ?3)`).bind(address, userId, origCreated));
     await env.DB.batch(stmts);
-    return { address, domain, created_at: origCreated, expires_at: exp, note: cleanNote, persona_json: personaJson };
+    return { address, domain, created_at: origCreated, expires_at: exp, note: cleanNote, persona_json: personaJson, fixed_password: null };
   }
   const enforceMemberQuota = Boolean(maxTotalSec && userId);
   try {
@@ -588,7 +588,7 @@ export async function ensureInbox(env, address, domain, userId = null, ttlSec = 
     }
     throw e;
   }
-  return { address, domain, created_at: origCreated, expires_at: exp, note: cleanNote };
+  return { address, domain, created_at: origCreated, expires_at: exp, note: cleanNote, fixed_password: null };
 }
 
 export async function inboxRowOrRestoreFromMatrix(env, address, actingUser = null) {

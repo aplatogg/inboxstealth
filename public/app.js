@@ -15,7 +15,7 @@ const store = {
 
 const state = {
   me: null, domains: [], messages: [], selected: null,
-  filter: "all", query: "", address: store.address, expires: store.expires, pinned: store.pinned, persona: null,
+  filter: "all", query: "", address: store.address, expires: store.expires, pinned: store.pinned, persona: null, fixedPassword: null, personaPwVisible: true,
   read: store.read, view: "inbox", pending: 0, userFilter: "all", users: [], resetRequests: [], lastReset: null, keys: [], audit: [], addressList: [], adminDomains: [], pendingTicket: null,
   stats: null, announcements: [], addrQuery: "", addrPinOnly: false, addrPage: 1, sel: new Set(),
   matrixList: [], mxQuery: "", mxStatus: "all",
@@ -739,6 +739,7 @@ async function createInbox(local, domain, ttlSec, note, region){
     }
     state.address = j.address; state.expires = j.expires_at; state.pinned = !!j.pinned; state.note = j.note || null;
     state.persona = j.persona || null;
+    state.fixedPassword = j.fixed_password || null;
     state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
     store.address = j.address; store.expires = j.expires_at; store.pinned = state.pinned;
     store.domain = j.domain || domain;
@@ -792,6 +793,7 @@ async function loadInbox(){
     state.messages = next;
     state.note = j.note || null;
     state.persona = j.persona || null;
+    state.fixedPassword = j.fixed_password || null;
     state.pinned = !!j.pinned; store.pinned = state.pinned;
     if (j.expires_at){ state.expires = j.expires_at; store.expires = j.expires_at; }
     renderList(); renderTitle(); renderEmptyRead(); tick();
@@ -802,7 +804,7 @@ async function loadInbox(){
   } catch (e){
     if (state.address !== reqAddr) return;
     if (e.status === 404 || e.status === 403 || e.code === "inbox_not_found" || e.code === "forbidden"){
-      state.address = ""; store.address = ""; state.note = null; state.pinned = false; store.pinned = false;
+      state.address = ""; store.address = ""; state.note = null; state.pinned = false; store.pinned = false; state.persona = null; state.fixedPassword = null;
       state.expires = 0; store.expires = 0;
       state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
       clearTimeout(sseReconnectTimer);
@@ -838,6 +840,31 @@ function renderPersonaGrid(p){
   }
   const safeMapsUrl = (p.maps_url && /^https?:\/\//i.test(p.maps_url)) ? p.maps_url : "#";
   if ($("personaMapsLink")) $("personaMapsLink").href = safeMapsUrl;
+  const credBlocks = [];
+  if (state.address) {
+    credBlocks.push(
+      `<button type="button" class="persona-item persona-cred${state.fixedPassword ? "" : " wide"}" data-copy="${escAttr(state.address)}">` +
+        `<span class="persona-k">Email</span>` +
+        `<span class="persona-v mono">${esc(state.address)}</span>` +
+      `</button>`
+    );
+  }
+  if (state.fixedPassword) {
+    const eyeSvg = state.personaPwVisible
+      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-7 0-11-8-11-8a21.8 21.8 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a21.8 21.8 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>'
+      : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+    const displayPw = state.personaPwVisible ? state.fixedPassword : "•".repeat(state.fixedPassword.length);
+    const eyeLabel = state.personaPwVisible ? "Sembunyikan sandi" : "Tampilkan sandi";
+    credBlocks.push(
+      `<div class="persona-item persona-cred persona-pw" role="button" tabindex="0" data-copy="${escAttr(state.fixedPassword)}" data-secret="1">` +
+        `<div class="persona-top">` +
+          `<span class="persona-k">Password Tetap<span class="persona-badge">Tetap</span></span>` +
+          `<button type="button" class="persona-eye" data-action="toggle-pw" aria-label="${eyeLabel}" title="${eyeLabel}">${eyeSvg}</button>` +
+        `</div>` +
+        `<span class="persona-v mono">${esc(displayPw)}</span>` +
+      `</div>`
+    );
+  }
   const fields = [
     ["Nama Lengkap", p.full_name, false],
     ["Username", p.username || (state.address || "").split("@")[0].replace(/[^a-z0-9]/gi, "") || "user", false],
@@ -852,7 +879,7 @@ function renderPersonaGrid(p){
     ["Negara", `${p.country} (${p.country_code})`, false],
     ["Koordinat", `${p.lat}, ${p.lng}`, true],
   ];
-  grid.innerHTML = fields.map(([k, v, wide]) =>
+  grid.innerHTML = credBlocks.join("") + fields.map(([k, v, wide]) =>
     `<button type="button" class="persona-item${wide ? " wide" : ""}" data-copy="${esc(v)}">` +
       `<span class="persona-k">${esc(k)}</span>` +
       `<span class="persona-v">${esc(v)}</span>` +
@@ -881,6 +908,7 @@ async function regeneratePersona(){
       body: JSON.stringify({ region })
     });
     state.persona = j.persona;
+    if (j.fixed_password !== undefined) state.fixedPassword = j.fixed_password || null;
     renderPersonaGrid(state.persona);
     toast("Identitas baru dibuat (" + (j.persona.region_label || j.persona.region) + ")");
   } catch (e){
@@ -1050,7 +1078,7 @@ async function renderMessageIntoColumn(col, listColId, targetAddress, id, opts =
         state.pinned = box ? !!box.pinned : false;
         state.note = box ? (box.note || null) : null;
         state.messages = [];
-        state.persona = null;
+        state.persona = null; state.fixedPassword = null;
         state.seen = null;
         state.seenReady = false;
         state.selected = id;
@@ -1850,7 +1878,7 @@ function renderAddrSwitcher(){
       state.expires = item.expires_at || (Date.now() + 86400_000);
       state.pinned = !!item.pinned;
       state.note = item.note || null;
-      state.persona = null;
+      state.persona = null; state.fixedPassword = null;
       state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
       store.address = state.address; store.expires = state.expires; store.pinned = state.pinned;
       render(); loadInbox(); connectSSE();
@@ -1994,7 +2022,7 @@ function renderAddresses(){
       state.expires = item.expires_at || (Date.now() + 86400_000);
       state.pinned = !!item.pinned;
       state.note = item.note || null;
-      state.persona = null;
+      state.persona = null; state.fixedPassword = null;
       state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
       store.address = state.address; store.expires = state.expires; store.pinned = state.pinned;
       location.hash = "#/inbox";
@@ -2088,7 +2116,7 @@ function renderAddresses(){
         if ((state.allSelectedAddr || "").toLowerCase() === delLower) { state.allSelected = null; state.allSelectedAddr = ""; }
         if (state.address === delAddr) {
           state.address = ""; store.address = ""; state.expires = 0; store.expires = 0;
-          state.pinned = false; store.pinned = false; state.note = null; state.persona = null;
+          state.pinned = false; store.pinned = false; state.note = null; state.persona = null; state.fixedPassword = null;
           state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
           clearTimeout(sseReconnectTimer);
           if (evtSource) { try { evtSource.close(); } catch {} evtSource = null; }
@@ -2394,7 +2422,7 @@ function renderMatrix(){
       state.expires = item.expires_at || (Date.now() + 14 * 86400_000);
       state.pinned  = item.pinned !== undefined ? !!item.pinned : true;
       state.note    = item.note || null;
-      state.persona = null;
+      state.persona = null; state.fixedPassword = null;
       state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
       store.address = state.address; store.expires = state.expires; store.pinned = state.pinned;
       location.hash = "#/inbox";
@@ -2551,7 +2579,7 @@ async function spawnMatrixAccount(presetService, presetDays){
     state.expires = Date.now() + 14 * 86400_000;
     state.pinned  = true;
     state.note    = acc.tag ? `${acc.service} (${acc.tag})` : acc.service;
-    state.persona = null;
+    state.persona = null; state.fixedPassword = null;
     state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
     store.address = state.address; store.expires = state.expires; store.pinned = state.pinned;
     render();
@@ -2736,7 +2764,7 @@ async function openUserInbox(user){
         state.address = b.dataset.peekBox;
         state.expires = Number(b.dataset.exp) || 0;
         state.pinned = b.dataset.pinned === "1";
-        state.persona = null;
+        state.persona = null; state.fixedPassword = null;
         state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
         store.address = state.address; store.expires = state.expires; store.pinned = state.pinned;
         dlg.close();
@@ -3180,7 +3208,7 @@ function fireDesktopNotify(msg, isTest){
           state.expires = item.expires_at || (Date.now() + 86400_000);
           state.pinned = !!item.pinned;
           state.note = item.note || null;
-          state.persona = null;
+          state.persona = null; state.fixedPassword = null;
           state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
           store.address = state.address; store.expires = state.expires; store.pinned = state.pinned;
           render();
@@ -3830,7 +3858,7 @@ function bindAppShellEvents(){
 
   on("acctLogout", "click", async () => {
     try { await api("/api/auth/logout", { method: "POST" }); } catch {}
-    state.me = null; state.address = ""; state.expires = 0; state.pinned = false; state.note = null; state.persona = null;
+    state.me = null; state.address = ""; state.expires = 0; state.pinned = false; state.note = null; state.persona = null; state.fixedPassword = null; state.personaPwVisible = true;
     state.messages = []; state.selected = null; state.seen = null; state.seenReady = false; state.read = new Set();
     try { localStorage.removeItem("menyurat.read"); } catch {}
     if (state.sel) state.sel.clear();
@@ -3927,7 +3955,10 @@ function bindAppShellEvents(){
   on("personaCopyAllBtn", "click", () => {
     const p = state.persona;
     if (!p) return;
-    const text = [
+    const lines = [];
+    if (state.address) lines.push(`Email: ${state.address}`);
+    if (state.fixedPassword) lines.push(`Password Tetap: ${state.fixedPassword}`);
+    lines.push(
       `Nama: ${p.full_name}`,
       `Username: ${p.username || ""}`,
       `Gender: ${p.gender}`,
@@ -3936,13 +3967,32 @@ function bindAppShellEvents(){
       `Alamat: ${p.street}, ${p.city}, ${p.state} ${p.zip}, ${p.country}`,
       `Zona Waktu / Mata Uang: ${p.timezone || ""} / ${p.currency || ""}`,
       `Google Maps: ${p.maps_url}`
-    ].join("\n");
+    );
+    const text = lines.join("\n");
     navigator.clipboard.writeText(text).then(() => toast("Seluruh identitas disalin")).catch(() => toast("Gagal menyalin", true));
   });
-  on("personaGrid", "click", (e) => {
-    const btn = e.target.closest(".persona-item");
+  function copyPersonaItem(btn){
     if (!btn || !btn.dataset.copy) return;
-    navigator.clipboard.writeText(btn.dataset.copy).then(() => toast("Disalin: " + btn.dataset.copy)).catch(() => {});
+    navigator.clipboard.writeText(btn.dataset.copy).then(() => {
+      toast(btn.dataset.secret === "1" ? "Password tetap disalin ke clipboard" : ("Disalin: " + btn.dataset.copy));
+    }).catch(() => {});
+  }
+  on("personaGrid", "click", (e) => {
+    if (e.target.closest(".persona-eye")) {
+      e.stopPropagation();
+      state.personaPwVisible = !state.personaPwVisible;
+      renderPersonaGrid(state.persona);
+      return;
+    }
+    copyPersonaItem(e.target.closest(".persona-item"));
+  });
+  on("personaGrid", "keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    if (e.target.closest(".persona-eye")) return;
+    const btn = e.target.closest("div.persona-item[role='button']");
+    if (!btn) return;
+    e.preventDefault();
+    copyPersonaItem(btn);
   });
   on("totpStart", "click", totpStart);
   on("totpEnable", "click", totpEnable);
@@ -4658,7 +4708,7 @@ async function bulkDelete(){
   }
   if (state.address && deletedList.includes(state.address)) {
     state.address = ""; store.address = ""; state.expires = 0; store.expires = 0;
-    state.pinned = false; store.pinned = false; state.note = null; state.persona = null;
+    state.pinned = false; store.pinned = false; state.note = null; state.persona = null; state.fixedPassword = null;
     state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
     clearTimeout(sseReconnectTimer);
     if (evtSource) { try { evtSource.close(); } catch {} evtSource = null; }

@@ -520,6 +520,39 @@ export const localPartFromPersona = (persona) => {
   return `${f}.${l}${randInt(10, 999)}`;
 };
 
+export const generateFixedPassword = (len = 14) => {
+  const targetLen = Math.max(12, Math.floor(Number(len) || 14));
+  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const lower = "abcdefghijkmnopqrstuvwxyz";
+  const nums = "23456789";
+  const syms = "!@";
+  const all = upper + lower + nums + syms;
+  const pickRand = new Uint32Array(targetLen);
+  crypto.getRandomValues(pickRand);
+  const chars = [
+    upper[pickRand[0] % upper.length],
+    upper[pickRand[1] % upper.length],
+    lower[pickRand[2] % lower.length],
+    lower[pickRand[3] % lower.length],
+    nums[pickRand[4] % nums.length],
+    nums[pickRand[5] % nums.length],
+    "!",
+    "@",
+  ];
+  for (let i = chars.length; i < targetLen; i++) {
+    chars.push(all[pickRand[i] % all.length]);
+  }
+  const shuffleRand = new Uint32Array(chars.length);
+  crypto.getRandomValues(shuffleRand);
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = shuffleRand[i] % (i + 1);
+    const tmp = chars[i];
+    chars[i] = chars[j];
+    chars[j] = tmp;
+  }
+  return chars.join("");
+};
+
 export const parsePersonaJson = (raw) => {
   if (!raw || typeof raw !== "string") return null;
   try {

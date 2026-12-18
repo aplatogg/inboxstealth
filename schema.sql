@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS inboxes (
   pinned      INTEGER NOT NULL DEFAULT 0,
   favorite    INTEGER NOT NULL DEFAULT 0,
   note        TEXT,
-  persona_json TEXT
+  persona_json TEXT,
+  fixed_password TEXT
 );
 
 CREATE TABLE IF NOT EXISTS messages (

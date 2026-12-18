@@ -5,6 +5,7 @@ import path from "node:path";
 import worker, {
   generatePersona,
   localPartFromPersona,
+  generateFixedPassword,
   isValidCsrfRequest,
   isSafeWebhookUrl,
   isSafePublicIpv6,
@@ -1471,7 +1472,7 @@ describe("12. Post-Audit P0/P1/P2 Regression Suite", () => {
     expect(appSrc).toContain('on("addrPinFilter"');
     expect(appSrc).toContain('data-fav=');
     expect(appSrc).toContain('favorite: next');
-    expect(swSrc).toContain('const CACHE = "menyurat-v48";');
+    expect(swSrc).toContain('const CACHE = "menyurat-v49";');
   });
 
   it("P1: destroys both __Host-mn_session and legacy mn_session on logout and keeps first cookie occurrence", async () => {
@@ -1606,5 +1607,213 @@ describe("12. Post-Audit P0/P1/P2 Regression Suite", () => {
     );
     expect(tgGetRes.status).toBe(403);
     expect((await tgGetRes.json()).error).toBe("session_required");
+  });
+
+  it("14. Fixed Inbox Password: encrypted at rest, preserved across persona reroll, hidden on admin peek, cleared on unowned claim, and synced on first Matrix account", async () => {
+    for (let i = 0; i < 10; i++) {
+      const pw = generateFixedPassword(14);
+      expect(pw.length).toBeGreaterThanOrEqual(12);
+      expect(pw).toMatch(/[A-Z]/);
+      expect(pw).toMatch(/[a-z]/);
+      expect(pw).toMatch(/[0-9]/);
+      expect(pw).toContain("!");
+      expect(pw).toContain("@");
+      expect(pw).not.toMatch(/[Il10O]/);
+      expect(pw).not.toMatch(/[^A-Za-z0-9!@]/);
+    }
+
+    const inboxState = {
+      address: "luna.dev@moffe.eu.cc",
+      local_part: "luna.dev",
+      domain: "moffe.eu.cc",
+      user_id: "u-owner",
+      created_at: Date.now() - 1000,
+      expires_at: Date.now() + 86400_000,
+      last_seen: Date.now(),
+      pinned: 0,
+      favorite: 0,
+      note: null,
+      persona_json: null,
+      fixed_password: null,
+    };
+    const matrixRows = [];
+    const env = {
+      VAULT_SECRET: "unit-test-vault-secret-32chars!!",
+      DB: {
+        prepare(sql) {
+          let bound = [];
+          const stmt = {
+            bind(...args) { bound = args; return stmt; },
+            async first() {
+              if (sql.includes("FROM inboxes WHERE address")) {
+                return bound[0] === inboxState.address ? { ...inboxState } : null;
+              }
+              if (sql.includes("SELECT fixed_password FROM inboxes WHERE address")) {
+                return bound[0] === inboxState.address ? { fixed_password: inboxState.fixed_password } : null;
+              }
+              if (sql.includes("FROM address_tombstones")) return null;
+              if (sql.includes("FROM domains WHERE domain")) {
+                return { domain: "moffe.eu.cc", is_active: 1, is_default: 1, is_premium: 0 };
+              }
+              if (sql.includes("SELECT COUNT(*) AS n FROM matrix_accounts")) {
+                const cnt = matrixRows.filter((r) => r.user_id === bound[0] && r.address === bound[1] && r.status !== "archived").length;
+                return { n: cnt };
+              }
+              if (sql.includes("SELECT * FROM matrix_accounts WHERE id")) {
+                return matrixRows.find((r) => r.id === bound[0]) || null;
+              }
+              if (sql.includes("SELECT role FROM users WHERE id")) {
+                return { role: "member" };
+              }
+              return null;
+            },
+            async all() {
+              if (sql.includes("FROM messages WHERE inbox")) return { results: [] };
+              if (sql.includes("FROM matrix_accounts WHERE user_id = ?1 AND address = ?2")) {
+                return { results: matrixRows.filter((r) => r.user_id === bound[0] && r.address === bound[1]) };
+              }
+              if (sql.includes("FROM messages m")) return { results: [] };
+              return { results: [] };
+            },
+            async run() {
+              if (sql.includes("UPDATE inboxes SET fixed_password = ?2 WHERE address = ?1 AND (fixed_password IS NULL OR fixed_password = '')")) {
+                if (inboxState.address === bound[0] && (!inboxState.fixed_password || inboxState.fixed_password === "")) {
+                  inboxState.fixed_password = bound[1];
+                  return { meta: { changes: 1 } };
+                }
+                return { meta: { changes: 0 } };
+              }
+              if (sql.includes("UPDATE inboxes SET persona_json = ?2 WHERE address = ?1")) {
+                inboxState.persona_json = bound[1];
+                return { meta: { changes: 1 } };
+              }
+              if (sql.includes("UPDATE inboxes SET user_id = ?2") && sql.includes("fixed_password = NULL")) {
+                if (inboxState.user_id === null) {
+                  inboxState.user_id = bound[1];
+                  inboxState.fixed_password = null;
+                  return { meta: { changes: 1 } };
+                }
+                return { meta: { changes: 0 } };
+              }
+              if (sql.includes("INSERT INTO matrix_accounts")) {
+                matrixRows.push({
+                  id: bound[0],
+                  user_id: bound[1],
+                  service: bound[2],
+                  tag: bound[3],
+                  address: bound[4],
+                  username: bound[5],
+                  password: bound[6],
+                  totp_secret: bound[7],
+                  api_key: bound[8],
+                  recovery_codes: bound[9],
+                  opsec_note: bound[10],
+                  status: bound[11],
+                  expires_at: bound[12],
+                  created_at: bound[13],
+                  updated_at: bound[13],
+                });
+                return { meta: { changes: 1 } };
+              }
+              return { meta: { changes: 1 } };
+            },
+          };
+          return stmt;
+        },
+        async batch(stmts) {
+          for (const s of stmts) {
+            if (s && typeof s.run === "function") await s.run();
+          }
+          return [];
+        },
+      },
+      FILE_KV: { async get() { return null; }, async put() {}, async delete() {} },
+    };
+
+    const { handleInboxRoutes } = await import("../src/routes/inbox.js");
+    const ownerUser = { id: "u-owner", email: "member@menyurat.me", role: "member", authType: "session" };
+    const adminUser = { id: "u-admin", email: "admin@menyurat.me", role: "admin", authType: "session" };
+
+    // 1. First GET /api/inbox/:addr generates & encrypts fixed_password at rest
+    const getRes1 = await handleInboxRoutes(
+      new Request(`https://menyurat.me/api/inbox/${encodeURIComponent(inboxState.address)}`, { method: "GET" }),
+      env,
+      new URL(`https://menyurat.me/api/inbox/${encodeURIComponent(inboxState.address)}`),
+      ownerUser,
+    );
+    expect(getRes1.status).toBe(200);
+    const getBody1 = await getRes1.json();
+    expect(getBody1.fixed_password).toBeTruthy();
+    expect(getBody1.fixed_password.length).toBeGreaterThanOrEqual(12);
+    expect(inboxState.fixed_password).toMatch(/^enc:v2:/);
+
+    // 2. Reroll persona ("Acak ulang") changes persona name but preserves exact fixed_password
+    const prevName = getBody1.persona.full_name;
+    const rerollRes = await handleInboxRoutes(
+      new Request(`https://menyurat.me/api/inbox/${encodeURIComponent(inboxState.address)}/persona`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ region: "jp" }),
+      }),
+      env,
+      new URL(`https://menyurat.me/api/inbox/${encodeURIComponent(inboxState.address)}/persona`),
+      ownerUser,
+    );
+    expect(rerollRes.status).toBe(200);
+    const rerollBody = await rerollRes.json();
+    expect(rerollBody.fixed_password).toBe(getBody1.fixed_password);
+    expect(rerollBody.persona.country_code).toBe("JP");
+    expect(rerollBody.persona.full_name).not.toBe(prevName);
+
+    // 3. Admin peek must NOT receive owner's fixed_password
+    const peekRes = await handleInboxRoutes(
+      new Request(`https://menyurat.me/api/inbox/${encodeURIComponent(inboxState.address)}`, { method: "GET" }),
+      env,
+      new URL(`https://menyurat.me/api/inbox/${encodeURIComponent(inboxState.address)}`),
+      adminUser,
+    );
+    expect(peekRes.status).toBe(200);
+    const peekBody = await peekRes.json();
+    expect(peekBody.fixed_password).toBeNull();
+
+    // 4. First Matrix account on this inbox syncs with fixed_password; second gets unique 18-char password
+    const mxRes1 = await handleInboxRoutes(
+      new Request("https://menyurat.me/api/matrix", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ address: inboxState.address, service: "GitHub" }),
+      }),
+      env,
+      new URL("https://menyurat.me/api/matrix"),
+      ownerUser,
+    );
+    expect(mxRes1.status).toBe(201);
+    const mxBody1 = await mxRes1.json();
+    expect(mxBody1.account.password).toBe(getBody1.fixed_password);
+
+    const mxRes2 = await handleInboxRoutes(
+      new Request("https://menyurat.me/api/matrix", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ address: inboxState.address, service: "Vercel" }),
+      }),
+      env,
+      new URL("https://menyurat.me/api/matrix"),
+      ownerUser,
+    );
+    expect(mxRes2.status).toBe(201);
+    const mxBody2 = await mxRes2.json();
+    expect(mxBody2.account.password).toBeTruthy();
+    expect(mxBody2.account.password).not.toBe(getBody1.fixed_password);
+    expect(mxBody2.account.password.length).toBe(18);
+
+    // 5. Same-owner ensureInbox keeps fixed_password; unowned claim resets fixed_password = NULL
+    const sameRes = await ensureInbox(env, inboxState.address, "moffe.eu.cc", "u-owner", 3600);
+    expect(sameRes.fixed_password).toMatch(/^enc:v2:/);
+
+    inboxState.user_id = null;
+    const claimRes = await ensureInbox(env, inboxState.address, "moffe.eu.cc", "u-new-owner", 3600);
+    expect(claimRes.fixed_password).toBeNull();
+    expect(inboxState.fixed_password).toBeNull();
   });
 });

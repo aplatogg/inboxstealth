@@ -834,7 +834,7 @@ export const APP_SHELL_HTML = `
 
 <dialog class="dlg" id="personaDlg" style="width:min(680px,96vw)">
   <h2>Identitas &amp; Alamat Inbox</h2>
-  <p class="sub">Klik kotak data untuk menyalin cepat. Alamat tervalidasi di Google Maps.</p>
+  <p class="sub">Klik kotak data untuk menyalin cepat. Password tetap tidak berubah saat identitas diacak ulang.</p>
   <div class="persona-head">
     <code class="mono" id="personaAddrLabel">—</code>
     <div class="persona-ctrl">
@@ -860,7 +860,7 @@ export const APP_SHELL_HTML = `
         <option value="br">Brasil (BR)</option>
         <option value="ae">Uni Emirat Arab (AE)</option>
       </select>
-      <button type="button" class="btn btn-sm" id="personaRegenBtn">Acak ulang</button>
+      <button type="button" class="btn btn-sm" id="personaRegenBtn" title="Acak ulang nama, region &amp; alamat (password tetap tidak berubah)">Acak ulang</button>
     </div>
   </div>
   <div class="persona-grid" id="personaGrid"></div>

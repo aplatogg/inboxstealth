@@ -2,7 +2,7 @@
 import { randomToken, sha256Hex } from "../auth.js";
 import { totpAt, b32decode } from "../totp.js";
 import { handleWebhookRoutes } from "./webhooks.js";
-import { generatePersona, localPartFromPersona, parsePersonaJson } from "../persona.js";
+import { generatePersona, localPartFromPersona, parsePersonaJson, generateFixedPassword } from "../persona.js";
 import {
   now, isStaff, rank, TTL_ROLE, TTL_MAX, TTL_MAX_ROLE, TTL_MIN, ttlFor,
   json, randLocal, digits, validLocal, normalizeLocal, ipOf, normalizeClientIpBucket,
@@ -375,7 +375,40 @@ function isAutoMatrixTag(tag) {
   return tag === "#Auto" || tag === "#Inbox" || /^#Alt-\d+$/i.test(String(tag || ""));
 }
 
-export async function ensureMatrixForInbox(env, userId, address, note = null, nowMs = now()) {
+async function ensureInboxFixedPassword(env, address, storedValue = null) {
+  const addr = String(address || "").toLowerCase();
+  if (!addr) return null;
+  const aad = `inbox:${addr}:fixed_password`;
+  const isEnc = (v) => Boolean(v && (String(v).startsWith("enc:v1:") || String(v).startsWith("enc:v2:")));
+  if (storedValue !== null && storedValue !== undefined && String(storedValue) !== "") {
+    const plain = await decryptVaultField(env, storedValue, aad);
+    if (plain) {
+      if (!isEnc(storedValue) && isVaultConfigured(env)) {
+        const enc = await encryptVaultField(env, plain, aad);
+        if (enc) {
+          await env.DB.prepare(`UPDATE inboxes SET fixed_password = ?2 WHERE address = ?1`).bind(addr, enc).run();
+        }
+      }
+      return plain;
+    }
+    return null;
+  }
+  const pw = generateFixedPassword(14);
+  const toStore = isVaultConfigured(env) ? await encryptVaultField(env, pw, aad) : pw;
+  if (!toStore) return null;
+  const upd = await env.DB.prepare(
+    `UPDATE inboxes SET fixed_password = ?2 WHERE address = ?1 AND (fixed_password IS NULL OR fixed_password = '')`
+  ).bind(addr, toStore).run();
+  if (upd && upd.meta && upd.meta.changes === 0) {
+    const latest = await env.DB.prepare(`SELECT fixed_password FROM inboxes WHERE address = ?1`).bind(addr).first();
+    if (latest && latest.fixed_password) {
+      return await decryptVaultField(env, latest.fixed_password, aad);
+    }
+  }
+  return pw;
+}
+
+export async function ensureMatrixForInbox(env, userId, address, note = null, nowMs = now(), fixedPassword = null) {
   if (!userId || !address) return;
   try {
     const existing = await env.DB.prepare(
@@ -385,7 +418,8 @@ export async function ensureMatrixForInbox(env, userId, address, note = null, no
     const cleanSvc = (note && String(note).trim()) ? String(note).trim().slice(0, 60) : "Auto-Detect";
     const localPart = address.split("@")[0] || "user";
     const username = localPart.replace(/[._-]/g, "");
-    const encPw = isVaultConfigured(env) ? await encryptVaultField(env, generateStrongPassword(18), `matrix:${userId}:password`) : null;
+    const seedPw = fixedPassword || generateStrongPassword(18);
+    const encPw = isVaultConfigured(env) ? await encryptVaultField(env, seedPw, `matrix:${userId}:password`) : null;
     await env.DB.prepare(
       `INSERT INTO matrix_accounts
          (id, user_id, service, tag, address, username, password, totp_secret,
@@ -575,7 +609,7 @@ export async function syncMatrixFromInboxes(env, userId, nowMs = now()) {
   }
 
   const { results: activeBoxes } = await env.DB.prepare(
-    `SELECT address, note, created_at FROM inboxes WHERE user_id = ?1 AND (expires_at > ?2 OR pinned = 1)`
+    `SELECT address, note, created_at, fixed_password FROM inboxes WHERE user_id = ?1 AND (expires_at > ?2 OR pinned = 1)`
   ).bind(userId, nowMs).all();
   for (const b of activeBoxes || []) {
     const addr = b.address.toLowerCase();
@@ -584,7 +618,9 @@ export async function syncMatrixFromInboxes(env, userId, nowMs = now()) {
     const localPart = addr.split("@")[0] || "user";
     const username = localPart.replace(/[._-]/g, "");
     const t = b.created_at || nowMs;
-    const encPw = isVaultConfigured(env) ? await encryptVaultField(env, generateStrongPassword(18), `matrix:${userId}:password`) : null;
+    const fixedPw = await ensureInboxFixedPassword(env, addr, b.fixed_password);
+    const seedPw = fixedPw || generateStrongPassword(18);
+    const encPw = isVaultConfigured(env) ? await encryptVaultField(env, seedPw, `matrix:${userId}:password`) : null;
     await env.DB.prepare(
       `INSERT INTO matrix_accounts
          (id, user_id, service, tag, address, username, password, totp_secret,
@@ -895,10 +931,18 @@ async function handleMatrixApi(request, env, url, user, p, method) {
       await env.DB.prepare(`UPDATE inboxes SET pinned = 1 WHERE address = ?1`).bind(fullAddress).run();
     }
 
+    const fixedPw = await ensureInboxFixedPassword(env, fullAddress, ensured.fixed_password);
+    let defaultGenPw = null;
+    if (!(b.password && String(b.password).trim()) && b.generate_password !== false) {
+      const cntRow = await env.DB.prepare(
+        `SELECT COUNT(*) AS n FROM matrix_accounts WHERE user_id = ?1 AND address = ?2 AND status != 'archived'`
+      ).bind(user.id, fullAddress).first();
+      defaultGenPw = (cntRow && cntRow.n === 0 && fixedPw) ? fixedPw : generateStrongPassword(18);
+    }
     const username = String(b.username || "").trim().slice(0, 80) || localPart.replace(/[._-]/g, "");
     const password = (b.password && String(b.password).trim())
       ? String(b.password).trim().slice(0, 200)
-      : (b.generate_password === false ? null : generateStrongPassword(18));
+      : defaultGenPw;
     const apiKey        = String(b.api_key || "").trim().slice(0, 500) || null;
     const recCodes      = String(b.recovery_codes || "").trim().slice(0, 1000) || null;
     const opsecNote     = String(b.opsec_note || "").trim().slice(0, 300) || null;
@@ -1169,9 +1213,10 @@ export async function handleInboxRoutes(request, env, url, user) {
       if (!res.conflict) { info = res; break; }
     }
     if (!info) return json({ error: "address_collision_retry" }, 409);
-    await ensureMatrixForInbox(env, user.id, info.address, note);
+    const fixedPassword = await ensureInboxFixedPassword(env, info.address, info.fixed_password);
+    await ensureMatrixForInbox(env, user.id, info.address, note, now(), fixedPassword);
     await audit(env, user, "inbox.create", info.address, null, request);
-    return json({ ...info, persona, ttl_seconds: Math.round((info.expires_at - info.created_at) / 1000) });
+    return json({ ...info, persona, fixed_password: fixedPassword, ttl_seconds: Math.round((info.expires_at - info.created_at) / 1000) });
   }
 
   if (p === "/api/custom" && method === "POST") {
@@ -1209,9 +1254,10 @@ export async function handleInboxRoutes(request, env, url, user) {
     if (info.conflict) {
       return json({ error: "address_taken", note: "Alamat ini sedang digunakan oleh pengguna lain." }, 409);
     }
-    await ensureMatrixForInbox(env, user.id, address, note);
+    const fixedPassword = await ensureInboxFixedPassword(env, address, info.fixed_password);
+    await ensureMatrixForInbox(env, user.id, address, note, now(), fixedPassword);
     await audit(env, user, "inbox.create", address, null, request);
-    return json({ ...info, persona: parsePersonaJson(info.persona_json) || persona, ttl_seconds: Math.round((info.expires_at - info.created_at) / 1000) });
+    return json({ ...info, persona: parsePersonaJson(info.persona_json) || persona, fixed_password: fixedPassword, ttl_seconds: Math.round((info.expires_at - info.created_at) / 1000) });
   }
 
   if (p === "/api/my/inboxes" && method === "GET") {
@@ -1422,7 +1468,9 @@ export async function handleInboxRoutes(request, env, url, user) {
     try { body = await request.json(); } catch {}
     const persona = generatePersona(body?.region || "random");
     await env.DB.prepare(`UPDATE inboxes SET persona_json = ?2 WHERE address = ?1`).bind(address, JSON.stringify(persona)).run();
-    return json({ ok: true, address, persona });
+    const isOwnBox = !box.user_id || box.user_id === user.id;
+    const fixedPassword = isOwnBox ? await ensureInboxFixedPassword(env, address, box.fixed_password) : null;
+    return json({ ok: true, address, persona, fixed_password: fixedPassword });
   }
 
   const mInbox = p.match(/^\/api\/inbox\/([^/]+)$/);
@@ -1439,7 +1487,9 @@ export async function handleInboxRoutes(request, env, url, user) {
       persona = generatePersona("random");
       await env.DB.prepare(`UPDATE inboxes SET persona_json = ?2 WHERE address = ?1`).bind(address, JSON.stringify(persona)).run();
     }
-    return json({ address, domain: box.domain, expires_at: box.expires_at, pinned: box.pinned, favorite: box.favorite || 0, note: box.note || null, persona, messages: await listMessages(env, address) });
+    const isOwnBox = !box.user_id || box.user_id === user.id;
+    const fixedPassword = isOwnBox ? await ensureInboxFixedPassword(env, address, box.fixed_password) : null;
+    return json({ address, domain: box.domain, expires_at: box.expires_at, pinned: box.pinned, favorite: box.favorite || 0, note: box.note || null, persona, fixed_password: fixedPassword, messages: await listMessages(env, address) });
   }
 
   if (mInbox && method === "DELETE") {

@@ -9,7 +9,7 @@ import {
 import { isSafeWebhookUrl, isSafePublicIpv6, resolveAndValidateWebhookHost } from "./routes/webhooks.js";
 import { handleEmail, ingest, classifyEmail } from "./email-handler.js";
 import { derToP1363, verifyClientData, verifyAuthenticatorData, verifyAssertionSignature } from "./webauthn.js";
-import { generatePersona, localPartFromPersona } from "./persona.js";
+import { generatePersona, localPartFromPersona, generateFixedPassword } from "./persona.js";
 import { handleScheduled } from "./cron.js";
 import {
   now, json, corsFor, isValidCsrfRequest, currentUser,
@@ -24,7 +24,7 @@ export {
   extractOtpServer, extractMagicLinkServer, detectServiceFromEmail, ingest, classifyEmail,
   ensureInbox, inboxRowOrRestoreFromMatrix,
   derToP1363, verifyClientData, verifyAuthenticatorData, verifyAssertionSignature,
-  generatePersona, localPartFromPersona
+  generatePersona, localPartFromPersona, generateFixedPassword
 };
 
 async function handleApi(request, env, url, user) {
