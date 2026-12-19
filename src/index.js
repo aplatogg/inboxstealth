@@ -30,6 +30,13 @@ export {
 async function handleApi(request, env, url, user) {
   const p = url.pathname, method = request.method;
 
+  if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && p !== "/api/admin/inject") {
+    const cl = Number(request.headers.get("content-length") || 0);
+    if (Number.isFinite(cl) && cl > 1048576) {
+      return json({ error: "payload_too_large", max_bytes: 1048576 }, 413);
+    }
+  }
+
   if (p === "/api/health" && method === "GET") {
     return json({ ok: true });
   }

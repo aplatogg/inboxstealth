@@ -2015,6 +2015,17 @@ describe("12. Post-Audit P0/P1/P2 Regression Suite", () => {
       expect(r).toBeNull();
     }
 
+    const bigReq = await worker.fetch(new Request("https://menyurat.me/api/auth/login", {
+      method: "POST",
+      headers: { Origin: "https://menyurat.me", "Content-Length": "2097152" },
+      body: "{}",
+    }), env);
+    expect(bigReq.status).toBe(413);
+    expect((await bigReq.json()).error).toBe("payload_too_large");
+
     expect(dbCalls).toBe(0);
+
+    const personaSrc = fs.readFileSync(path.resolve("src/persona.js"), "utf8");
+    expect(/[^\x00-\x7F]/.test(personaSrc)).toBe(false);
   });
 });

@@ -1078,7 +1078,7 @@ const REGION_DATA = {
       "Augusto", "Bento", "Bruno", "Caio", "Carlos", "Caua", "Cesar", "Daniel", "Danilo", "Diego",
       "Diogo", "Eduardo", "Emanuel", "Enzo", "Erick", "Estevao", "Fabio", "Fernando", "Francisco", "Guilherme",
       "Henrique", "Hugo", "Iago", "Igor", "Isaac", "Joaquim", "Jorge", "Jose", "Juan", "Juliano",
-      "Julio", "Kauã", "Leandro", "Leonardo", "Levi", "Lorenzo", "Luan", "Lucca", "Luciano", "Luis",
+      "Julio", "Kaua", "Leandro", "Leonardo", "Levi", "Lorenzo", "Luan", "Lucca", "Luciano", "Luis",
       "Luiz", "Marcelo", "Marcio", "Marcos", "Mateus", "Mauricio", "Murilo", "Nathan", "Nicolas", "Noah",
       "Otavio", "Paulo", "Pietro", "Raul", "Renan", "Renato", "Ricardo", "Rodrigo", "Ruan", "Thiago"
     ],
