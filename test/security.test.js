@@ -1496,7 +1496,7 @@ describe("12. Post-Audit P0/P1/P2 Regression Suite", () => {
     expect(appSrc).toContain('on("addrPinFilter"');
     expect(appSrc).toContain('data-fav=');
     expect(appSrc).toContain('favorite: next');
-    expect(swSrc).toContain('const CACHE = "menyurat-v49";');
+    expect(swSrc).toContain('const CACHE = "menyurat-v50";');
   });
 
   it("P1: destroys both __Host-mn_session and legacy mn_session on logout and keeps first cookie occurrence", async () => {
@@ -1839,5 +1839,144 @@ describe("12. Post-Audit P0/P1/P2 Regression Suite", () => {
     const claimRes = await ensureInbox(env, inboxState.address, "moffe.eu.cc", "u-new-owner", 3600);
     expect(claimRes.fixed_password).toBeNull();
     expect(inboxState.fixed_password).toBeNull();
+  });
+
+  it("15. Domain Expiry: admin POST/PATCH validates expires_at, supports null reset, and keeps public /api/domains free of expires_at", async () => {
+    const domStore = new Map([
+      ["moffe.eu.cc", { domain: "moffe.eu.cc", label: "moffe", is_active: 1, is_default: 1, is_premium: 0, expires_at: "2027-11-15" }],
+    ]);
+    const env = {
+      DB: {
+        prepare(sql) {
+          let bound = [];
+          const stmt = {
+            bind(...args) { bound = args; return stmt; },
+            async first() {
+              if (sql.includes("FROM domains WHERE domain = ?1")) {
+                return domStore.get(bound[0]) ? { ...domStore.get(bound[0]) } : null;
+              }
+              return null;
+            },
+            async all() {
+              if (sql.includes("FROM domains WHERE is_active = 1")) {
+                return {
+                  results: [...domStore.values()]
+                    .filter((d) => d.is_active === 1)
+                    .map(({ domain, label, is_default, is_premium }) => ({ domain, label, is_default, is_premium })),
+                };
+              }
+              if (sql.includes("FROM domains ORDER BY domain")) {
+                return { results: [...domStore.values()].map((d) => ({ ...d })) };
+              }
+              return { results: [] };
+            },
+            async run() {
+              if (sql.startsWith("INSERT INTO domains")) {
+                domStore.set(bound[0], {
+                  domain: bound[0],
+                  is_active: 1,
+                  is_default: bound[1],
+                  label: bound[2],
+                  is_premium: bound[4],
+                  expires_at: bound[5],
+                  created_at: bound[3],
+                });
+                return { meta: { changes: 1 } };
+              }
+              if (sql.startsWith("UPDATE domains SET is_active")) {
+                const cur = domStore.get(bound[0]);
+                if (cur) {
+                  if (bound[1] !== null) cur.is_active = bound[1];
+                  if (bound[2] !== null) cur.is_default = bound[2];
+                  if (bound[3] !== null) cur.label = bound[3];
+                  if (bound[4] !== null) cur.is_premium = bound[4];
+                  if (bound[5] === 1) cur.expires_at = bound[6];
+                }
+                return { meta: { changes: cur ? 1 : 0 } };
+              }
+              return { meta: { changes: 1 } };
+            },
+          };
+          return stmt;
+        },
+      },
+    };
+
+    const { handleAdmin } = await import("../src/routes/admin.js");
+    const { handleInboxRoutes } = await import("../src/routes/inbox.js");
+    const ownerUser = { id: "u-owner", email: "owner@menyurat.me", role: "owner", authType: "session" };
+    const memberUser = { id: "u-mem", email: "member@menyurat.me", role: "member", authType: "session" };
+
+    // Invalid date rejected on POST
+    const badPost = await handleAdmin(
+      new Request("https://menyurat.me/api/admin/domains", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ domain: "bad.eu.cc", expires_at: "2027-02-30" }),
+      }),
+      env,
+      new URL("https://menyurat.me/api/admin/domains"),
+      ownerUser,
+    );
+    expect(badPost.status).toBe(400);
+    expect((await badPost.json()).error).toBe("invalid_expires_at");
+
+    // Valid date saved on POST
+    const okPost = await handleAdmin(
+      new Request("https://menyurat.me/api/admin/domains", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ domain: "prideai.loc.cc", label: "prideai", expires_at: "2126-12-16" }),
+      }),
+      env,
+      new URL("https://menyurat.me/api/admin/domains"),
+      ownerUser,
+    );
+    expect(okPost.status).toBe(200);
+    expect(domStore.get("prideai.loc.cc").expires_at).toBe("2126-12-16");
+
+    // PATCH updates and clears expires_at
+    const patchNew = await handleAdmin(
+      new Request("https://menyurat.me/api/admin/domains/moffe.eu.cc", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ expires_at: "2028-01-10" }),
+      }),
+      env,
+      new URL("https://menyurat.me/api/admin/domains/moffe.eu.cc"),
+      ownerUser,
+    );
+    expect(patchNew.status).toBe(200);
+    expect(domStore.get("moffe.eu.cc").expires_at).toBe("2028-01-10");
+
+    const patchClear = await handleAdmin(
+      new Request("https://menyurat.me/api/admin/domains/moffe.eu.cc", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ expires_at: null }),
+      }),
+      env,
+      new URL("https://menyurat.me/api/admin/domains/moffe.eu.cc"),
+      ownerUser,
+    );
+    expect(patchClear.status).toBe(200);
+    expect(domStore.get("moffe.eu.cc").expires_at).toBeNull();
+
+    // Admin list returns expires_at, public /api/domains omits expires_at
+    const adminList = await (await handleAdmin(
+      new Request("https://menyurat.me/api/admin/domains", { method: "GET" }),
+      env,
+      new URL("https://menyurat.me/api/admin/domains"),
+      ownerUser,
+    )).json();
+    expect(adminList.domains.find((d) => d.domain === "prideai.loc.cc").expires_at).toBe("2126-12-16");
+
+    const pubList = await (await handleInboxRoutes(
+      new Request("https://menyurat.me/api/domains", { method: "GET" }),
+      env,
+      new URL("https://menyurat.me/api/domains"),
+      memberUser,
+    )).json();
+    expect(pubList.domains[0]).not.toHaveProperty("expires_at");
   });
 });

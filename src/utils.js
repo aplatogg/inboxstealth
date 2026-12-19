@@ -368,12 +368,12 @@ export async function audit(env, actor, action, target, meta, request) {
 export async function listDomains(env, activeOnly = true) {
   const sql = activeOnly
     ? `SELECT domain, label, is_default, is_premium FROM domains WHERE is_active = 1 ORDER BY is_default DESC, domain`
-    : `SELECT domain, label, is_active, is_default, is_premium FROM domains ORDER BY domain`;
+    : `SELECT domain, label, is_active, is_default, is_premium, expires_at FROM domains ORDER BY domain`;
   const { results } = await env.DB.prepare(sql).all();
   return results || [];
 }
 export async function getDomain(env, domain) {
-  return env.DB.prepare(`SELECT domain, label, is_active, is_default, is_premium FROM domains WHERE domain = ?1`).bind(domain).first();
+  return env.DB.prepare(`SELECT domain, label, is_active, is_default, is_premium, expires_at FROM domains WHERE domain = ?1`).bind(domain).first();
 }
 export async function resolveDomain(env, requested) {
   if (requested) {

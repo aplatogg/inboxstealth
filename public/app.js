@@ -3591,6 +3591,22 @@ async function loadAdminDomains(){
   renderAdminDomains();
 }
 
+function formatDomainExpiryBadge(isoDate){
+  if (!isoDate) return '<span class="chip exp-none" title="Masa aktif belum diatur">Exp: belum diatur</span>';
+  const raw = String(isoDate).trim();
+  const ms = Date.parse(raw + "T00:00:00Z");
+  if (Number.isNaN(ms)) return `<span class="chip exp-ok">${esc(raw)}</span>`;
+  const d = new Date(ms);
+  const months = ["Jan","Feb","Mar","Apr","Mei","Jun","Jul","Agu","Sep","Okt","Nov","Des"];
+  const label = `${d.getUTCDate()} ${months[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+  const days = Math.ceil((ms - Date.now()) / 86400_000);
+  if (days < 0) return `<span class="chip no" title="Sudah kadaluarsa (${label})">Expired · ${esc(label)}</span>`;
+  if (days <= 30) return `<span class="chip no" title="Segera kadaluarsa (${days} hari lagi)">Exp ${esc(label)} · ${days}h</span>`;
+  if (days <= 90) return `<span class="chip wait" title="${days} hari lagi">Exp ${esc(label)} · ${days}h</span>`;
+  if (days >= 3650) return `<span class="chip ok" title="Masa aktif panjang (${label})">Exp ${esc(label)} · Seumur hidup</span>`;
+  return `<span class="chip exp-ok" title="${days} hari lagi">Exp ${esc(label)} · ${days}h</span>`;
+}
+
 function renderAdminDomains(){
   const wrap = $("adminDomainRows");
   if (!wrap) return;
@@ -3602,6 +3618,7 @@ function renderAdminDomains(){
         <span class="chip ${d.is_active ? "ok" : "no"}">${d.is_active ? "aktif" : "nonaktif"}</span>
         ${d.is_default ? '<span class="chip">default</span>' : ""}
         ${d.is_premium ? '<span class="chip wait">premium</span>' : ""}
+        ${formatDomainExpiryBadge(d.expires_at)}
       </span>
       <span class="acts">
         <details class="rowmenu">
@@ -3609,6 +3626,7 @@ function renderAdminDomains(){
           <div class="menu-pop">
             ${d.is_active && !d.is_default ? `<button class="menu-item" data-default="${escAttr(d.domain)}">Jadikan default</button>` : ""}
             <button class="menu-item" data-premium="${escAttr(d.domain)}" data-prem="${d.is_premium ? 1 : 0}">${d.is_premium ? "Jadikan standar" : "Jadikan premium"}</button>
+            <button class="menu-item" data-expiry="${escAttr(d.domain)}" data-exp-val="${escAttr(d.expires_at || "")}">Atur masa aktif</button>
             <button class="menu-item${d.is_active ? " danger" : ""}" data-toggle="${escAttr(d.domain)}" data-active="${d.is_active ? 1 : 0}">${d.is_active ? "Nonaktifkan" : "Aktifkan"}</button>
           </div>
         </details>
@@ -3624,6 +3642,30 @@ function renderAdminDomains(){
         });
         await loadDomains(); await loadAdminDomains();
       } catch (e){ toast("Gagal: " + e.message, true); }
+    }));
+  wrap.querySelectorAll("[data-expiry]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const dom = b.dataset.expiry;
+      const cur = b.dataset.expVal || "";
+      const m = b.closest("details"); if (m) m.open = false;
+      const val = await uiPrompt("Pilih tanggal kadaluarsa domain (kosongkan untuk menghapus):", {
+        title: "Masa aktif @" + dom,
+        type: "date",
+        defaultValue: cur,
+        okText: "Simpan"
+      });
+      if (val === null) return;
+      try {
+        await api("/api/admin/domains/" + encodeURIComponent(dom), {
+          method: "PATCH", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ expires_at: val.trim() || null })
+        });
+        await loadAdminDomains();
+        toast("Masa aktif @" + dom + " diperbarui");
+      } catch (e){
+        const map = { invalid_expires_at: "Format tanggal tidak valid (gunakan YYYY-MM-DD)." };
+        toast(map[e.code] || ("Gagal: " + e.message), true);
+      }
     }));
   wrap.querySelectorAll("[data-toggle]").forEach((b) =>
     b.addEventListener("click", async () => {
@@ -3649,16 +3691,18 @@ function renderAdminDomains(){
 
 async function addDomain(){
   const msg = $("ndMsg"); msg.hidden = true;
+  const expiresAt = ($("ndExpires") ? $("ndExpires").value.trim() : "") || null;
   try {
     await api("/api/admin/domains", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ domain: $("ndDomain").value, label: $("ndLabel").value })
+      body: JSON.stringify({ domain: $("ndDomain").value, label: $("ndLabel").value, expires_at: expiresAt })
     });
     showMsg(msg, "Domain ditambahkan.", "ok");
     $("ndDomain").value = ""; $("ndLabel").value = "";
+    if ($("ndExpires")) $("ndExpires").value = "";
     await loadDomains(); await loadAdminDomains();
   } catch (e){
-    const map = { invalid_domain: "Format domain tidak valid." };
+    const map = { invalid_domain: "Format domain tidak valid.", invalid_expires_at: "Format masa aktif tidak valid." };
     showMsg(msg, map[e.code] || ("Gagal: " + e.message), "err");
   }
 }

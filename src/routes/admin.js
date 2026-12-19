@@ -283,6 +283,18 @@ export async function handleAdmin(request, env, url, user) {
     return json({ inboxes: results || [] });
   }
 
+  const parseDomainExpiry = (raw) => {
+    if (raw === undefined) return { provided: false, value: null };
+    if (raw === null || String(raw).trim() === "") return { provided: true, value: null };
+    const s = String(raw).trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return { provided: true, invalid: true };
+    const d = new Date(s + "T00:00:00Z");
+    if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== s) {
+      return { provided: true, invalid: true };
+    }
+    return { provided: true, value: s };
+  };
+
   if (p === "/api/admin/domains" && method === "GET") {
     if (!hasSession) return json({ error: "session_required" }, 403);
     return json({ domains: await listDomains(env, false) });
@@ -293,13 +305,16 @@ export async function handleAdmin(request, env, url, user) {
     const b = await request.json().catch(() => ({}));
     const domain = normalizeDomain(b.domain);
     if (!domain || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) return json({ error: "invalid_domain" }, 400);
+    const exp = parseDomainExpiry(b.expires_at);
+    if (exp.invalid) return json({ error: "invalid_expires_at" }, 400);
     if (b.is_default) await env.DB.prepare(`UPDATE domains SET is_default = 0`).run();
     await env.DB.prepare(
-      `INSERT INTO domains (domain,is_active,is_default,label,is_premium,created_at) VALUES (?1,1,?2,?3,?5,?4)
+      `INSERT INTO domains (domain,is_active,is_default,label,is_premium,expires_at,created_at) VALUES (?1,1,?2,?3,?5,?6,?4)
        ON CONFLICT(domain) DO UPDATE SET is_active = 1, is_default = excluded.is_default,
-         label = COALESCE(excluded.label, domains.label), is_premium = excluded.is_premium`
-    ).bind(domain, b.is_default ? 1 : 0, b.label || null, now(), b.is_premium ? 1 : 0).run();
-    await audit(env, user, "domain.add", domain, { is_default: !!b.is_default }, request);
+         label = COALESCE(excluded.label, domains.label), is_premium = excluded.is_premium,
+         expires_at = CASE WHEN ?7 = 1 THEN excluded.expires_at ELSE domains.expires_at END`
+    ).bind(domain, b.is_default ? 1 : 0, b.label || null, now(), b.is_premium ? 1 : 0, exp.value, exp.provided ? 1 : 0).run();
+    await audit(env, user, "domain.add", domain, { is_default: !!b.is_default, expires_at: exp.value }, request);
     return json({ ok: true, domain });
   }
 
@@ -309,15 +324,20 @@ export async function handleAdmin(request, env, url, user) {
     const domain = normalizeDomain(decodeURIComponent(mDom[1]));
     const b = await request.json().catch(() => ({}));
     if (!(await getDomain(env, domain))) return json({ error: "domain_not_found" }, 404);
+    const exp = parseDomainExpiry(b.expires_at);
+    if (exp.invalid) return json({ error: "invalid_expires_at" }, 400);
     if (b.is_default) await env.DB.prepare(`UPDATE domains SET is_default = 0`).run();
     await env.DB.prepare(
       `UPDATE domains SET is_active = COALESCE(?2,is_active), is_default = COALESCE(?3,is_default),
-         label = COALESCE(?4,label), is_premium = COALESCE(?5,is_premium) WHERE domain = ?1`
+         label = COALESCE(?4,label), is_premium = COALESCE(?5,is_premium),
+         expires_at = CASE WHEN ?6 = 1 THEN ?7 ELSE expires_at END WHERE domain = ?1`
     ).bind(domain,
       b.is_active === undefined ? null : b.is_active ? 1 : 0,
       b.is_default === undefined ? null : b.is_default ? 1 : 0,
       b.label ?? null,
-      b.is_premium === undefined ? null : b.is_premium ? 1 : 0).run();
+      b.is_premium === undefined ? null : b.is_premium ? 1 : 0,
+      exp.provided ? 1 : 0,
+      exp.value).run();
     await audit(env, user, "domain.update", domain, b, request);
     return json({ ok: true, domain });
   }

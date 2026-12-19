@@ -328,7 +328,8 @@ export const APP_SHELL_HTML = `
         <h2 class="panel-title">Tambah domain</h2>
         <div class="row-input">
           <input id="ndDomain" placeholder="contoh.id" autocomplete="off" aria-label="Domain">
-          <input id="ndLabel" placeholder="label (opsional)" style="flex:0 1 200px" aria-label="Label">
+          <input id="ndLabel" placeholder="label (opsional)" style="flex:0 1 180px" aria-label="Label">
+          <input id="ndExpires" type="date" style="flex:0 1 170px" aria-label="Masa aktif domain (opsional)" title="Masa aktif domain (opsional)">
           <button class="btn btn-primary" id="ndBtn">Tambah</button>
         </div>
         <span class="hint" style="display:block;margin-top:10px">Domain harus aktif di Cloudflare dengan catch-all ke worker ini.</span>

@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS domains (
   is_default  INTEGER NOT NULL DEFAULT 0,  -- domain default kalau user gak pilih
   is_premium  INTEGER NOT NULL DEFAULT 0,  -- 1 khusus VIP/Admin/Owner
   label       TEXT,                 -- nama tampilan opsional
+  expires_at  TEXT,                 -- YYYY-MM-DD opsional untuk pengingat admin
   created_at  INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_sent_from
