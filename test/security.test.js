@@ -954,7 +954,7 @@ describe("9. Post-Audit Security Regressions (Vault AAD, MIME, WebAuthn UV, 2FA,
   });
 
   it("blocks POST /api/auth/2fa/setup when totp_enabled = 1 and blocks member pinning", async () => {
-    const token = "test-session-token-123";
+    const token = "test-session-token-1234567890abcdef";
     const tokenHash = await sha256Hex(token);
     const db = {
       prepare(sql) {
@@ -1018,7 +1018,7 @@ describe("9. Post-Audit Security Regressions (Vault AAD, MIME, WebAuthn UV, 2FA,
   });
 
   it("POST /api/webhook/:address executes hitRate without ReferenceError", async () => {
-    const token = "wh-session-token-123";
+    const token = "wh-session-token-1234567890abcdefgh";
     const tokenHash = await sha256Hex(token);
     const db = {
       prepare(sql) {
@@ -1095,7 +1095,7 @@ describe("9. Post-Audit Security Regressions (Vault AAD, MIME, WebAuthn UV, 2FA,
   });
 
   it("blocks POST /api/auth/2fa/enable when totp_enabled = 1 and avoids partial note update on rejected PATCH", async () => {
-    const token = "reg2-session-token-123";
+    const token = "reg2-session-token-1234567890abcdef";
     const tokenHash = await sha256Hex(token);
     let updatedNote = false;
     const db = {
@@ -1204,7 +1204,7 @@ describe("9. Post-Audit Security Regressions (Vault AAD, MIME, WebAuthn UV, 2FA,
 
 describe("10. Defensive Endpoint & Client Hardening Verification", () => {
   it("rejects API key authentication (Bearer mn_) with 403 session_required on /api/matrix and sensitive admin reads", async () => {
-    const apiKey = "mn_test_key_123456";
+    const apiKey = "mn_test_key_1234567890abcdefghijklmno";
     const keyHash = await sha256Hex(apiKey);
     const db = {
       prepare(sql) {
@@ -1246,7 +1246,7 @@ describe("10. Defensive Endpoint & Client Hardening Verification", () => {
   });
 
   it("enforces MAX_CREATE_PER_HOUR on POST /api/new and returns 429 when exceeded", async () => {
-    const token = "rate-session-token-123";
+    const token = "rate-session-token-1234567890abcdef";
     const tokenHash = await sha256Hex(token);
     let rlCount = 0;
     const db = {
@@ -1978,5 +1978,43 @@ describe("12. Post-Audit P0/P1/P2 Regression Suite", () => {
       memberUser,
     )).json();
     expect(pubList.domains[0]).not.toHaveProperty("expires_at");
+  });
+
+  it("16. Anti-DDoS Fast-Reject: rejects malformed session cookies and API keys in memory with 0 D1 queries", async () => {
+    const { getSessionUser } = await import("../src/auth.js");
+    const { currentUser } = await import("../src/utils.js");
+    let dbCalls = 0;
+    const env = {
+      DB: {
+        prepare() {
+          dbCalls++;
+          return { bind() { return this; }, async first() { return null; } };
+        },
+      },
+    };
+
+    const badCookies = [
+      "__Host-mn_session=short",
+      "__Host-mn_session=invalid!chars$here_123456789012345678901234567890",
+      "mn_session=" + "a".repeat(129),
+    ];
+    for (const cookie of badCookies) {
+      const r1 = await getSessionUser(env, new Request("https://menyurat.me/api/my/inboxes", { headers: { cookie } }));
+      expect(r1).toBeNull();
+      const r2 = await currentUser(env, new Request("https://menyurat.me/api/my/inboxes", { headers: { cookie } }));
+      expect(r2).toBeNull();
+    }
+
+    const badApiKeys = [
+      { "x-api-key": "mn_short" },
+      { "x-api-key": "not_mn_prefix_12345678901234567890123456789012" },
+      { authorization: "Bearer mn_bad!chars_123456789012345678901234567890" },
+    ];
+    for (const headers of badApiKeys) {
+      const r = await currentUser(env, new Request("https://menyurat.me/api/my/inboxes", { headers }));
+      expect(r).toBeNull();
+    }
+
+    expect(dbCalls).toBe(0);
   });
 });

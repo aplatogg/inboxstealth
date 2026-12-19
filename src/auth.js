@@ -161,7 +161,7 @@ export async function destroySession(env, request) {
 
 export async function getSessionUser(env, request) {
   const token = readSessionToken(request);
-  if (!token) return null;
+  if (!token || !/^[A-Za-z0-9_-]{32,128}$/.test(token)) return null;
   const tokenHash = await sha256Hex(token);
   const row = await env.DB.prepare(
     `SELECT u.id, u.email, u.name, u.role, u.status, u.totp_enabled, s.expires_at

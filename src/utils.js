@@ -699,7 +699,7 @@ export async function userFromApiKey(env, request) {
   const xk = (request.headers.get("x-api-key") || "").trim();
   let raw = xk;
   if (!raw && /^bearer\s+mn_/i.test(auth)) raw = auth.replace(/^bearer\s+/i, "").trim();
-  if (!raw || !raw.startsWith("mn_")) return null;
+  if (!/^mn_[A-Za-z0-9_-]{32,128}$/.test(raw)) return null;
 
   const hash = await sha256Hex(raw);
   const row = await env.DB.prepare(
