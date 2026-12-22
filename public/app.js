@@ -621,15 +621,21 @@ function stripHtmlToText(s){
   if (!s) return "";
   const str = String(s).slice(0, 500000);
   const lower = str.toLowerCase();
+  const lastCommentEnd = str.lastIndexOf("-->");
+  const lastGt = str.lastIndexOf(">");
+  const lastBlockEnd = {
+    "</style>": lower.lastIndexOf("</style>"),
+    "</script>": lower.lastIndexOf("</script>"),
+    "</head>": lower.lastIndexOf("</head>"),
+  };
   const out = [];
   let i = 0;
   const n = str.length;
   while (i < n) {
     if (str.startsWith("<!--", i)) {
-      const end = str.indexOf("-->", i + 4);
-      if (end === -1) break;
+      const end = i + 4 <= lastCommentEnd ? str.indexOf("-->", i + 4) : -1;
       out.push(" ");
-      i = end + 3;
+      i = end === -1 ? i + 4 : end + 3;
       continue;
     }
     if (str[i] === "<") {
@@ -644,14 +650,22 @@ function stripHtmlToText(s){
         }
       }
       if (blockEnd) {
-        const end = lower.indexOf(blockEnd, i + 2);
-        if (end === -1) break;
+        const end = i + 2 <= lastBlockEnd[blockEnd] ? lower.indexOf(blockEnd, i + 2) : -1;
+        if (end !== -1) {
+          out.push(" ");
+          i = end + blockEnd.length;
+          continue;
+        }
+        const gt = i < lastGt ? str.indexOf(">", i + 1) : -1;
         out.push(" ");
-        i = end + blockEnd.length;
+        i = gt === -1 ? i + 1 : gt + 1;
         continue;
       }
-      const gt = str.indexOf(">", i + 1);
-      if (gt === -1) break;
+      const gt = i < lastGt ? str.indexOf(">", i + 1) : -1;
+      if (gt === -1) {
+        i += 1;
+        continue;
+      }
       out.push(" ");
       i = gt + 1;
       continue;
@@ -2146,9 +2160,10 @@ function renderAddresses(){
       if (b.disabled) return;
       const addr = b.dataset.pin;
       const next = b.dataset.pinned !== "1";
+      if (!next && !confirm("Lepas simpanan permanen untuk " + addr + "? Alamat akan diberi masa aktif baru dan dapat kedaluwarsa otomatis setelahnya.")) return;
       b.disabled = true;
       try {
-        await api("/api/inbox/" + encodeURIComponent(addr), {
+        const j = await api("/api/inbox/" + encodeURIComponent(addr), {
           method: "PATCH",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ pinned: next })
@@ -2156,6 +2171,10 @@ function renderAddresses(){
         if (state.address === addr) {
           state.pinned = next;
           store.pinned = next;
+          if (j && j.expires_at) {
+            state.expires = j.expires_at;
+            store.expires = j.expires_at;
+          }
           tick(); renderTitle();
         }
         toast(next ? "Alamat disimpan permanen" : "Penyimpanan permanen dilepas");
@@ -2244,17 +2263,25 @@ async function clientTotpAt(secretB32, atMs = Date.now()){
   const code = ((mac[off] & 0x7f) << 24) | ((mac[off + 1] & 0xff) << 16) | ((mac[off + 2] & 0xff) << 8) | (mac[off + 3] & 0xff);
   return String(code % 1000000).padStart(6, "0");
 }
+function stampMatrixTotpExpiry(list, fetchedAt = Date.now()){
+  for (const acc of list || []) {
+    acc._totp_expires_at = (acc && acc.totp_rem && acc.totp_rem > 0)
+      ? (fetchedAt + acc.totp_rem * 1000 + 400)
+      : 0;
+  }
+  return list;
+}
 async function tickMatrixTotp(){
   const wrap = $("matrixRows");
   if (!wrap) return;
   const nowMs = Date.now();
-  const rem = 30 - (Math.floor(nowMs / 1000) % 30);
   const pills = wrap.querySelectorAll("[data-mx-totp-id]");
   let needRefresh = false;
   for (const p of pills) {
-    const stepAtFetch = Number(p.dataset.mxTotpStep || 0);
-    const curStep = Math.floor(nowMs / 30000);
-    if (stepAtFetch && curStep !== stepAtFetch) needRefresh = true;
+    const exp = Number(p.dataset.mxTotpExp || 0);
+    if (!exp) continue;
+    const rem = Math.max(0, Math.ceil((exp - nowMs) / 1000));
+    if (nowMs >= exp) needRefresh = true;
     const rEl = p.querySelector(".rem");
     if (rEl) rEl.textContent = rem + "s";
     p.classList.toggle("low", rem <= 6);
@@ -2269,7 +2296,7 @@ async function loadMatrix(opts = {}){
   loadMatrix._busy = true;
   try {
     const j = await api("/api/matrix");
-    const nextList = j.accounts || [];
+    const nextList = stampMatrixTotpExpiry(j.accounts || [], Date.now());
     if (!state.mxSeenOtps) {
       state.mxSeenOtps = new Map();
       state.mxSeenReady = false;
@@ -2312,7 +2339,7 @@ async function syncMatrixNow(){
   if (btn) btn.disabled = true;
   try {
     const j = await api("/api/matrix/sync", { method: "POST" });
-    state.matrixList = j.accounts || [];
+    state.matrixList = stampMatrixTotpExpiry(j.accounts || [], Date.now());
     if ($("navMatrix")) $("navMatrix").textContent = String(state.matrixList.length);
     renderMatrix();
     renderTitle();
@@ -2393,12 +2420,13 @@ function renderMatrix(){
   const icUser = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="5.5" r="2.3" stroke="currentColor" stroke-width="1.35"/><path d="M3.5 13c.6-2.2 2.1-3.3 4.5-3.3s3.9 1.1 4.5 3.3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>';
   const icLink = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6.5 9.5 9.5 6.5M6 4.5H4.5a3 3 0 0 0 0 6H6M10 4.5h1.5a3 3 0 0 1 0 6H10" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>';
   wrap.innerHTML = rows.map((a) => {
-    const curTotpStep = Math.floor(Date.now() / 30000);
+    const totpExp = a._totp_expires_at || (a.totp_rem ? (Date.now() + a.totp_rem * 1000 + 400) : 0);
+    const totpRem = totpExp ? Math.max(0, Math.ceil((totpExp - Date.now()) / 1000)) : (a.totp_rem || 30);
     const totpFmt = a.totp_code ? (a.totp_code.slice(0, 3) + " " + a.totp_code.slice(3)) : "—";
     const totpCell = (a.has_totp || a.totp_code)
-      ? `<button type="button" class="mx-totp-pill${(a.totp_rem && a.totp_rem <= 6) ? " low" : ""}" data-mx-totp-id="${escAttr(a.id)}" data-mx-totp-step="${curTotpStep}" data-mx-totp-code="${escAttr(a.totp_code || "")}" title="Klik untuk menyalin kode 2FA TOTP">
+      ? `<button type="button" class="mx-totp-pill${totpRem <= 6 ? " low" : ""}" data-mx-totp-id="${escAttr(a.id)}" data-mx-totp-exp="${totpExp}" data-mx-totp-code="${escAttr(a.totp_code || "")}" title="Klik untuk menyalin kode 2FA TOTP">
            <span class="code">${esc(totpFmt)}</span>
-           <span class="rem">${a.totp_rem || 30}s</span>
+           <span class="rem">${totpRem}s</span>
          </button>`
       : `<button type="button" class="mx-mini-btn" data-mx-edit="${escAttr(a.id)}" title="Tambah 2FA TOTP Secret">+ 2FA</button>`;
 
@@ -2485,8 +2513,8 @@ function renderMatrix(){
   wrap.querySelectorAll("[data-mx-totp-id]").forEach((b) =>
     b.addEventListener("click", async () => {
       let code = b.dataset.mxTotpCode || "";
-      const stepAtFetch = Number(b.dataset.mxTotpStep || 0);
-      if (!code || (stepAtFetch && Math.floor(Date.now() / 30000) !== stepAtFetch)) {
+      const exp = Number(b.dataset.mxTotpExp || 0);
+      if (!code || (exp > 0 && Date.now() >= exp)) {
         try {
           const j = await api("/api/matrix/" + encodeURIComponent(b.dataset.mxTotpId) + "/otp");
           if (j && j.totp_code) code = j.totp_code;
@@ -2700,6 +2728,7 @@ async function pullMatrixOtp(id){
     const idx = (state.matrixList || []).findIndex((x) => x.id === id);
     if (idx >= 0) {
       Object.assign(state.matrixList[idx], j);
+      stampMatrixTotpExpiry([state.matrixList[idx]], Date.now());
       renderMatrix();
     }
     if (j.email_otp) {
@@ -2891,6 +2920,7 @@ async function openUserInbox(user){
       b.addEventListener("click", async () => {
         const addr = b.dataset.ppin;
         const next = b.dataset.pinned !== "1";
+        if (!next && !confirm("Lepas simpanan permanen untuk " + addr + "? Alamat akan diberi masa aktif baru dan dapat kedaluwarsa otomatis setelahnya.")) return;
         try {
           await api("/api/inbox/" + encodeURIComponent(addr), {
             method: "PATCH",

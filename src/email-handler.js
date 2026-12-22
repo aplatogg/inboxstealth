@@ -9,7 +9,8 @@ import {
   getDomain, inboxRow, inboxRowOrRestoreFromMatrix, store, filePut, streamToBytes
 } from "./utils.js";
 
-export const maxInboundPerHour = (env) => num(env, "MAX_INBOUND_PER_HOUR", 60);
+export const maxInboundPerHour = (env) => num(env, "MAX_INBOUND_PER_HOUR", 200);
+export const maxInboundPerSenderDomain = (env) => num(env, "MAX_INBOUND_PER_SENDER_DOMAIN", 25);
 
 export function classifyEmail(parsed, hasOtp = false) {
   const hdr = (parsed && parsed.headers) || {};
@@ -73,8 +74,18 @@ export async function ingest(env, to, bytes, preloadedBox = null, options = {}) 
   if (existingMsg) return msgId;
 
   if (!options?.injected && !options?.skipRateLimit) {
+    const senderAddr = String(parsed.from?.address || options?.envelopeFrom || "").trim().toLowerCase();
+    const senderDomain = senderAddr.includes("@") ? (senderAddr.split("@")[1] || "unknown") : "unknown";
+    const domRl = await hitRate(env, `inb-dom|${to}|${senderDomain}`, maxInboundPerSenderDomain(env), 3600_000);
+    if (!domRl.ok) {
+      if (typeof options?.onRateLimited === "function") options.onRateLimited("sender_domain_rate_limited");
+      return null;
+    }
     const rl = await hitRate(env, `inb|${to}`, maxInboundPerHour(env), 3600_000);
-    if (!rl.ok) return null;
+    if (!rl.ok) {
+      if (typeof options?.onRateLimited === "function") options.onRateLimited("inbox_rate_limited");
+      return null;
+    }
   }
 
   const canStoreRaw = Boolean(store(env) && bytes.length <= rawKeepBytes(env));
@@ -190,5 +201,13 @@ export async function handleEmail(message, env, ctx = null) {
   const maxBytes = maxMailBytes(env);
   const bytes = await streamToBytes(message.raw, maxBytes + 1);
   if (bytes.length > maxBytes) return;
-  await ingest(env, to, bytes, box, { ctx });
+  await ingest(env, to, bytes, box, {
+    ctx,
+    envelopeFrom: message.from || "",
+    onRateLimited: (reason) => {
+      if (typeof message.setReject === "function") {
+        message.setReject(`Rate limit exceeded (${reason})`);
+      }
+    },
+  });
 }

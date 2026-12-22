@@ -3,7 +3,8 @@ import { hashPassword, listUsers, getUserById, countUsers, randomToken, sha256He
 import { ingest } from "../email-handler.js";
 import {
   now, isStaff, minPasswordLengthForRole, rank, canManage, json, maxMailBytes, normalizeDomain, normalizeEmail,
-  EMAIL_RE, audit, listDomains, getDomain, inboxRow, ensureInbox, canSee, deleteFilesBatched
+  EMAIL_RE, audit, listDomains, getDomain, inboxRow, ensureInbox, canSee, deleteFilesBatched,
+  readJsonObject, decodePathParam
 } from "../utils.js";
 
 export async function handleAdmin(request, env, url, user) {
@@ -36,7 +37,7 @@ export async function handleAdmin(request, env, url, user) {
 
   if (p === "/api/admin/users" && method === "POST") {
     if (!hasSession) return json({ error: "session_required" }, 403);
-    const b = await request.json().catch(() => ({}));
+    const b = await readJsonObject(request);
     const email = normalizeEmail(b.email);
     const password = String(b.password || "");
     const name = (b.name || "").trim().slice(0, 60) || null;
@@ -63,8 +64,8 @@ export async function handleAdmin(request, env, url, user) {
   const mUser = p.match(/^\/api\/admin\/users\/([^/]+)$/);
   if (mUser && method === "PATCH") {
     if (!hasSession) return json({ error: "session_required" }, 403);
-    const id = decodeURIComponent(mUser[1]);
-    const b = await request.json().catch(() => ({}));
+    const id = decodePathParam(mUser[1]);
+    const b = await readJsonObject(request);
     const target = await getUserById(env, id);
     if (!target) return json({ error: "user_not_found" }, 404);
     if (!canManage(user, target)) return json({ error: "not_permitted", reason: "target_rank_higher_or_equal" }, 403);
@@ -111,7 +112,7 @@ export async function handleAdmin(request, env, url, user) {
 
   if (mUser && method === "DELETE") {
     if (!hasSession) return json({ error: "session_required" }, 403);
-    const id = decodeURIComponent(mUser[1]);
+    const id = decodePathParam(mUser[1]);
     const target = await getUserById(env, id);
     if (!target) return json({ error: "user_not_found" }, 404);
     if (target.id === user.id) return json({ error: "cannot_delete_self" }, 400);
@@ -169,7 +170,7 @@ export async function handleAdmin(request, env, url, user) {
   const mUserBoxes = p.match(/^\/api\/admin\/users\/([^/]+)\/inboxes$/);
   if (mUserBoxes && method === "GET") {
     if (!hasSession) return json({ error: "session_required" }, 403);
-    const target = await getUserById(env, decodeURIComponent(mUserBoxes[1]));
+    const target = await getUserById(env, decodePathParam(mUserBoxes[1]));
     if (!target) return json({ error: "user_not_found" }, 404);
     if (target.id !== user.id && !canManage(user, target))
       return json({ error: "not_permitted", reason: "target_rank_higher_or_equal" }, 403);
@@ -190,7 +191,7 @@ export async function handleAdmin(request, env, url, user) {
   if (mReset && method === "POST") {
     if (!hasSession) return json({ error: "session_required" }, 403);
     if (user.role !== "owner") return json({ error: "owner_only" }, 403);
-    const id = decodeURIComponent(mReset[1]);
+    const id = decodePathParam(mReset[1]);
     const target = await getUserById(env, id);
     if (!target) return json({ error: "user_not_found" }, 404);
     if (!canManage(user, target)) return json({ error: "not_permitted", reason: "target_rank_higher_or_equal" }, 403);
@@ -213,7 +214,7 @@ export async function handleAdmin(request, env, url, user) {
 
   if (p === "/api/admin/inject" && method === "POST") {
     if (!hasSession) return json({ error: "session_required" }, 403);
-    const b = await request.json().catch(() => ({}));
+    const b = await readJsonObject(request);
     const to = normalizeEmail(b.to);
     if (!EMAIL_RE.test(to)) return json({ error: "invalid_email" }, 400);
     if (!b.raw) return json({ error: "raw_required" }, 400);
@@ -303,7 +304,7 @@ export async function handleAdmin(request, env, url, user) {
 
   if (p === "/api/admin/domains" && method === "POST") {
     if (!hasSession) return json({ error: "session_required" }, 403);
-    const b = await request.json().catch(() => ({}));
+    const b = await readJsonObject(request);
     const domain = normalizeDomain(b.domain);
     if (!domain || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) return json({ error: "invalid_domain" }, 400);
     const exp = parseDomainExpiry(b.expires_at);
@@ -322,8 +323,8 @@ export async function handleAdmin(request, env, url, user) {
   const mDom = p.match(/^\/api\/admin\/domains\/([^/]+)$/);
   if (mDom && method === "PATCH") {
     if (!hasSession) return json({ error: "session_required" }, 403);
-    const domain = normalizeDomain(decodeURIComponent(mDom[1]));
-    const b = await request.json().catch(() => ({}));
+    const domain = normalizeDomain(decodePathParam(mDom[1]));
+    const b = await readJsonObject(request);
     if (!(await getDomain(env, domain))) return json({ error: "domain_not_found" }, 404);
     const exp = parseDomainExpiry(b.expires_at);
     if (exp.invalid) return json({ error: "invalid_expires_at" }, 400);
@@ -345,7 +346,7 @@ export async function handleAdmin(request, env, url, user) {
 
   if (mDom && method === "DELETE") {
     if (!hasSession) return json({ error: "session_required" }, 403);
-    const domain = normalizeDomain(decodeURIComponent(mDom[1]));
+    const domain = normalizeDomain(decodePathParam(mDom[1]));
     await env.DB.prepare(`UPDATE domains SET is_active = 0, is_default = 0 WHERE domain = ?1`).bind(domain).run();
     await audit(env, user, "domain.disable", domain, null, request);
     return json({ ok: true, domain });
@@ -491,7 +492,7 @@ export async function handleAdmin(request, env, url, user) {
   }
   if (p === "/api/admin/announcements" && method === "POST") {
     if (!hasSession) return json({ error: "session_required" }, 403);
-    const b = await request.json().catch(() => ({}));
+    const b = await readJsonObject(request);
     const message = String(b.message || "").trim().slice(0, 300);
     if (!message) return json({ error: "message_required" }, 400);
     const level = ["info", "warning", "critical"].includes(b.level) ? b.level : "info";
@@ -506,8 +507,8 @@ export async function handleAdmin(request, env, url, user) {
   const mAnn = p.match(/^\/api\/admin\/announcements\/([^/]+)$/);
   if (mAnn && method === "PATCH") {
     if (!hasSession) return json({ error: "session_required" }, 403);
-    const id = decodeURIComponent(mAnn[1]);
-    const b = await request.json().catch(() => ({}));
+    const id = decodePathParam(mAnn[1]);
+    const b = await readJsonObject(request);
     if (b.active === true) await env.DB.prepare(`UPDATE announcements SET active = 0`).run();
     await env.DB.prepare(`UPDATE announcements SET active = COALESCE(?2,active) WHERE id = ?1`)
       .bind(id, b.active === undefined ? null : (b.active ? 1 : 0)).run();
@@ -516,7 +517,7 @@ export async function handleAdmin(request, env, url, user) {
   }
   if (mAnn && method === "DELETE") {
     if (!hasSession) return json({ error: "session_required" }, 403);
-    const id = decodeURIComponent(mAnn[1]);
+    const id = decodePathParam(mAnn[1]);
     await env.DB.prepare(`DELETE FROM announcements WHERE id = ?1`).bind(id).run();
     await audit(env, user, "announcement.delete", id, null, request);
     return json({ ok: true });

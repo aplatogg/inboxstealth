@@ -685,7 +685,7 @@ describe("6. Hardening Regressions (Atomic hitRate, CSP Hash Key, Schema Complet
   it("enforces TTL message cleanup in cron.js and skips foreign tombstones in Matrix random spawn", () => {
     const cronSrc = fs.readFileSync(path.resolve("src/cron.js"), "utf8");
     const inboxSrc = fs.readFileSync(path.resolve("src/routes/inbox.js"), "utf8");
-    const deadQuery = cronSrc.slice(cronSrc.indexOf("FROM messages"), cronSrc.indexOf("LIMIT 20"));
+    const deadQuery = cronSrc.slice(cronSrc.indexOf("FROM messages"), cronSrc.indexOf("LIMIT 25"));
     expect(deadQuery).not.toContain("matrix_accounts");
     expect(inboxSrc).toContain("tombstoneRow(env, candAddr)");
     expect(inboxSrc).not.toContain("ex.expires_at <= t && ex.pinned !== 1");
@@ -2182,9 +2182,20 @@ describe("17. Security Audit Remediation Suite (SEC-04..SEC-22)", () => {
     expect(idB).toBeTruthy();
     expect(idA).not.toBe(idB);
 
-    // SEC-06: total 500 inbound emails -> exactly 60 stored, remaining rejected
-    for (let i = 2; i < 500; i++) {
-      const eml = new TextEncoder().encode(`Message-ID: <m${i}@example.com>\r\nFrom: s@ex.com\r\nSubject: S${i}\r\n\r\nBody ${i}`);
+    // SEC-06 + #1: per-sender-domain caps spam at 25/hr while legit domain OTP still lands, and total inbox cap at 60/hr
+    for (let i = 2; i < 40; i++) {
+      const spamEml = new TextEncoder().encode(`Message-ID: <spam${i}@evil.example>\r\nFrom: s@evil.example\r\nSubject: Spam ${i}\r\n\r\nBody ${i}`);
+      await ingest(env, "flood@menyurat.me", spamEml);
+    }
+    const legitAfterSpam = await ingest(
+      env,
+      "flood@menyurat.me",
+      new TextEncoder().encode("Message-ID: <otp@google.com>\r\nFrom: noreply@google.com\r\nSubject: OTP 123456\r\n\r\nCode 123456"),
+    );
+    expect(legitAfterSpam).toBeTruthy();
+
+    for (let i = 0; i < 100; i++) {
+      const eml = new TextEncoder().encode(`Message-ID: <m${i}@dom${i % 10}.example>\r\nFrom: s@dom${i % 10}.example\r\nSubject: S${i}\r\n\r\nBody ${i}`);
       await ingest(env, "flood@menyurat.me", eml);
     }
     expect(msgs.length).toBe(60);
@@ -2527,5 +2538,232 @@ describe("17. Security Audit Remediation Suite (SEC-04..SEC-22)", () => {
     expect(deploySrc).toContain("$LASTEXITCODE -ne 0");
     expect(deploySrc).toContain("ConvertFrom-Json");
     expect(deploySrc).toContain("VAULT_SECRET tidak tertimpa");
+  });
+});
+
+describe("18. Reliability & Edge-Case Remediation Suite (#1..#8)", () => {
+  it("#1 & #2: handleEmail calls setReject() on rate limit and re-throws DB errors in worker.email()", async () => {
+    const { handleEmail } = await import("../src/email-handler.js");
+    const rlStore = new Map();
+    const envRate = {
+      MAX_INBOUND_PER_SENDER_DOMAIN: "1",
+      MAX_INBOUND_PER_HOUR: "200",
+      DB: {
+        prepare(sql) {
+          return {
+            _args: [],
+            bind(...args) { this._args = args; return this; },
+            async first() {
+              if (sql.includes("FROM domains WHERE domain")) return { domain: "menyurat.me", is_active: 1 };
+              if (sql.includes("FROM inboxes WHERE address")) return { address: "a@menyurat.me", domain: "menyurat.me", user_id: "u1", created_at: 1, expires_at: Date.now() + 60_000, pinned: 1 };
+              if (sql.includes("INSERT INTO rate_limits") && sql.includes("RETURNING")) {
+                const [k, t, w] = this._args;
+                const prev = rlStore.get(k);
+                const next = (!prev || (t - prev.window_start > w)) ? { count: 1, window_start: t } : { count: prev.count + 1, window_start: prev.window_start };
+                rlStore.set(k, next);
+                return next;
+              }
+              return null;
+            },
+            async run() { return { success: true, meta: { changes: 1 } }; },
+            async all() { return { results: [] }; },
+          };
+        },
+      },
+    };
+    const mkMsg = (id) => {
+      const rawBytes = new TextEncoder().encode(`Message-ID: <${id}@spam.test>\r\nFrom: s@spam.test\r\nSubject: Hi\r\n\r\nBody`);
+      let rejectedReason = null;
+      return {
+        to: "a@menyurat.me",
+        from: "s@spam.test",
+        raw: new ReadableStream({ start(c) { c.enqueue(rawBytes); c.close(); } }),
+        setReject(r) { rejectedReason = r; },
+        getRejected: () => rejectedReason,
+      };
+    };
+    const m1 = mkMsg("1");
+    await handleEmail(m1, envRate, null);
+    expect(m1.getRejected()).toBeNull();
+
+    const m2 = mkMsg("2");
+    await handleEmail(m2, envRate, null);
+    expect(m2.getRejected()).toContain("Rate limit exceeded");
+
+    const envErr = {
+      DB: {
+        prepare() {
+          return {
+            bind() { return this; },
+            async first() { throw new Error("D1_TRANSIENT_FAILURE"); },
+          };
+        },
+      },
+    };
+    await expect(worker.email({ to: "a@menyurat.me", raw: new ReadableStream() }, envErr, null)).rejects.toThrow("D1_TRANSIENT_FAILURE");
+  });
+
+  it("#3: Matrix TOTP countdown and refresh schedule are anchored to server totp_rem", () => {
+    const appSrc = fs.readFileSync(path.resolve("public/app.js"), "utf8");
+    expect(appSrc).toContain("stampMatrixTotpExpiry");
+    expect(appSrc).toContain("data-mx-totp-exp");
+    expect(appSrc).toContain("fetchedAt + acc.totp_rem * 1000 + 400");
+  });
+
+  it("#4: unpinning an expired inbox grants fresh expires_at to inbox, messages, and attachments", async () => {
+    const { handleInboxRoutes } = await import("../src/routes/inbox.js");
+    const pastExp = Date.now() - 86400_000;
+    let updatedInboxExp = null;
+    let updatedMsgExp = null;
+    let updatedAttExp = null;
+    const env = {
+      DB: {
+        prepare(sql) {
+          return {
+            _sql: sql,
+            _args: [],
+            bind(...args) { this._args = args; return this; },
+            async first() {
+              if (sql.includes("FROM inboxes WHERE address")) {
+                return { address: "old@menyurat.me", domain: "menyurat.me", user_id: "u1", created_at: 1000, expires_at: pastExp, pinned: 1, favorite: 0, note: null, persona_json: null, fixed_password: null };
+              }
+              return null;
+            },
+            async run() {
+              if (sql.includes("UPDATE inboxes SET pinned = 0, expires_at")) updatedInboxExp = this._args[1];
+              if (sql.includes("UPDATE messages SET expires_at")) updatedMsgExp = this._args[1];
+              if (sql.includes("UPDATE attachments SET expires_at")) updatedAttExp = this._args[1];
+              return { success: true, meta: { changes: 1 } };
+            },
+            async all() { return { results: [] }; },
+          };
+        },
+        async batch(stmts) {
+          for (const s of stmts) await s.run();
+        },
+      },
+    };
+    const res = await handleInboxRoutes(
+      new Request("https://menyurat.me/api/inbox/old%40menyurat.me", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ pinned: false }),
+      }),
+      env,
+      new URL("https://menyurat.me/api/inbox/old%40menyurat.me"),
+      { id: "u1", email: "u1@menyurat.me", role: "vip", authType: "session" },
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.pinned).toBe(0);
+    expect(body.expires_at).toBeGreaterThan(Date.now() + 86400_000);
+    expect(updatedInboxExp).toBe(body.expires_at);
+    expect(updatedMsgExp).toBe(body.expires_at);
+    expect(updatedAttExp).toBe(body.expires_at);
+
+    const appSrc = fs.readFileSync(path.resolve("public/app.js"), "utf8");
+    expect(appSrc).toContain("Lepas simpanan permanen untuk ");
+  });
+
+  it("#5: unclosed <head> and stray <!-- preserve following OTP text while keeping 400KB pathological HTML < 100ms", async () => {
+    const { stripHtmlLinear } = await import("../src/mime.js");
+    const brokenHead = "<head><meta charset='utf-8'>Your OTP code is 778899";
+    const brokenComment = "Hello <!-- unclosed comment Your OTP is 445566";
+    expect(stripHtmlLinear(brokenHead)).toContain("778899");
+    expect(stripHtmlLinear(brokenComment)).toContain("445566");
+
+    const t0 = performance.now();
+    stripHtmlLinear("<head>".repeat(66_667));
+    stripHtmlLinear("<!--".repeat(100_000));
+    expect(performance.now() - t0).toBeLessThan(100);
+  });
+
+  it("#6: null JSON body and invalid %ZZ URL encoding return 400 (never 500)", async () => {
+    const env = createMockEnv();
+    const token = "sec-badreq-tok-1234567890abcdefghij";
+    const tokHash = await sha256Hex(token);
+    const origPrepare = env.DB.prepare.bind(env.DB);
+    env.DB.prepare = (sql) => {
+      const stmt = origPrepare(sql);
+      const origFirst = stmt.first.bind(stmt);
+      stmt.first = async () => {
+        if (sql.includes("FROM sessions s") && stmt._args[0] === tokHash) {
+          return { id: "u1", email: "u1@menyurat.me", name: "U1", role: "member", status: "approved", totp_enabled: 0, expires_at: Date.now() + 60_000 };
+        }
+        return origFirst();
+      };
+      return stmt;
+    };
+
+    const nullBodyRes = await worker.fetch(new Request("https://menyurat.me/api/auth/login", {
+      method: "POST",
+      headers: { Origin: "https://menyurat.me", "Content-Type": "application/json" },
+      body: "null",
+    }), env);
+    expect(nullBodyRes.status).toBe(400);
+    expect((await nullBodyRes.json()).error).toBe("invalid_json");
+
+    const badUrlRes = await worker.fetch(new Request("https://menyurat.me/api/inbox/%ZZ", {
+      method: "GET",
+      headers: { Cookie: `__Host-mn_session=${token}` },
+    }), env);
+    expect(badUrlRes.status).toBe(400);
+    expect((await badUrlRes.json()).error).toBe("invalid_url_encoding");
+  });
+
+  it("#7: resolveDomain prioritizes DB is_default = 1 over env.DEFAULT_DOMAIN", async () => {
+    const { resolveDomain } = await import("../src/utils.js");
+    const env = {
+      DEFAULT_DOMAIN: "old-env.eu.cc",
+      DB: {
+        prepare(sql) {
+          return {
+            _args: [],
+            bind(...args) { this._args = args; return this; },
+            async first() {
+              if (sql.includes("is_default = 1")) return { domain: "admin-picked.eu.cc" };
+              if (sql.includes("WHERE domain = ?1")) return { domain: this._args[0], is_active: 1 };
+              return null;
+            },
+          };
+        },
+      },
+    };
+    const r = await resolveDomain(env, "");
+    expect(r.domain).toBe("admin-picked.eu.cc");
+  });
+
+  it("#8: handleScheduled deletes > 20 expired messages across batches in a single run", async () => {
+    const { handleScheduled } = await import("../src/cron.js");
+    const expiredIds = Array.from({ length: 45 }, (_, i) => ({ id: `m-${i}`, inbox: "a@menyurat.me", raw_key: null }));
+    const deletedIds = new Set();
+    const env = {
+      DB: {
+        prepare(sql) {
+          return {
+            _sql: sql,
+            _args: [],
+            bind(...args) { this._args = args; return this; },
+            async all() {
+              if (sql.includes("SELECT id, inbox, raw_key FROM messages")) {
+                const rem = expiredIds.filter((m) => !deletedIds.has(m.id)).slice(0, 25);
+                return { results: rem };
+              }
+              return { results: [] };
+            },
+            async run() {
+              if (sql.includes("DELETE FROM messages WHERE id = ?1")) deletedIds.add(this._args[0]);
+              return { success: true, meta: { changes: 1 } };
+            },
+            async first() { return null; },
+          };
+        },
+        async batch(stmts) {
+          for (const s of stmts) await s.run();
+        },
+      },
+    };
+    await handleScheduled({}, env);
+    expect(deletedIds.size).toBe(45);
   });
 });

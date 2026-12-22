@@ -179,15 +179,21 @@ export function stripHtmlLinear(input, maxChars = 500000) {
   if (!input) return "";
   const s = String(input).slice(0, maxChars);
   const lower = s.toLowerCase();
+  const lastCommentEnd = s.lastIndexOf("-->");
+  const lastGt = s.lastIndexOf(">");
+  const lastBlockEnd = {
+    "</style>": lower.lastIndexOf("</style>"),
+    "</script>": lower.lastIndexOf("</script>"),
+    "</head>": lower.lastIndexOf("</head>"),
+  };
   const out = [];
   let i = 0;
   const n = s.length;
   while (i < n) {
     if (s.startsWith("<!--", i)) {
-      const end = s.indexOf("-->", i + 4);
-      if (end === -1) break;
+      const end = i + 4 <= lastCommentEnd ? s.indexOf("-->", i + 4) : -1;
       out.push(" ");
-      i = end + 3;
+      i = end === -1 ? i + 4 : end + 3;
       continue;
     }
     if (s[i] === "<") {
@@ -202,14 +208,22 @@ export function stripHtmlLinear(input, maxChars = 500000) {
         }
       }
       if (blockEndTag) {
-        const end = lower.indexOf(blockEndTag, i + 2);
-        if (end === -1) break;
+        const end = i + 2 <= lastBlockEnd[blockEndTag] ? lower.indexOf(blockEndTag, i + 2) : -1;
+        if (end !== -1) {
+          out.push(" ");
+          i = end + blockEndTag.length;
+          continue;
+        }
+        const gt = i < lastGt ? s.indexOf(">", i + 1) : -1;
         out.push(" ");
-        i = end + blockEndTag.length;
+        i = gt === -1 ? i + 1 : gt + 1;
         continue;
       }
-      const gt = s.indexOf(">", i + 1);
-      if (gt === -1) break;
+      const gt = i < lastGt ? s.indexOf(">", i + 1) : -1;
+      if (gt === -1) {
+        i += 1;
+        continue;
+      }
       out.push(" ");
       i = gt + 1;
       continue;

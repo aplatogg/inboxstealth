@@ -7,7 +7,7 @@ import { newSecret, verifyTotp, otpauthUri, recoveryCodes } from "../totp.js";
 import {
   now, isStaff, minPasswordLengthForRole, json, normalizeEmail, EMAIL_RE, ipOf, normalizeClientIpBucket,
   verifyTurnstile, hitRate, audit, currentUser, hitLogin, failLogin, clearLogin,
-  encryptVaultField, decryptVaultField, isVaultConfigured, allowedOriginsFor
+  encryptVaultField, decryptVaultField, isVaultConfigured, allowedOriginsFor, readJsonObject, decodePathParam
 } from "../utils.js";
 import {
   b64uToBytes, bytesToB64u, rpIdFor, verifyClientData, verifyAuthenticatorData,
@@ -86,7 +86,7 @@ export async function handleAuth(request, env, url) {
   if (p === "/api/auth/register" && method === "POST") {
     const rlIp = await hitRate(env, "reg|" + normalizeClientIpBucket(ipOf(request)), 5, 3600_000);
     if (!rlIp.ok) return json({ error: "too_many_requests", retry_after: rlIp.retry }, 429, { "retry-after": String(rlIp.retry) });
-    const b = await request.json().catch(() => ({}));
+    const b = await readJsonObject(request);
     const cap = await verifyTurnstile(env, request, b.captcha);
     if (!cap.ok) return json({ error: cap.error }, 400);
 
@@ -126,7 +126,7 @@ export async function handleAuth(request, env, url) {
   }
 
   if (p === "/api/auth/login" && method === "POST") {
-    const b = await request.json().catch(() => ({}));
+    const b = await readJsonObject(request);
     const email = normalizeEmail(b.email);
     const password = String(b.password || "");
     const ip = ipOf(request);
@@ -220,7 +220,7 @@ export async function handleAuth(request, env, url) {
     if (me.authType !== "session") return json({ error: "session_required" }, 403);
     const rl = await hitRate(env, "2fa-en|" + me.id, 10, 15 * 60_000);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
-    const b = await request.json().catch(() => ({}));
+    const b = await readJsonObject(request);
     const row = await env.DB.prepare(`SELECT totp_secret, totp_enabled FROM users WHERE id = ?1`).bind(me.id).first();
     if (row && row.totp_enabled) return json({ error: "totp_already_enabled", note: "2FA sudah aktif." }, 403);
     if (!row || !row.totp_secret) return json({ error: "setup_required" }, 400);
@@ -248,7 +248,7 @@ export async function handleAuth(request, env, url) {
     if (me.authType !== "session") return json({ error: "session_required" }, 403);
     const rl = await hitRate(env, "2fa-dis|" + me.id, 10, 15 * 60_000);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
-    const b = await request.json().catch(() => ({}));
+    const b = await readJsonObject(request);
     const row = await env.DB.prepare(
       `SELECT pass_hash, totp_secret, totp_enabled FROM users WHERE id = ?1`
     ).bind(me.id).first();
@@ -276,7 +276,7 @@ export async function handleAuth(request, env, url) {
   if (p === "/api/auth/2fa/verify" && method === "POST") {
     const rl = await hitRate(env, "2fa|" + normalizeClientIpBucket(ipOf(request)), 20, 15 * 60_000);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
-    const b = await request.json().catch(() => ({}));
+    const b = await readJsonObject(request);
     const ticket = String(b.ticket || "");
     const code = String(b.code || "").trim();
     if (!ticket || !code) return json({ error: "ticket_and_code_required" }, 400);
@@ -350,7 +350,7 @@ export async function handleAuth(request, env, url) {
   if (p === "/api/auth/forgot" && method === "POST") {
     const rlIp = await hitRate(env, "forgot|" + normalizeClientIpBucket(ipOf(request)), 3, 3600_000);
     if (!rlIp.ok) return json({ error: "too_many_requests", retry_after: rlIp.retry }, 429, { "retry-after": String(rlIp.retry) });
-    const b = await request.json().catch(() => ({}));
+    const b = await readJsonObject(request);
     const cap = await verifyTurnstile(env, request, b.captcha);
     if (!cap.ok) return json({ error: cap.error }, 400);
 
@@ -374,7 +374,7 @@ export async function handleAuth(request, env, url) {
   if (p === "/api/auth/reset" && method === "POST") {
     const rlIp = await hitRate(env, "reset|" + normalizeClientIpBucket(ipOf(request)), 10, 15 * 60_000);
     if (!rlIp.ok) return json({ error: "too_many_requests", retry_after: rlIp.retry }, 429, { "retry-after": String(rlIp.retry) });
-    const b = await request.json().catch(() => ({}));
+    const b = await readJsonObject(request);
     const token = String(b.token || "").trim();
     const next = String(b.next || "");
     if (!token) return json({ error: "token_required" }, 400);
@@ -418,7 +418,7 @@ export async function handleAuth(request, env, url) {
     if (me.authType !== "session") return json({ error: "session_required" }, 403);
     const rl = await hitRate(env, "pw|" + me.id, 10, 15 * 60_000);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
-    const b = await request.json().catch(() => ({}));
+    const b = await readJsonObject(request);
     const next = String(b.next || "");
     const minLen = minPasswordLengthForRole(me.role);
     if (next.length < minLen) return json({ error: "password_too_short", min: minLen }, 400);
@@ -501,7 +501,7 @@ export async function handleAuth(request, env, url) {
     const rl = await hitRate(env, "pk-reg-opt|" + me.id, 15, 15 * 60_000);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
 
-    const b = await request.json().catch(() => ({}));
+    const b = await readJsonObject(request);
     const uRow = await env.DB.prepare(
       `SELECT pass_hash, totp_secret, totp_enabled FROM users WHERE id = ?1`
     ).bind(me.id).first();
@@ -558,7 +558,7 @@ export async function handleAuth(request, env, url) {
     const rl = await hitRate(env, "pk-reg-ver|" + me.id, 15, 15 * 60_000);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
 
-    const b = await request.json().catch(() => ({}));
+    const b = await readJsonObject(request);
     const id = String(b.id || "").trim();
     const clientDataB64 = String(b.clientDataJSON || "");
     const authDataB64 = String(b.authenticatorData || "");
@@ -620,7 +620,7 @@ export async function handleAuth(request, env, url) {
     const me = await currentUser(env, request);
     if (!me) return json({ error: "unauthorized" }, 401);
     if (me.authType !== "session") return json({ error: "session_required" }, 403);
-    const pkId = decodeURIComponent(mPk[1]);
+    const pkId = decodePathParam(mPk[1]);
     const res = await env.DB.prepare(`DELETE FROM passkeys WHERE id = ?1 AND user_id = ?2`).bind(pkId, me.id).run();
     if (!res || !res.meta || res.meta.changes !== 1) return json({ error: "not_found" }, 404);
     await audit(env, me, "passkey.delete", me.email, { id: pkId.slice(0, 16) }, request);
@@ -654,7 +654,7 @@ export async function handleAuth(request, env, url) {
     const rl = await hitRate(env, "pk-log-ver|" + normalizeClientIpBucket(ip), 30, 15 * 60_000);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
 
-    const b = await request.json().catch(() => ({}));
+    const b = await readJsonObject(request);
     const id = String(b.id || "").trim();
     const clientDataB64 = String(b.clientDataJSON || "");
     const authDataB64 = String(b.authenticatorData || "");

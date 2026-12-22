@@ -11,7 +11,7 @@ import {
   listDomains, getDomain, resolveDomain, inboxRow, tombstoneRow, purgeInboxContents, deleteFilesBatched,
   ensureInbox, inboxRowOrRestoreFromMatrix, canSee, listMessages, getMessage,
   quotaCheck, MEMBER_QUOTA_PER_DOMAIN, store, fileGet, fileDel, safeAttachmentMime,
-  isVaultConfigured, encryptVaultField, decryptVaultField
+  isVaultConfigured, encryptVaultField, decryptVaultField, readJsonObject, decodePathParam
 } from "../utils.js";
 
 /* ---------------- SSE ---------------- */
@@ -879,7 +879,7 @@ async function handleMatrixApi(request, env, url, user, p, method) {
     if (!isVaultConfigured(env)) {
       return json({ error: "vault_unconfigured", note: "VAULT_SECRET belum dikonfigurasi di server." }, 503);
     }
-    const b = await request.json().catch(() => ({}));
+    const b = await readJsonObject(request);
     const service = String(b.service || "").trim().slice(0, 60) || "Auto-Detect";
     const tag = String(b.tag || "").trim().slice(0, 40) || null;
 
@@ -1023,7 +1023,7 @@ async function handleMatrixApi(request, env, url, user, p, method) {
 
   const mSecrets = p.match(/^\/api\/matrix\/([^/]+)\/secrets$/);
   if (mSecrets && method === "GET") {
-    const id = decodeURIComponent(mSecrets[1]);
+    const id = decodePathParam(mSecrets[1]);
     const row = await env.DB.prepare(`SELECT * FROM matrix_accounts WHERE id = ?1`).bind(id).first();
     if (!row || (row.user_id !== user.id && user.role !== "owner")) {
       return json({ error: "not_found" }, 404);
@@ -1059,7 +1059,7 @@ async function handleMatrixApi(request, env, url, user, p, method) {
 
   const mOtp = p.match(/^\/api\/matrix\/([^/]+)\/otp$/);
   if (mOtp && method === "GET") {
-    const id = decodeURIComponent(mOtp[1]);
+    const id = decodePathParam(mOtp[1]);
     const row = await env.DB.prepare(`SELECT * FROM matrix_accounts WHERE id = ?1`).bind(id).first();
     if (!row || (row.user_id !== user.id && user.role !== "owner")) {
       return json({ error: "not_found" }, 404);
@@ -1091,7 +1091,7 @@ async function handleMatrixApi(request, env, url, user, p, method) {
 
   const mItem = p.match(/^\/api\/matrix\/([^/]+)$/);
   if (mItem) {
-    const id = decodeURIComponent(mItem[1]);
+    const id = decodePathParam(mItem[1]);
     const row = await env.DB.prepare(`SELECT * FROM matrix_accounts WHERE id = ?1`).bind(id).first();
     if (!row || (row.user_id !== user.id && user.role !== "owner")) {
       return json({ error: "not_found" }, 404);
@@ -1101,7 +1101,7 @@ async function handleMatrixApi(request, env, url, user, p, method) {
       if (!isVaultConfigured(env)) {
         return json({ error: "vault_unconfigured", note: "VAULT_SECRET belum dikonfigurasi di server." }, 503);
       }
-      const b = await request.json().catch(() => ({}));
+      const b = await readJsonObject(request);
       const service = b.service !== undefined ? (String(b.service || "").trim().slice(0, 60) || row.service) : row.service;
       const hasManualSecretEdit =
         b.password !== undefined || b.totp_secret !== undefined ||
@@ -1235,7 +1235,7 @@ export async function handleInboxRoutes(request, env, url, user) {
     if (user.authType !== "session") return json({ error: "session_required" }, 403);
     const rl = await hitRate(env, "apikey-create|" + user.id, 10, 15 * 60_000);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429, { "retry-after": String(rl.retry) });
-    const b = await request.json().catch(() => ({}));
+    const b = await readJsonObject(request);
     const t = now();
     let expiresAt = null;
     if (b.expires_in_days !== undefined && b.expires_in_days !== null && b.expires_in_days !== "") {
@@ -1267,7 +1267,7 @@ export async function handleInboxRoutes(request, env, url, user) {
   const mKey = p.match(/^\/api\/keys\/([^/]+)$/);
   if (mKey && method === "DELETE") {
     if (user.authType !== "session") return json({ error: "session_required" }, 403);
-    const id = decodeURIComponent(mKey[1]);
+    const id = decodePathParam(mKey[1]);
     const purge = url.searchParams.get("purge") === "1";
     if (purge) {
       await env.DB.prepare(`DELETE FROM api_keys WHERE id = ?1 AND user_id = ?2 AND revoked_at IS NOT NULL`)
@@ -1441,7 +1441,7 @@ export async function handleInboxRoutes(request, env, url, user) {
   if (mInboxReadAll && method === "POST") {
     const rl = await hitRate(env, "read-all|" + user.id, 30, 5 * 60_000);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
-    const address = decodeURIComponent(mInboxReadAll[1]).toLowerCase();
+    const address = decodePathParam(mInboxReadAll[1]).toLowerCase();
     const box = await inboxRowOrRestoreFromMatrix(env, address, user);
     if (!box) return json({ error: "not_found" }, 404);
     if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
@@ -1454,7 +1454,7 @@ export async function handleInboxRoutes(request, env, url, user) {
 
   const mClearMsgs = p.match(/^\/api\/inbox\/([^/]+)\/messages$/);
   if (mClearMsgs && method === "DELETE") {
-    const address = decodeURIComponent(mClearMsgs[1]).toLowerCase();
+    const address = decodePathParam(mClearMsgs[1]).toLowerCase();
     const box = await inboxRow(env, address);
     if (!box) return json({ error: "not_found" }, 404);
     // Prinsip Owner = Dewa: Admin hanya boleh mengosongkan inbox miliknya sendiri atau member/vip
@@ -1476,7 +1476,7 @@ export async function handleInboxRoutes(request, env, url, user) {
   if (mExport && method === "GET") {
     const rl = await hitRate(env, "export|" + user.id, 10, 15 * 60_000);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
-    const address = decodeURIComponent(mExport[1]).toLowerCase();
+    const address = decodePathParam(mExport[1]).toLowerCase();
     const box = await inboxRowOrRestoreFromMatrix(env, address, user);
     if (!box) return json({ error: "not_found" }, 404);
     if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
@@ -1545,7 +1545,7 @@ export async function handleInboxRoutes(request, env, url, user) {
   /* --- webhook per inbox --- */
   const mWh = p.match(/^\/api\/webhook\/([^/]+)$/);
   if (mWh) {
-    const address = decodeURIComponent(mWh[1]).toLowerCase();
+    const address = decodePathParam(mWh[1]).toLowerCase();
     return handleWebhookRoutes(request, env, url, user, address);
   }
 
@@ -1554,12 +1554,11 @@ export async function handleInboxRoutes(request, env, url, user) {
     if (!user) return json({ error: "auth_required" }, 401);
     const rl = await hitRate(env, "persona|" + user.id, 30, 5 * 60_000);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
-    const address = decodeURIComponent(mInboxPersona[1]).toLowerCase();
+    const address = decodePathParam(mInboxPersona[1]).toLowerCase();
     const box = await inboxRowOrRestoreFromMatrix(env, address, user);
     if (!box || (box.expires_at <= now() && !box.pinned)) return json({ error: "not_found" }, 404);
     if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
-    let body = {};
-    try { body = await request.json(); } catch {}
+    const body = await readJsonObject(request);
     const persona = generatePersona(body?.region || "random");
     await env.DB.prepare(`UPDATE inboxes SET persona_json = ?2 WHERE address = ?1`).bind(address, JSON.stringify(persona)).run();
     const isOwnBox = !box.user_id || box.user_id === user.id;
@@ -1569,7 +1568,7 @@ export async function handleInboxRoutes(request, env, url, user) {
 
   const mInbox = p.match(/^\/api\/inbox\/([^/]+)$/);
   if (mInbox && method === "GET") {
-    const address = decodeURIComponent(mInbox[1]).toLowerCase();
+    const address = decodePathParam(mInbox[1]).toLowerCase();
     const box = await inboxRowOrRestoreFromMatrix(env, address, user);
     if (!box || (box.expires_at <= now() && !box.pinned)) return json({ error: "not_found" }, 404);
     if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
@@ -1587,7 +1586,7 @@ export async function handleInboxRoutes(request, env, url, user) {
   }
 
   if (mInbox && method === "DELETE") {
-    const address = decodeURIComponent(mInbox[1]).toLowerCase();
+    const address = decodePathParam(mInbox[1]).toLowerCase();
     const box = await inboxRow(env, address);
     if (!box) return json({ error: "not_found" }, 404);
 
@@ -1621,12 +1620,12 @@ export async function handleInboxRoutes(request, env, url, user) {
   }
 
   if (mInbox && method === "PATCH") {
-    const address = decodeURIComponent(mInbox[1]).toLowerCase();
+    const address = decodePathParam(mInbox[1]).toLowerCase();
     const box = await inboxRowOrRestoreFromMatrix(env, address, user);
     if (!box) return json({ error: "not_found" }, 404);
     // Prinsip Owner = Dewa: Admin tidak boleh mengubah label, pin, atau TTL inbox milik Owner/Admin lain
     if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
-    const body = await request.json().catch(() => ({}));
+    const body = await readJsonObject(request);
     const hasNote = body && body.note !== undefined;
     const hasTtl = body && (body.ttl !== undefined || body.days !== undefined);
     const hasPinned = body && body.pinned !== undefined;
@@ -1714,8 +1713,26 @@ export async function handleInboxRoutes(request, env, url, user) {
 
     if (hasPinned) {
       const pinned = wantPinTrue ? 1 : 0;
-      await env.DB.prepare(`UPDATE inboxes SET pinned = ?2 WHERE address = ?1`).bind(address, pinned).run();
-      await audit(env, user, "inbox.pin", address, { pinned }, request);
+      let extendedOnUnpin = false;
+      if (!pinned && !ttlPlan) {
+        const t = now();
+        const freshTtl = ttlFor(user, null);
+        const minExp = t + freshTtl * 1000;
+        if (Number(box.expires_at || 0) < minExp) {
+          extendedOnUnpin = true;
+          await env.DB.batch([
+            env.DB.prepare(`UPDATE inboxes SET pinned = 0, expires_at = ?2 WHERE address = ?1`).bind(address, minExp),
+            env.DB.prepare(`UPDATE messages SET expires_at = ?2 WHERE inbox = ?1 AND expires_at < ?2`).bind(address, minExp),
+            env.DB.prepare(`UPDATE attachments SET expires_at = ?2 WHERE inbox = ?1 AND expires_at < ?2`).bind(address, minExp),
+          ]);
+          out.expires_at = minExp;
+        } else {
+          await env.DB.prepare(`UPDATE inboxes SET pinned = 0 WHERE address = ?1`).bind(address).run();
+        }
+      } else {
+        await env.DB.prepare(`UPDATE inboxes SET pinned = ?2 WHERE address = ?1`).bind(address, pinned).run();
+      }
+      await audit(env, user, "inbox.pin", address, extendedOnUnpin ? { pinned, extended_on_unpin: true, expires_at: out.expires_at } : { pinned }, request);
       out.pinned = pinned;
     }
 
@@ -1733,8 +1750,8 @@ export async function handleInboxRoutes(request, env, url, user) {
 
   const mMsg = p.match(/^\/api\/message\/([^/]+)\/([^/]+)$/);
   if (mMsg) {
-    const address = decodeURIComponent(mMsg[1]).toLowerCase();
-    const id = decodeURIComponent(mMsg[2]);
+    const address = decodePathParam(mMsg[1]).toLowerCase();
+    const id = decodePathParam(mMsg[2]);
     const box = method === "DELETE"
       ? await inboxRow(env, address)
       : await inboxRowOrRestoreFromMatrix(env, address, user);
@@ -1776,8 +1793,8 @@ export async function handleInboxRoutes(request, env, url, user) {
   const mEml = p.match(/^\/api\/message\/([^/]+)\/([^/]+)\/eml$/);
   if (mEml && method === "GET") {
     if (!store(env)) return json({ error: "storage_unavailable" }, 503);
-    const address = decodeURIComponent(mEml[1]).toLowerCase();
-    const id = decodeURIComponent(mEml[2]);
+    const address = decodePathParam(mEml[1]).toLowerCase();
+    const id = decodePathParam(mEml[2]);
     const box = await inboxRowOrRestoreFromMatrix(env, address, user);
     if (!box) return json({ error: "not_found" }, 404);
     if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);
@@ -1798,9 +1815,9 @@ export async function handleInboxRoutes(request, env, url, user) {
   const mAtt = p.match(/^\/api\/attachment\/([^/]+)\/([^/]+)\/([^/]+)$/);
   if (mAtt && method === "GET") {
     if (!store(env)) return json({ error: "storage_unavailable" }, 503);
-    const address = decodeURIComponent(mAtt[1]).toLowerCase();
-    const messageId = decodeURIComponent(mAtt[2]);
-    const attId = decodeURIComponent(mAtt[3]);
+    const address = decodePathParam(mAtt[1]).toLowerCase();
+    const messageId = decodePathParam(mAtt[2]);
+    const attId = decodePathParam(mAtt[3]);
     const box = await inboxRowOrRestoreFromMatrix(env, address, user);
     if (!box) return json({ error: "not_found" }, 404);
     if (!(await canSee(env, user, box))) return json({ error: "not_found" }, 404);

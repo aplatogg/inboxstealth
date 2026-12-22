@@ -4,15 +4,18 @@ import { now, store, deleteFilesBatched } from "./utils.js";
 
 export async function handleScheduled(event, env) {
   const t = now();
+  let totalKvDeleted = 0;
+  const MAX_KV_DELETES = 120;
   try {
-    const { results: dead } = await env.DB.prepare(
-      `SELECT id, inbox, raw_key FROM messages
-        WHERE expires_at <= ?1
-          AND inbox NOT IN (SELECT address FROM inboxes WHERE pinned = 1)
-        LIMIT 20`
-    ).bind(t).all();
-    const deadRows = dead || [];
-    if (deadRows.length) {
+    for (let round = 0; round < 5 && totalKvDeleted < MAX_KV_DELETES; round++) {
+      const { results: dead } = await env.DB.prepare(
+        `SELECT id, inbox, raw_key FROM messages
+          WHERE expires_at <= ?1
+            AND inbox NOT IN (SELECT address FROM inboxes WHERE pinned = 1)
+          LIMIT 25`
+      ).bind(t).all();
+      const deadRows = dead || [];
+      if (!deadRows.length) break;
       const deadKeySet = new Set(deadRows.map((m) => `${m.inbox}\0${m.id}`));
       let attsByMsg = new Map();
       if (store(env)) {
@@ -34,17 +37,17 @@ export async function handleScheduled(event, env) {
       for (const m of deadRows) {
         const extra = attsByMsg.get(`${m.inbox}\0${m.id}`) || [];
         const need = (m.raw_key ? 1 : 0) + extra.length;
-        if (chosenRows.length > 0 && kvKeys.length + need > 30) break;
+        if (chosenRows.length > 0 && totalKvDeleted + kvKeys.length + need > MAX_KV_DELETES) break;
         chosenRows.push(m);
         if (m.raw_key) kvKeys.push(m.raw_key);
         kvKeys.push(...extra);
       }
-      let kvDeletedCount = 0;
+      if (!chosenRows.length) break;
       let failedKv = new Set();
       if (store(env) && kvKeys.length) {
-        const res = await deleteFilesBatched(env, kvKeys, 15);
+        const res = await deleteFilesBatched(env, kvKeys, 20);
         failedKv = res?.failed || new Set();
-        kvDeletedCount = kvKeys.length;
+        totalKvDeleted += kvKeys.length;
       }
       const delStmts = [];
       for (const m of chosenRows) {
@@ -56,18 +59,17 @@ export async function handleScheduled(event, env) {
         delStmts.push(env.DB.prepare(`DELETE FROM messages WHERE id = ?1 AND inbox = ?2`).bind(m.id, m.inbox));
       }
       if (delStmts.length) await env.DB.batch(delStmts);
-      env._cronKvBudgetLeft = Math.max(0, 30 - kvDeletedCount);
+      if (deadRows.length < 25 || chosenRows.length < deadRows.length) break;
     }
   } catch {}
 
   try {
-    const budgetLeft = env._cronKvBudgetLeft !== undefined ? env._cronKvBudgetLeft : 30;
-    delete env._cronKvBudgetLeft;
+    const budgetLeft = Math.max(0, MAX_KV_DELETES - totalKvDeleted);
     const { results: orphanAtts } = await env.DB.prepare(
       `SELECT id, r2_key FROM attachments
         WHERE expires_at <= ?1
           AND inbox NOT IN (SELECT address FROM inboxes WHERE pinned = 1)
-        LIMIT 20`
+        LIMIT 50`
     ).bind(t).all();
     const orphanList = (orphanAtts || []).slice(0, budgetLeft);
     if (orphanList.length) {

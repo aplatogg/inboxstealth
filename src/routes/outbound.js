@@ -1,7 +1,7 @@
 // src/routes/outbound.js — Telegram Bot push notifications & Resend outbound email
 import {
   now, isStaff, json, audit, hitRate, EMAIL_RE, getDomain, inboxRowOrRestoreFromMatrix,
-  isVaultConfigured, encryptVaultField, decryptVaultField,
+  isVaultConfigured, encryptVaultField, decryptVaultField, readJsonObject,
 } from "../utils.js";
 
 export const TG_TOKEN_RE = /^\d{6,14}:[A-Za-z0-9_-]{25,64}$/;
@@ -107,7 +107,7 @@ export async function handleOutboundRoutes(request, env, url, user) {
     if (!isVaultConfigured(env)) {
       return json({ error: "vault_unconfigured", note: "Enkripsi vault gagal karena VAULT_SECRET belum dikonfigurasi." }, 503);
     }
-    const b = await request.json().catch(() => ({}));
+    const b = await readJsonObject(request);
     const chatId = String(b.chat_id || "").trim();
     if (!TG_CHAT_RE.test(chatId)) {
       return json({ error: "invalid_chat_id", note: "Format Chat ID Telegram tidak valid (angka atau -100...)." }, 400);
@@ -208,7 +208,7 @@ export async function handleOutboundRoutes(request, env, url, user) {
       return json({ error: "resend_unconfigured", note: "RESEND_API_KEY belum diset di Worker secret." }, 503);
     }
 
-    const b = await request.json().catch(() => ({}));
+    const b = await readJsonObject(request);
     const from = String(b.from || "").trim().toLowerCase();
     const to = String(b.to || "").trim().toLowerCase();
     const subject = String(b.subject || "").replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 200);

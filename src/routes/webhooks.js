@@ -2,7 +2,7 @@
 import { randomToken } from "../auth.js";
 import {
   now, json, rank, audit, hitRate, inboxRowOrRestoreFromMatrix,
-  isVaultConfigured, encryptVaultField, decryptVaultField
+  isVaultConfigured, encryptVaultField, decryptVaultField, readJsonObject
 } from "../utils.js";
 
 // Tolak URL tujuan internal/loopback/self-domain (SSRF & loop protection).
@@ -245,7 +245,7 @@ export async function handleWebhookRoutes(request, env, url, user, address) {
     if (rank(user.role) < 2) return json({ error: "vip_required", note: "webhook hanya untuk VIP ke atas" }, 403);
     const rl = await hitRate(env, "wh-add|" + user.id, 20, 15 * 60_000);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
-    const b = await request.json().catch(() => ({}));
+    const b = await readJsonObject(request);
     const whUrl = String(b.url || "").trim();
     if (whUrl.length > 500) {
       return json({ error: "invalid_url", note: "URL webhook maksimal 500 karakter" }, 400);
@@ -276,7 +276,7 @@ export async function handleWebhookRoutes(request, env, url, user, address) {
     return json({ ok: true, id, secret, note: "Simpan secret untuk verifikasi signature." }, 201);
   }
   if (method === "PATCH") {
-    const b = await request.json().catch(() => ({}));
+    const b = await readJsonObject(request);
     const whId = String(b.id || "").trim();
     if (!whId) return json({ error: "id_required" }, 400);
     const nextActive = b.active ? 1 : 0;

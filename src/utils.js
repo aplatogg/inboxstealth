@@ -32,6 +32,42 @@ export function json(data, status = 200, headers = {}) {
   });
 }
 
+export class BadRequestError extends Error {
+  constructor(code = "bad_request") {
+    super(code);
+    this.name = "BadRequestError";
+    this.code = code;
+  }
+}
+
+export function decodePathParam(raw) {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    throw new BadRequestError("invalid_url_encoding");
+  }
+}
+
+export async function readJsonObject(request) {
+  let raw = "";
+  try {
+    raw = await request.text();
+  } catch {
+    return {};
+  }
+  if (!raw || !raw.trim()) return {};
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new BadRequestError("invalid_json");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new BadRequestError("invalid_json");
+  }
+  return parsed;
+}
+
 const FIRST = [
   "roro","janeru","budi","siti","andi","dewi","rizky","putri","agus","maya",
   "dimas","intan","fajar","nadia","reza","sari","yoga","lia","hafiz","tari",
@@ -383,6 +419,10 @@ export async function resolveDomain(env, requested) {
     if (!row || !row.is_active) return { error: "domain_not_available", domain: d };
     return { domain: row.domain };
   }
+  const dbDef = await env.DB.prepare(
+    `SELECT domain FROM domains WHERE is_active = 1 AND is_default = 1 ORDER BY domain LIMIT 1`
+  ).first();
+  if (dbDef) return { domain: dbDef.domain };
   if (env.DEFAULT_DOMAIN) {
     const row = await getDomain(env, normalizeDomain(env.DEFAULT_DOMAIN));
     if (row && row.is_active) return { domain: row.domain };

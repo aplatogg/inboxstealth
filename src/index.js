@@ -167,6 +167,9 @@ export default {
         const user = await currentUser(env, request);
         return harden(await handleApi(request, env, url, user), request);
       } catch (e) {
+        if (e instanceof URIError || e?.name === "BadRequestError") {
+          return harden(json({ error: e.code || "bad_request" }, 400), request);
+        }
         console.error("internal error:", e);
         return harden(json({ error: "internal" }, 500), request);
       }
@@ -213,7 +216,10 @@ export default {
 
   async email(message, env, ctx) {
     try { await handleEmail(message, env, ctx); }
-    catch (e) { console.error("email handler error:", e); }
+    catch (e) {
+      console.error("email handler error:", e);
+      throw e;
+    }
   },
 
   async scheduled(event, env, ctx) {
