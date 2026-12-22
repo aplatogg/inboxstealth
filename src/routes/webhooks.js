@@ -9,7 +9,7 @@ import {
 export function isSafeWebhookUrl(u, selfHost = "") {
   let x;
   try { x = new URL(u); } catch { return false; }
-  if (x.protocol !== "https:" && x.protocol !== "http:") return false;
+  if (x.protocol !== "https:") return false;
   if (x.username || x.password) return false;
   const rawHost = (x.hostname || "").toLowerCase();
   const h = rawHost.replace(/^\[|\]$/g, "").replace(/\.$/, "");
@@ -252,7 +252,7 @@ export async function handleWebhookRoutes(request, env, url, user, address) {
     }
     const selfHost = url.hostname.toLowerCase().replace(/^www\./, "");
     if (!isSafeWebhookUrl(whUrl, selfHost))
-      return json({ error: "invalid_url", note: "URL harus http(s) publik, bukan alamat internal" }, 400);
+      return json({ error: "invalid_url", note: "URL harus https:// publik, bukan alamat internal" }, 400);
     if (!(await resolveAndValidateWebhookHost(whUrl, selfHost)))
       return json({ error: "invalid_url", note: "Domain webhook tidak memiliki IP publik yang valid (atau mengarah ke IP privat)" }, 400);
     const whHost = new URL(whUrl).hostname.toLowerCase().replace(/\.$/, "");
@@ -274,6 +274,33 @@ export async function handleWebhookRoutes(request, env, url, user, address) {
     }
     await audit(env, user, "webhook.create", address, { url: whUrl }, request);
     return json({ ok: true, id, secret, note: "Simpan secret untuk verifikasi signature." }, 201);
+  }
+  if (method === "PATCH") {
+    const b = await request.json().catch(() => ({}));
+    const whId = String(b.id || "").trim();
+    if (!whId) return json({ error: "id_required" }, 400);
+    const nextActive = b.active ? 1 : 0;
+    const row = await env.DB.prepare(
+      `SELECT id, url, active FROM webhooks WHERE id = ?1 AND address = ?2`
+    ).bind(whId, address).first();
+    if (!row) return json({ error: "not_found" }, 404);
+    if (nextActive) {
+      if (rank(user.role) < 2) return json({ error: "vip_required", note: "webhook hanya untuk VIP ke atas" }, 403);
+      const selfHost = url.hostname.toLowerCase().replace(/^www\./, "");
+      if (!isSafeWebhookUrl(row.url, selfHost) || !(await resolveAndValidateWebhookHost(row.url, selfHost))) {
+        return json({ error: "invalid_url", note: "URL harus https:// publik yang valid" }, 400);
+      }
+      const whHost = new URL(row.url).hostname.toLowerCase().replace(/\.$/, "");
+      const ownDom = await env.DB.prepare(`SELECT domain FROM domains WHERE domain = ?1 OR ?1 LIKE '%.' || domain LIMIT 1`).bind(whHost).first();
+      if (ownDom) return json({ error: "invalid_url", note: "Webhook tidak boleh mengarah ke domain menyurat sendiri" }, 400);
+      if (!row.active) {
+        const cnt = await env.DB.prepare(`SELECT COUNT(*) AS n FROM webhooks WHERE address = ?1 AND active = 1`).bind(address).first();
+        if ((cnt ? cnt.n : 0) >= 3) return json({ error: "webhook_limit", max: 3 }, 400);
+      }
+    }
+    await env.DB.prepare(`UPDATE webhooks SET active = ?3 WHERE id = ?1 AND address = ?2`).bind(whId, address, nextActive).run();
+    await audit(env, user, "webhook.toggle", address, { id: whId, active: Boolean(nextActive) }, request);
+    return json({ ok: true, id: whId, active: nextActive });
   }
   if (method === "DELETE") {
     const whId = (url.searchParams.get("id") || "").trim();

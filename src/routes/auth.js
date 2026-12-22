@@ -5,7 +5,7 @@ import {
 } from "../auth.js";
 import { newSecret, verifyTotp, otpauthUri, recoveryCodes } from "../totp.js";
 import {
-  now, isStaff, json, normalizeEmail, EMAIL_RE, ipOf, normalizeClientIpBucket,
+  now, isStaff, minPasswordLengthForRole, json, normalizeEmail, EMAIL_RE, ipOf, normalizeClientIpBucket,
   verifyTurnstile, hitRate, audit, currentUser, hitLogin, failLogin, clearLogin,
   encryptVaultField, decryptVaultField, isVaultConfigured, allowedOriginsFor
 } from "../utils.js";
@@ -94,7 +94,9 @@ export async function handleAuth(request, env, url) {
     const password = String(b.password || "");
     const name = (b.name || "").trim().slice(0, 60) || null;
     if (!EMAIL_RE.test(email)) return json({ error: "invalid_email" }, 400);
-    if (password.length < 8) return json({ error: "password_too_short", min: 8 }, 400);
+    const isOwner = (await countUsers(env)) === 0 && normalizeEmail(env.OWNER_EMAIL || "") === email;
+    const minLen = minPasswordLengthForRole(isOwner ? "owner" : "member");
+    if (password.length < minLen) return json({ error: "password_too_short", min: minLen }, 400);
 
     const passHash = await hashPassword(password);
     if (await env.DB.prepare(`SELECT id FROM users WHERE email = ?1`).bind(email).first()) {
@@ -102,7 +104,6 @@ export async function handleAuth(request, env, url) {
       return json({ ok: true, status: "pending", message: "Pendaftaran diterima. Tunggu persetujuan owner." }, 201);
     }
 
-    const isOwner = (await countUsers(env)) === 0 && normalizeEmail(env.OWNER_EMAIL || "") === email;
     const id = crypto.randomUUID(), t = now();
     const ins = await env.DB.prepare(
       `INSERT OR IGNORE INTO users (id,email,name,pass_hash,role,status,created_at,approved_at,approved_by)
@@ -138,6 +139,9 @@ export async function handleAuth(request, env, url) {
 
     const rl = await hitLogin(env, ip, email);
     if (rl.blocked) return json({ error: "too_many_attempts", retry_after: rl.retry }, 429, { "retry-after": String(rl.retry) });
+    if (rl.delayMs > 0 && env.SKIP_LOGIN_DELAY !== "1") {
+      await new Promise((r) => setTimeout(r, rl.delayMs));
+    }
 
     const user = await env.DB.prepare(
       `SELECT id,email,name,role,status,pass_hash,totp_enabled FROM users WHERE email = ?1`
@@ -231,7 +235,7 @@ export async function handleAuth(request, env, url) {
     for (const c of codes) {
       await env.DB.prepare(
         `INSERT INTO recovery_codes (id,user_id,code_hash) VALUES (?1,?2,?3)`
-      ).bind(crypto.randomUUID(), me.id, await sha256Hex(me.id + "|" + c.replace("-", "").toLowerCase())).run();
+      ).bind(crypto.randomUUID(), me.id, await sha256Hex(me.id + "|" + c.replace(/-/g, "").toLowerCase())).run();
     }
     await env.DB.prepare(`UPDATE users SET totp_enabled = 1 WHERE id = ?1`).bind(me.id).run();
     await audit(env, me, "2fa.enable", me.email, null, request);
@@ -374,7 +378,6 @@ export async function handleAuth(request, env, url) {
     const token = String(b.token || "").trim();
     const next = String(b.next || "");
     if (!token) return json({ error: "token_required" }, 400);
-    if (next.length < 8) return json({ error: "password_too_short", min: 8 }, 400);
 
     const row = await env.DB.prepare(
       `SELECT id,user_id,expires_at,used_at FROM password_resets WHERE token_hash = ?1`
@@ -382,6 +385,10 @@ export async function handleAuth(request, env, url) {
     if (!row) return json({ error: "invalid_token" }, 400);
     if (row.used_at) return json({ error: "token_used" }, 400);
     if (row.expires_at <= now()) return json({ error: "token_expired" }, 400);
+
+    const uRow = await env.DB.prepare(`SELECT email, role FROM users WHERE id = ?1`).bind(row.user_id).first();
+    const minLen = minPasswordLengthForRole(uRow ? uRow.role : "member");
+    if (next.length < minLen) return json({ error: "password_too_short", min: minLen }, 400);
 
     const t = now();
     const claim = await env.DB.prepare(
@@ -397,11 +404,12 @@ export async function handleAuth(request, env, url) {
       env.DB.prepare(`DELETE FROM passkeys WHERE user_id = ?1`).bind(row.user_id),
       env.DB.prepare(`DELETE FROM webauthn_challenges WHERE user_id = ?1`).bind(row.user_id),
       env.DB.prepare(`UPDATE api_keys SET revoked_at = ?2 WHERE user_id = ?1 AND revoked_at IS NULL`).bind(row.user_id, t),
+      env.DB.prepare(`UPDATE webhooks SET active = 0 WHERE address IN (SELECT address FROM inboxes WHERE user_id = ?1) AND active = 1`).bind(row.user_id),
+      env.DB.prepare(`UPDATE telegram_settings SET enabled = 0, updated_at = ?2 WHERE user_id = ?1 AND enabled = 1`).bind(row.user_id, t),
       env.DB.prepare(`DELETE FROM password_resets WHERE user_id = ?1 AND used_at IS NULL`).bind(row.user_id),
     ]);
-    const uRow = await env.DB.prepare(`SELECT email FROM users WHERE id = ?1`).bind(row.user_id).first();
     await audit(env, null, "password.reset", uRow ? uRow.email : null, { user_id: row.user_id }, request);
-    return json({ ok: true });
+    return json({ ok: true, webhooks_disabled: true, telegram_disabled: true });
   }
 
   if (p === "/api/auth/password" && method === "POST") {
@@ -412,7 +420,8 @@ export async function handleAuth(request, env, url) {
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const b = await request.json().catch(() => ({}));
     const next = String(b.next || "");
-    if (next.length < 8) return json({ error: "password_too_short", min: 8 }, 400);
+    const minLen = minPasswordLengthForRole(me.role);
+    if (next.length < minLen) return json({ error: "password_too_short", min: minLen }, 400);
     const row = await env.DB.prepare(
       `SELECT pass_hash, totp_secret, totp_enabled FROM users WHERE id = ?1`
     ).bind(me.id).first();
@@ -423,17 +432,20 @@ export async function handleAuth(request, env, url) {
       if (!step.ok) return json({ error: step.error }, 401);
     }
 
+    const t = now();
     await env.DB.batch([
       env.DB.prepare(`UPDATE users SET pass_hash = ?2 WHERE id = ?1`).bind(me.id, await hashPassword(next)),
       env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?1`).bind(me.id),
       env.DB.prepare(`DELETE FROM login_tickets WHERE user_id = ?1`).bind(me.id),
       env.DB.prepare(`DELETE FROM passkeys WHERE user_id = ?1`).bind(me.id),
       env.DB.prepare(`DELETE FROM webauthn_challenges WHERE user_id = ?1`).bind(me.id),
-      env.DB.prepare(`UPDATE api_keys SET revoked_at = ?2 WHERE user_id = ?1 AND revoked_at IS NULL`).bind(me.id, now()),
+      env.DB.prepare(`UPDATE api_keys SET revoked_at = ?2 WHERE user_id = ?1 AND revoked_at IS NULL`).bind(me.id, t),
+      env.DB.prepare(`UPDATE webhooks SET active = 0 WHERE address IN (SELECT address FROM inboxes WHERE user_id = ?1) AND active = 1`).bind(me.id),
+      env.DB.prepare(`UPDATE telegram_settings SET enabled = 0, updated_at = ?2 WHERE user_id = ?1 AND enabled = 1`).bind(me.id, t),
     ]);
     await audit(env, me, "password.change", me.email, null, request);
     const nextTok = await createSession(env, me.id, request, ipOf(request));
-    return jsonWithCookies({ ok: true }, 200, sessionCookieHeaders(nextTok, request));
+    return jsonWithCookies({ ok: true, webhooks_disabled: true, telegram_disabled: true }, 200, sessionCookieHeaders(nextTok, request));
   }
 
   if (p === "/api/auth/sessions" && method === "GET") {

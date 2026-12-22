@@ -95,10 +95,10 @@ export function otpauthUri(secretB32, account, issuer = "menyurat") {
 export function recoveryCodes(n = 8) {
   const out = [];
   for (let i = 0; i < n; i++) {
-    const b = new Uint8Array(5);
+    const b = new Uint8Array(10);
     crypto.getRandomValues(b);
     const hex = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
-    out.push(hex.slice(0, 4) + "-" + hex.slice(4, 8));
+    out.push(hex.slice(0, 10) + "-" + hex.slice(10, 20));
   }
   return out;
 }

@@ -11,6 +11,10 @@
 #
 # Semua kredensial tetap di folder ini (.env lokal + wrangler session).
 
+param(
+  [switch]$RotateVaultSecret
+)
+
 $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath $PSScriptRoot
 
@@ -101,11 +105,19 @@ Ok "default domain: $defDomain"
 
 # ---------- 6. VAULT_SECRET ----------
 Write-Host ""
-Say "Bikin VAULT_SECRET acak otomatis (AES-256-GCM at rest)..."
-$bytes = New-Object byte[] 32
-[System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
-$vaultSecret = -join ($bytes | ForEach-Object { "{0:x2}" -f $_ })
-Ok "VAULT_SECRET dibuat (disimpan lokal, TIDAK dikirim ke sistem ini)"
+Say "Cek VAULT_SECRET di worker..."
+$secretList = npx wrangler secret list 2>&1 | Out-String
+$hasVaultSecret = $secretList -match '"VAULT_SECRET"' -or $secretList -match '\bVAULT_SECRET\b'
+$newVaultSecret = $null
+if ($hasVaultSecret -and -not $RotateVaultSecret) {
+  Ok "VAULT_SECRET sudah ada di worker - tidak ditimpa agar vault lama aman"
+} else {
+  Say "Bikin VAULT_SECRET acak otomatis (AES-256-GCM at rest)..."
+  $bytes = New-Object byte[] 32
+  [System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+  $newVaultSecret = -join ($bytes | ForEach-Object { "{0:x2}" -f $_ })
+  Ok "VAULT_SECRET dibuat"
+}
 
 # ---------- 7. migrasi schema + seed domain ----------
 Say "migrasi schema ke D1..."
@@ -127,34 +139,23 @@ Remove-Item -LiteralPath $tmpSeed -Force -ErrorAction SilentlyContinue
 Ok "schema + $idx domain terdaftar"
 
 # ---------- 8. set secret VAULT_SECRET ----------
-Say "set VAULT_SECRET sebagai secret worker..."
-$vaultSecret | npx wrangler secret put VAULT_SECRET
-Ok "secret tersimpan"
+if ($newVaultSecret) {
+  Say "set VAULT_SECRET sebagai secret worker..."
+  $newVaultSecret | npx wrangler secret put VAULT_SECRET
+  Ok "secret tersimpan"
+}
 
 # ---------- 9. deploy worker ----------
 Say "deploy worker..."
 npx wrangler deploy
 
-# ---------- 10. simpan info lokal ----------
-$infoPath = Join-Path $PSScriptRoot "DEPLOY-INFO.txt"
-@"
-Temp Mail sudah di-deploy.
-================================
-Default domain : $defDomain
-Domain terdaftar:
-$($allDomains | ForEach-Object { "  - $_" } | Out-String)
-D1 database id : $dbId
-VAULT_SECRET   : $vaultSecret
-
-SIMPAN FILE INI. Jangan upload/commit.
-Untuk aktifkan email masuk, di Cloudflare Dashboard tiap domain:
-  Email -> Email Routing -> Enable
-  Routing rules -> Catch-all -> Send to a Worker -> tempmail
-"@ | Set-Content -LiteralPath $infoPath -Encoding UTF8
-
+# ---------- 10. ringkasan ----------
 Write-Host ""
 Ok "SELESAI."
-Write-Host "Info login/setup ada di: $infoPath" -ForegroundColor Yellow
+if ($newVaultSecret) {
+  Warn "SIMPAN VAULT_SECRET INI di password manager di luar folder project (tampil sekali):"
+  Write-Host "  VAULT_SECRET=$newVaultSecret" -ForegroundColor Yellow
+}
 Write-Host ""
 Warn "LANGKAH MANUAL (sekali per domain) di Cloudflare Dashboard:"
 Write-Host "  domain -> Email -> Email Routing -> Enable"

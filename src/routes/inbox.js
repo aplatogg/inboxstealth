@@ -1,5 +1,6 @@
 // src/routes/inbox.js — Inbox, messages, attachments, API keys, SSE events, and AccountMatrix routes
 import { randomToken, sha256Hex } from "../auth.js";
+import { stripHtmlLinear } from "../mime.js";
 import { totpAt, b32decode } from "../totp.js";
 import { handleWebhookRoutes } from "./webhooks.js";
 import { generatePersona, localPartFromPersona, parsePersonaJson, generateFixedPassword } from "../persona.js";
@@ -156,17 +157,7 @@ export function generateStrongPassword(len = 18) {
 }
 
 export function cleanHtmlToPlainText(html) {
-  if (!html) return "";
-  return String(html)
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
-    .replace(/<head[\s\S]*?<\/head>/gi, " ")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
-    .replace(/\s+/g, " ")
-    .trim();
+  return stripHtmlLinear(html);
 }
 
 export function extractOtpServer(subject, textBody, htmlBody) {
@@ -221,11 +212,31 @@ export function extractMagicLinkServer(subject, textBody, htmlBody, hasExtracted
   const candidates = [];
 
   if (htmlBody) {
-    const aRe = /<a\b[^>]*?\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')[^>]*>([\s\S]*?)<\/a>/gi;
-    let m;
-    while ((m = aRe.exec(htmlBody)) !== null) {
-      const rawUrl = (m[1] || m[2] || "").replace(/&amp;/g, "&").trim();
-      const label = cleanHtmlToPlainText(m[3] || "");
+    const htmlStr = String(htmlBody).slice(0, 200000);
+    const htmlLower = htmlStr.toLowerCase();
+    let pos = 0;
+    let anchorCount = 0;
+    while (pos < htmlStr.length && anchorCount < 200) {
+      const start = htmlLower.indexOf("<a", pos);
+      if (start === -1) break;
+      const nextCh = htmlLower[start + 2] || "";
+      if (nextCh !== ">" && nextCh !== " " && nextCh !== "\t" && nextCh !== "\r" && nextCh !== "\n") {
+        pos = start + 2;
+        continue;
+      }
+      const tagEnd = htmlStr.indexOf(">", start + 2);
+      if (tagEnd === -1) break;
+      const closeIdx = htmlLower.indexOf("</a>", tagEnd + 1);
+      if (closeIdx === -1) break;
+      anchorCount++;
+      const openTag = htmlStr.slice(start, tagEnd + 1);
+      const inner = htmlStr.slice(tagEnd + 1, closeIdx);
+      pos = closeIdx + 4;
+
+      const hrefM = /\bhref\s*=\s*(?:"([^"]{1,2048})"|'([^']{1,2048})')/i.exec(openTag);
+      if (!hrefM) continue;
+      const rawUrl = (hrefM[1] || hrefM[2] || "").replace(/&amp;/g, "&").trim();
+      const label = cleanHtmlToPlainText(inner);
       if (!/^https?:\/\//i.test(rawUrl) || rawUrl.length < 22) continue;
       if (skipUrlRe.test(rawUrl) || skipUrlRe.test(label)) continue;
       let uObj;
@@ -246,9 +257,12 @@ export function extractMagicLinkServer(subject, textBody, htmlBody, hasExtracted
   }
 
   if (!candidates.length && textBody) {
+    const txtStr = String(textBody).slice(0, 100000);
     const uRe = /https?:\/\/[^\s"'<>)\]]+/gi;
     let m;
-    while ((m = uRe.exec(textBody)) !== null) {
+    let urlCount = 0;
+    while ((m = uRe.exec(txtStr)) !== null && urlCount < 100) {
+      urlCount++;
       const rawUrl = m[0].replace(/[.,;:'")\]>]+$/, "").replace(/&amp;/g, "&");
       if (rawUrl.length < 24 || skipUrlRe.test(rawUrl)) continue;
       let uObj;
@@ -393,8 +407,9 @@ async function ensureInboxFixedPassword(env, address, storedValue = null) {
     }
     return null;
   }
+  if (!isVaultConfigured(env)) return null;
   const pw = generateFixedPassword(14);
-  const toStore = isVaultConfigured(env) ? await encryptVaultField(env, pw, aad) : pw;
+  const toStore = await encryptVaultField(env, pw, aad);
   if (!toStore) return null;
   const upd = await env.DB.prepare(
     `UPDATE inboxes SET fixed_password = ?2 WHERE address = ?1 AND (fixed_password IS NULL OR fixed_password = '')`
@@ -649,7 +664,8 @@ async function fetchInboxMessagesForMatrix(env, address, ownerUserId) {
   return results || [];
 }
 
-async function enrichMatrixAccount(env, row, nowMs = now(), preloadedMsgs = null, peerServicesOnAddr = null) {
+async function enrichMatrixAccount(env, row, nowMs = now(), preloadedMsgs = null, peerServicesOnAddr = null, opts = {}) {
+  const includeSecrets = Boolean(opts && opts.includeSecrets);
   // Decrypt sensitive vault fields (and auto-migrate legacy plaintext rows in D1 to AES-256-GCM only when VAULT_SECRET is configured)
   const uid = row.user_id || "";
   const isEncrypted = (v) => Boolean(v && (String(v).startsWith("enc:v1:") || String(v).startsWith("enc:v2:")));
@@ -746,18 +762,18 @@ async function enrichMatrixAccount(env, row, nowMs = now(), preloadedMsgs = null
     if (emailOtp && magicLink) break;
   }
 
-  return {
+  const item = {
     id: row.id,
     service: currentService,
     tag: row.tag || null,
     address: row.address,
     username: row.username || null,
-    password: plainPassword || null,
-    totp_secret: plainTotpSecret || null,
+    has_password: Boolean(plainPassword),
+    has_totp: Boolean(plainTotpSecret),
+    has_api_key: Boolean(plainApiKey),
+    has_recovery: Boolean(plainRecovery),
     totp_code: totpCode,
     totp_rem: totpRem,
-    api_key: plainApiKey || null,
-    recovery_codes: plainRecovery || null,
     opsec_note: row.opsec_note || null,
     status: row.status || "active",
     expires_at: row.expires_at || null,
@@ -771,9 +787,16 @@ async function enrichMatrixAccount(env, row, nowMs = now(), preloadedMsgs = null
     latest_from: latest ? (latest.from_name || latest.from_addr) : null,
     latest_at: latest ? latest.received_at : null,
   };
+  if (includeSecrets) {
+    item.password = plainPassword || null;
+    item.totp_secret = plainTotpSecret || null;
+    item.api_key = plainApiKey || null;
+    item.recovery_codes = plainRecovery || null;
+  }
+  return item;
 }
 
-async function enrichMatrixAccountList(env, rows, nowMs = now()) {
+async function enrichMatrixAccountList(env, rows, nowMs = now(), opts = {}) {
   const arr = rows || [];
   if (!arr.length) return [];
   const uniquePairs = new Map();
@@ -794,7 +817,7 @@ async function enrichMatrixAccountList(env, rows, nowMs = now()) {
       }),
     );
   }
-  return Promise.all(arr.map((r) => enrichMatrixAccount(env, r, nowMs, msgMap.get(`${r.user_id || ""}|${r.address}`), peerMap.get(r.address))));
+  return Promise.all(arr.map((r) => enrichMatrixAccount(env, r, nowMs, msgMap.get(`${r.user_id || ""}|${r.address}`), peerMap.get(r.address), opts)));
 }
 
 async function handleMatrixApi(request, env, url, user, p, method) {
@@ -802,6 +825,17 @@ async function handleMatrixApi(request, env, url, user, p, method) {
     return json({ error: "session_required", note: "Account Matrix hanya dapat diakses dari sesi browser." }, 403);
   }
   const t = now();
+
+  if (p === "/api/matrix/export" && method === "GET") {
+    const rl = await hitRate(env, "mx-export|" + user.id, 10, 15 * 60_000);
+    if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
+    const { results } = await env.DB.prepare(
+      `SELECT * FROM matrix_accounts WHERE user_id = ?1 AND status != 'archived' ORDER BY updated_at DESC, created_at DESC LIMIT 100`
+    ).bind(user.id).all();
+    const list = await enrichMatrixAccountList(env, results || [], t, { includeSecrets: true });
+    await audit(env, user, "matrix.export", user.email, { count: list.length }, request);
+    return json({ ok: true, exported_at: new Date(t).toISOString(), total_accounts: list.length, accounts: list });
+  }
 
   if (p === "/api/matrix/sync" && method === "POST") {
     const rl = await hitRate(env, "mx-sync|" + user.id, 10, 5 * 60_000);
@@ -984,7 +1018,43 @@ async function handleMatrixApi(request, env, url, user, p, method) {
 
     await audit(env, user, "matrix.spawn", fullAddress, { id, service, tag }, request);
     const createdRow = await env.DB.prepare(`SELECT * FROM matrix_accounts WHERE id = ?1`).bind(id).first();
-    return json({ ok: true, account: await enrichMatrixAccount(env, createdRow, t) }, 201);
+    return json({ ok: true, account: await enrichMatrixAccount(env, createdRow, t, null, null, { includeSecrets: true }) }, 201);
+  }
+
+  const mSecrets = p.match(/^\/api\/matrix\/([^/]+)\/secrets$/);
+  if (mSecrets && method === "GET") {
+    const id = decodeURIComponent(mSecrets[1]);
+    const row = await env.DB.prepare(`SELECT * FROM matrix_accounts WHERE id = ?1`).bind(id).first();
+    if (!row || (row.user_id !== user.id && user.role !== "owner")) {
+      return json({ error: "not_found" }, 404);
+    }
+    if (row.user_id !== user.id) {
+      await audit(env, user, "matrix.owner_peek", row.address, { id: row.id, target_user_id: row.user_id, endpoint: "secrets" }, request);
+    }
+    const uid = row.user_id || "";
+    const [plainPassword, plainTotpSecret, plainApiKey, plainRecovery] = await Promise.all([
+      decryptVaultField(env, row.password, `matrix:${uid}:password`),
+      decryptVaultField(env, row.totp_secret, `matrix:${uid}:totp_secret`),
+      decryptVaultField(env, row.api_key, `matrix:${uid}:api_key`),
+      decryptVaultField(env, row.recovery_codes, `matrix:${uid}:recovery_codes`),
+    ]);
+    let totpCode = null, totpRem = null;
+    if (plainTotpSecret) {
+      try {
+        totpCode = await totpAt(plainTotpSecret, t);
+        totpRem = 30 - (Math.floor(t / 1000) % 30);
+      } catch {}
+    }
+    return json({
+      ok: true,
+      id: row.id,
+      password: plainPassword || null,
+      totp_secret: plainTotpSecret || null,
+      totp_code: totpCode,
+      totp_rem: totpRem,
+      api_key: plainApiKey || null,
+      recovery_codes: plainRecovery || null,
+    });
   }
 
   const mOtp = p.match(/^\/api\/matrix\/([^/]+)\/otp$/);
@@ -993,6 +1063,9 @@ async function handleMatrixApi(request, env, url, user, p, method) {
     const row = await env.DB.prepare(`SELECT * FROM matrix_accounts WHERE id = ?1`).bind(id).first();
     if (!row || (row.user_id !== user.id && user.role !== "owner")) {
       return json({ error: "not_found" }, 404);
+    }
+    if (row.user_id !== user.id) {
+      await audit(env, user, "matrix.owner_peek", row.address, { id: row.id, target_user_id: row.user_id, endpoint: "otp" }, request);
     }
     const { results: peerRows } = await env.DB.prepare(
       `SELECT service FROM matrix_accounts WHERE user_id = ?1 AND address = ?2 AND status != 'archived'`
@@ -1110,8 +1183,14 @@ async function handleMatrixApi(request, env, url, user, p, method) {
         } catch {}
       }
 
+      if (row.user_id !== user.id) {
+        await audit(env, user, "matrix.owner_edit", row.address, { id: row.id, target_user_id: row.user_id }, request);
+      }
+
       const updated = await env.DB.prepare(`SELECT * FROM matrix_accounts WHERE id = ?1`).bind(id).first();
-      return json({ ok: true, account: await enrichMatrixAccount(env, updated, t) });
+      const wantGenerated = b.password === "__GENERATE__";
+      const enriched = await enrichMatrixAccount(env, updated, t, null, null, { includeSecrets: wantGenerated });
+      return json({ ok: true, account: enriched });
     }
 
     if (method === "DELETE") {
@@ -1147,7 +1226,7 @@ export async function handleInboxRoutes(request, env, url, user) {
   /* --- api keys --- */
   if (p === "/api/keys" && method === "GET") {
     const { results } = await env.DB.prepare(
-      `SELECT id, name, prefix, created_at, last_used, revoked_at FROM api_keys
+      `SELECT id, name, prefix, created_at, last_used, revoked_at, expires_at FROM api_keys
         WHERE user_id = ?1 ORDER BY created_at DESC`
     ).bind(user.id).all();
     return json({ keys: results || [] });
@@ -1157,18 +1236,33 @@ export async function handleInboxRoutes(request, env, url, user) {
     const rl = await hitRate(env, "apikey-create|" + user.id, 10, 15 * 60_000);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429, { "retry-after": String(rl.retry) });
     const b = await request.json().catch(() => ({}));
+    const t = now();
+    let expiresAt = null;
+    if (b.expires_in_days !== undefined && b.expires_in_days !== null && b.expires_in_days !== "") {
+      const days = Number(b.expires_in_days);
+      if (!Number.isFinite(days) || days < 1 || days > 365) {
+        return json({ error: "invalid_expires_at" }, 400);
+      }
+      expiresAt = t + Math.floor(days) * 86400_000;
+    } else if (b.expires_at !== undefined && b.expires_at !== null && b.expires_at !== "") {
+      const exp = Number(b.expires_at);
+      if (!Number.isFinite(exp) || exp <= t) {
+        return json({ error: "invalid_expires_at" }, 400);
+      }
+      expiresAt = Math.floor(exp);
+    }
     const raw = "mn_" + randomToken(32);
     const id = crypto.randomUUID();
     const ins = await env.DB.prepare(
-      `INSERT INTO api_keys (id,user_id,name,key_hash,prefix,created_at)
-       SELECT ?1,?2,?3,?4,?5,?6
+      `INSERT INTO api_keys (id,user_id,name,key_hash,prefix,created_at,expires_at)
+       SELECT ?1,?2,?3,?4,?5,?6,?7
         WHERE (SELECT COUNT(*) FROM api_keys WHERE user_id = ?2 AND revoked_at IS NULL) < 5`
-    ).bind(id, user.id, (b.name || "").trim().slice(0, 40) || "kunci", await sha256Hex(raw), raw.slice(0, 11), now()).run();
+    ).bind(id, user.id, (b.name || "").trim().slice(0, 40) || "kunci", await sha256Hex(raw), raw.slice(0, 11), t, expiresAt).run();
     if (!ins || !ins.meta || ins.meta.changes !== 1) {
       return json({ error: "key_limit_reached", max: 5 }, 400);
     }
-    await audit(env, user, "key.create", raw.slice(0, 11), null, request);
-    return json({ ok: true, id, key: raw, note: "Simpan sekarang, tidak ditampilkan lagi." }, 201);
+    await audit(env, user, "key.create", raw.slice(0, 11), expiresAt ? { expires_at: expiresAt } : null, request);
+    return json({ ok: true, id, key: raw, expires_at: expiresAt, note: "Simpan sekarang, tidak ditampilkan lagi." }, 201);
   }
   const mKey = p.match(/^\/api\/keys\/([^/]+)$/);
   if (mKey && method === "DELETE") {

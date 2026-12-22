@@ -996,7 +996,7 @@ describe("9. Post-Audit Security Regressions (Vault AAD, MIME, WebAuthn UV, 2FA,
       method: "POST",
       headers: {
         Origin: "https://menyurat.me",
-        Cookie: `mn_session=${token}`,
+        Cookie: `__Host-mn_session=${token}`,
       },
     }), env);
     expect(res2fa.status).toBe(403);
@@ -1007,7 +1007,7 @@ describe("9. Post-Audit Security Regressions (Vault AAD, MIME, WebAuthn UV, 2FA,
       method: "PATCH",
       headers: {
         Origin: "https://menyurat.me",
-        Cookie: `mn_session=${token}`,
+        Cookie: `__Host-mn_session=${token}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ pinned: true }),
@@ -1059,7 +1059,7 @@ describe("9. Post-Audit Security Regressions (Vault AAD, MIME, WebAuthn UV, 2FA,
       method: "POST",
       headers: {
         Origin: "https://menyurat.me",
-        Cookie: `mn_session=${token}`,
+        Cookie: `__Host-mn_session=${token}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ url: "http://127.0.0.1/hook" }),
@@ -1144,7 +1144,7 @@ describe("9. Post-Audit Security Regressions (Vault AAD, MIME, WebAuthn UV, 2FA,
       method: "POST",
       headers: {
         Origin: "https://menyurat.me",
-        Cookie: `mn_session=${token}`,
+        Cookie: `__Host-mn_session=${token}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ code: "123456" }),
@@ -1157,7 +1157,7 @@ describe("9. Post-Audit Security Regressions (Vault AAD, MIME, WebAuthn UV, 2FA,
       method: "PATCH",
       headers: {
         Origin: "https://menyurat.me",
-        Cookie: `mn_session=${token}`,
+        Cookie: `__Host-mn_session=${token}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ note: "should-not-save", pinned: true }),
@@ -1284,13 +1284,13 @@ describe("10. Defensive Endpoint & Client Hardening Verification", () => {
     const env = { DB: db, MAX_CREATE_PER_HOUR: "1" };
     const req1 = await worker.fetch(new Request("https://menyurat.me/api/new", {
       method: "POST",
-      headers: { Origin: "https://menyurat.me", Cookie: `mn_session=${token}` },
+      headers: { Origin: "https://menyurat.me", Cookie: `__Host-mn_session=${token}` },
     }), env);
     expect(req1.status).not.toBe(429);
 
     const req2 = await worker.fetch(new Request("https://menyurat.me/api/new", {
       method: "POST",
-      headers: { Origin: "https://menyurat.me", Cookie: `mn_session=${token}` },
+      headers: { Origin: "https://menyurat.me", Cookie: `__Host-mn_session=${token}` },
     }), env);
     expect(req2.status).toBe(429);
     const body2 = await req2.json();
@@ -1328,13 +1328,14 @@ describe("10. F1-F9 PoC Security Hardening", () => {
     const blockedV6 = await hitLogin(env, "2001:db8:0:99::5", "victim@menyurat.me");
     expect(blockedV6.blocked).toBe(true);
 
-    // 20 fails across 20 distinct IPv4s locks unknown IPv4s
+    // 20 fails across 20 distinct IPv4s applies progressive delay (delayMs > 0) without locking unknown new IPv4s (SEC-21)
     for (let i = 0; i < 20; i++) {
       const rl = await hitLogin(env, `198.51.100.${i + 1}`, "victim2@menyurat.me");
       await failLogin(env, rl.key, rl.acctKey);
     }
-    const blockedUnknownV4 = await hitLogin(env, "203.0.113.55", "victim2@menyurat.me");
-    expect(blockedUnknownV4.blocked).toBe(true);
+    const unknownV4 = await hitLogin(env, "203.0.113.55", "victim2@menyurat.me");
+    expect(unknownV4.blocked).toBe(false);
+    expect(unknownV4.delayMs).toBeGreaterThan(0);
   });
 
   it("F2, F8, N0 & N2: passkeys & 2fa/disable use decryptVaultField, enforce 2FA step-up, and prevent TOTP/recovery replay", async () => {
@@ -2027,5 +2028,497 @@ describe("12. Post-Audit P0/P1/P2 Regression Suite", () => {
 
     const personaSrc = fs.readFileSync(path.resolve("src/persona.js"), "utf8");
     expect(/[^\x00-\x7F]/.test(personaSrc)).toBe(false);
+  });
+});
+
+describe("17. Security Audit Remediation Suite (SEC-04..SEC-22)", () => {
+  it("SEC-04: password change & reset disable webhooks and Telegram settings", async () => {
+    const { handleAuth } = await import("../src/routes/auth.js");
+    const { hashPassword } = await import("../src/auth.js");
+    const passHash = await hashPassword("correcthorse123");
+    const token = "sec04-sess-token-1234567890abcdefghij";
+    const tokenHash = await sha256Hex(token);
+    const resetToken = "sec04-reset-token-1234567890";
+    const resetHash = await sha256Hex(resetToken);
+    let whActive = 1;
+    let tgEnabled = 1;
+    let resetUsed = false;
+
+    const db = {
+      prepare(sql) {
+        return {
+          _sql: sql,
+          _args: [],
+          bind(...args) { this._args = args; return this; },
+          async first() {
+            if (sql.includes("FROM sessions s") && sql.includes("JOIN users u")) {
+              return this._args[0] === tokenHash
+                ? { id: "u-sec04", email: "sec04@menyurat.me", name: "Sec04", role: "vip", status: "approved", totp_enabled: 0, expires_at: Date.now() + 60_000 }
+                : null;
+            }
+            if (sql.includes("SELECT pass_hash, totp_secret, totp_enabled FROM users")) {
+              return { pass_hash: passHash, totp_secret: null, totp_enabled: 0 };
+            }
+            if (sql.includes("FROM password_resets WHERE token_hash")) {
+              return this._args[0] === resetHash
+                ? { id: "pr-1", user_id: "u-sec04", expires_at: Date.now() + 60_000, used_at: resetUsed ? Date.now() : null }
+                : null;
+            }
+            if (sql.includes("SELECT email, role FROM users WHERE id")) {
+              return { email: "sec04@menyurat.me", role: "vip" };
+            }
+            if (sql.includes("INSERT INTO rate_limits") && sql.includes("RETURNING")) {
+              return { count: 1, window_start: Date.now() };
+            }
+            return null;
+          },
+          async run() {
+            if (sql.includes("UPDATE password_resets SET used_at")) {
+              resetUsed = true;
+              return { success: true, meta: { changes: 1 } };
+            }
+            if (sql.includes("UPDATE webhooks SET active = 0")) whActive = 0;
+            if (sql.includes("UPDATE telegram_settings SET enabled = 0")) tgEnabled = 0;
+            return { success: true, meta: { changes: 1 } };
+          },
+          async all() { return { results: [] }; },
+        };
+      },
+      async batch(stmts) {
+        for (const s of stmts) await s.run();
+      },
+    };
+    const env = { DB: db };
+
+    const resPw = await handleAuth(new Request("https://menyurat.me/api/auth/password", {
+      method: "POST",
+      headers: { "content-type": "application/json", Origin: "https://menyurat.me", Cookie: `__Host-mn_session=${token}` },
+      body: JSON.stringify({ current: "correcthorse123", next: "newpass123456" }),
+    }), env, new URL("https://menyurat.me/api/auth/password"));
+    expect(resPw.status).toBe(200);
+    expect(whActive).toBe(0);
+    expect(tgEnabled).toBe(0);
+
+    whActive = 1;
+    tgEnabled = 1;
+    const resReset = await handleAuth(new Request("https://menyurat.me/api/auth/reset", {
+      method: "POST",
+      headers: { "content-type": "application/json", Origin: "https://menyurat.me" },
+      body: JSON.stringify({ token: resetToken, next: "resetpass1234" }),
+    }), env, new URL("https://menyurat.me/api/auth/reset"));
+    expect(resReset.status).toBe(200);
+    expect(whActive).toBe(0);
+    expect(tgEnabled).toBe(0);
+  });
+
+  it("SEC-05: linear HTML stripping and link extraction finish 400KB pathological input in < 100ms", async () => {
+    const { cleanHtmlToPlainText, extractMagicLinkServer } = await import("../src/routes/inbox.js");
+    const samples = [
+      "<".repeat(400_000),
+      "<!--".repeat(100_000),
+      "<style".repeat(66_667),
+    ];
+    for (const html of samples) {
+      const raw = `From: ${"a".repeat(2000)} <test@example.com>\r\nTo: u@menyurat.me\r\nSubject: Perf\r\nContent-Type: text/html; charset=utf-8\r\n\r\n${html}`;
+      const t0 = performance.now();
+      const parsed = parseEmail(raw);
+      const cleaned = cleanHtmlToPlainText(html);
+      const link = extractMagicLinkServer("Confirm", "", html, false);
+      const dt = performance.now() - t0;
+      expect(dt).toBeLessThan(100);
+      expect(typeof parsed.text).toBe("string");
+      expect(typeof cleaned).toBe("string");
+      expect(link).toBeNull();
+    }
+  });
+
+  it("SEC-06 & SEC-12: enforces 60 inbound/hr rate limit and deduplicates only identical deliveries (allows distinct emails with same Message-ID)", async () => {
+    const { ingest } = await import("../src/email-handler.js");
+    const rlStore = new Map();
+    const msgs = [];
+    const db = {
+      prepare(sql) {
+        return {
+          _args: [],
+          bind(...args) { this._args = args; return this; },
+          async first() {
+            if (sql.includes("SELECT address, domain, user_id")) {
+              return { address: "flood@menyurat.me", domain: "menyurat.me", user_id: "u1", created_at: 1, expires_at: Date.now() + 3600_000, pinned: 1 };
+            }
+            if (sql.includes("SELECT id FROM messages WHERE inbox")) {
+              return msgs.find((m) => m.inbox === this._args[0] && m.id === this._args[1]) || null;
+            }
+            if (sql.includes("INSERT INTO rate_limits") && sql.includes("RETURNING")) {
+              const [k, t, w] = this._args;
+              const prev = rlStore.get(k);
+              const next = (!prev || (t - prev.window_start > w))
+                ? { count: 1, window_start: t }
+                : { count: prev.count + 1, window_start: prev.window_start };
+              rlStore.set(k, next);
+              return next;
+            }
+            return null;
+          },
+          async run() {
+            if (sql.includes("INSERT OR IGNORE INTO messages")) {
+              msgs.push({ id: this._args[0], inbox: this._args[1], subject: this._args[5] });
+              return { success: true, meta: { changes: 1 } };
+            }
+            return { success: true, meta: { changes: 1 } };
+          },
+          async all() { return { results: [] }; },
+        };
+      },
+      async batch() {},
+    };
+    const env = { DB: db, MAX_INBOUND_PER_HOUR: "60" };
+
+    // SEC-12: two distinct emails sharing the same Message-ID are both saved
+    const emlA = new TextEncoder().encode("Message-ID: <shared@example.com>\r\nFrom: a@ex.com\r\nSubject: First\r\n\r\nBody A");
+    const emlB = new TextEncoder().encode("Message-ID: <shared@example.com>\r\nFrom: b@ex.com\r\nSubject: Second\r\n\r\nBody B");
+    const idA = await ingest(env, "flood@menyurat.me", emlA);
+    const idB = await ingest(env, "flood@menyurat.me", emlB);
+    expect(idA).toBeTruthy();
+    expect(idB).toBeTruthy();
+    expect(idA).not.toBe(idB);
+
+    // SEC-06: total 500 inbound emails -> exactly 60 stored, remaining rejected
+    for (let i = 2; i < 500; i++) {
+      const eml = new TextEncoder().encode(`Message-ID: <m${i}@example.com>\r\nFrom: s@ex.com\r\nSubject: S${i}\r\n\r\nBody ${i}`);
+      await ingest(env, "flood@menyurat.me", eml);
+    }
+    expect(msgs.length).toBe(60);
+  });
+
+  it("SEC-07: owner can still access other user's Matrix vault secrets, and audit_log records matrix.owner_peek", async () => {
+    const { handleInboxRoutes } = await import("../src/routes/inbox.js");
+    const audits = [];
+    const env = {
+      VAULT_SECRET: "test-vault-secret-32bytes-minimum!!",
+      DB: {
+        prepare(sql) {
+          return {
+            _args: [],
+            bind(...args) { this._args = args; return this; },
+            async first() {
+              if (sql.includes("FROM matrix_accounts WHERE id")) {
+                return { id: "mx-other", user_id: "u-other", service: "GitHub", address: "x@menyurat.me", password: "pw-1", totp_secret: null, api_key: null, recovery_codes: null };
+              }
+              return null;
+            },
+            async run() {
+              if (sql.includes("INSERT INTO audit_log")) audits.push({ action: this._args[3], target: this._args[4], meta: this._args[5] });
+              return { success: true, meta: { changes: 1 } };
+            },
+            async all() { return { results: [] }; },
+          };
+        },
+      },
+    };
+    const ownerUser = { id: "u-owner", email: "owner@menyurat.me", role: "owner", authType: "session" };
+    const res = await handleInboxRoutes(
+      new Request("https://menyurat.me/api/matrix/mx-other/secrets"),
+      env,
+      new URL("https://menyurat.me/api/matrix/mx-other/secrets"),
+      ownerUser,
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.password).toBe("pw-1");
+    expect(audits.some((a) => a.action === "matrix.owner_peek")).toBe(true);
+  });
+
+  it("SEC-11: returns 413 for chunked 3MB body without Content-Length", async () => {
+    const stream = new ReadableStream({
+      start(ctrl) {
+        const chunk = new Uint8Array(512 * 1024).fill(65);
+        for (let i = 0; i < 6; i++) ctrl.enqueue(chunk);
+        ctrl.close();
+      },
+    });
+    const req = new Request("https://menyurat.me/api/auth/login", {
+      method: "POST",
+      headers: { Origin: "https://menyurat.me", "Content-Type": "application/json" },
+      body: stream,
+      duplex: "half",
+    });
+    const res = await worker.fetch(req, createMockEnv());
+    expect(res.status).toBe(413);
+    expect((await res.json()).error).toBe("payload_too_large");
+  });
+
+  it("SEC-13: generates 80-bit 21-char recovery codes, supports both new and legacy codes, and sets #otpCode maxlength=24", async () => {
+    const { recoveryCodes } = await import("../src/totp.js");
+    const { handleAuth } = await import("../src/routes/auth.js");
+    const codes = recoveryCodes(8);
+    expect(codes.length).toBe(8);
+    expect(codes[0]).toMatch(/^[0-9a-f]{10}-[0-9a-f]{10}$/);
+    expect(codes[0].length).toBe(21);
+
+    const html = fs.readFileSync(path.resolve("public/index.html"), "utf8");
+    expect(html).toMatch(/id="otpCode"[^>]*maxlength="24"/);
+
+    const newHash = await sha256Hex("u1|" + codes[0].replace(/-/g, "").toLowerCase());
+    const legacyHash = await sha256Hex("u1|abcd1234");
+    const usedHashes = new Set();
+    const env = {
+      DB: {
+        prepare(sql) {
+          return {
+            _args: [],
+            bind(...args) { this._args = args; return this; },
+            async first() {
+              if (sql.includes("INSERT INTO rate_limits") && sql.includes("RETURNING")) return { count: 1, window_start: Date.now() };
+              if (sql.includes("FROM login_tickets WHERE token_hash")) return { token_hash: this._args[0], user_id: "u1", expires_at: Date.now() + 60_000, used_at: null };
+              if (sql.includes("FROM users WHERE id")) return { id: "u1", email: "u1@menyurat.me", name: "U1", role: "member", status: "approved", totp_secret: null, totp_enabled: 1 };
+              return null;
+            },
+            async run() {
+              if (sql.includes("UPDATE recovery_codes SET used_at")) {
+                const h = this._args[1];
+                if ((h === newHash || h === legacyHash) && !usedHashes.has(h)) {
+                  usedHashes.add(h);
+                  return { success: true, meta: { changes: 1 } };
+                }
+                return { success: true, meta: { changes: 0 } };
+              }
+              return { success: true, meta: { changes: 1 } };
+            },
+            async all() { return { results: [] }; },
+          };
+        },
+      },
+    };
+    const rNew = await handleAuth(new Request("https://menyurat.me/api/auth/2fa/verify", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ticket: "tok1", code: codes[0] }),
+    }), env, new URL("https://menyurat.me/api/auth/2fa/verify"));
+    expect(rNew.status).toBe(200);
+
+    const rLegacy = await handleAuth(new Request("https://menyurat.me/api/auth/2fa/verify", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ticket: "tok2", code: "abcd-1234" }),
+    }), env, new URL("https://menyurat.me/api/auth/2fa/verify"));
+    expect(rLegacy.status).toBe(200);
+  });
+
+  it("SEC-14: rejects http:// webhook URLs and allows https://", () => {
+    expect(isSafeWebhookUrl("http://hooks.example.com/webhook", "menyurat.me")).toBe(false);
+    expect(isSafeWebhookUrl("https://hooks.example.com/webhook", "menyurat.me")).toBe(true);
+  });
+
+  it("SEC-15: schema.sql creates idx_sent_from exactly once after sent_messages table", () => {
+    const schema = fs.readFileSync(path.resolve("schema.sql"), "utf8");
+    const idxMatches = [...schema.matchAll(/CREATE INDEX IF NOT EXISTS idx_sent_from/g)];
+    expect(idxMatches.length).toBe(1);
+    const tblPos = schema.indexOf("CREATE TABLE IF NOT EXISTS sent_messages");
+    expect(tblPos).toBeGreaterThan(-1);
+    expect(idxMatches[0].index).toBeGreaterThan(tblPos);
+  });
+
+  it("SEC-16: requires 12-char passwords for admin/owner while preserving 8-char for members and existing hashes", async () => {
+    const { handleAdmin } = await import("../src/routes/admin.js");
+    const { hashPassword, verifyPassword } = await import("../src/auth.js");
+    const oldShortHash = await hashPassword("12345678");
+    expect(await verifyPassword("12345678", oldShortHash)).toBe(true);
+
+    const owner = { id: "u-own", email: "own@menyurat.me", role: "owner", authType: "session" };
+    const env = { DB: createMockEnv().DB };
+    const badAdmin = await handleAdmin(
+      new Request("https://menyurat.me/api/admin/users", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: "adm@menyurat.me", password: "11charslong", role: "admin" }),
+      }),
+      env,
+      new URL("https://menyurat.me/api/admin/users"),
+      owner,
+    );
+    expect(badAdmin.status).toBe(400);
+    const badJson = await badAdmin.json();
+    expect(badJson.error).toBe("password_too_short");
+    expect(badJson.min).toBe(12);
+  });
+
+  it("SEC-17: never stores plaintext fixed_password when VAULT_SECRET is missing", async () => {
+    const { handleInboxRoutes } = await import("../src/routes/inbox.js");
+    let storedFixedPw = null;
+    const env = {
+      DB: {
+        prepare(sql) {
+          return {
+            _args: [],
+            bind(...args) { this._args = args; return this; },
+            async first() {
+              if (sql.includes("FROM domains WHERE domain")) return { domain: "moffe.eu.cc", is_active: 1, is_premium: 0 };
+              if (sql.includes("FROM inboxes WHERE address")) return null;
+              if (sql.includes("FROM address_tombstones")) return null;
+              if (sql.includes("INSERT INTO rate_limits") && sql.includes("RETURNING")) return { count: 1, window_start: Date.now() };
+              return { n: 0 };
+            },
+            async run() {
+              if (sql.includes("UPDATE inboxes SET fixed_password")) storedFixedPw = this._args[1];
+              return { success: true, meta: { changes: 1 } };
+            },
+            async all() { return { results: [] }; },
+          };
+        },
+        async batch() {},
+      },
+    };
+    const res = await handleInboxRoutes(
+      new Request("https://menyurat.me/api/new", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }),
+      env,
+      new URL("https://menyurat.me/api/new"),
+      { id: "u1", role: "owner", authType: "session" },
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.fixed_password).toBeNull();
+    expect(storedFixedPw).toBeNull();
+  });
+
+  it("SEC-18: GET /api/matrix omits raw secrets and exposes per-item /secrets and /export endpoints", async () => {
+    const { handleInboxRoutes } = await import("../src/routes/inbox.js");
+    const { newSecret } = await import("../src/totp.js");
+    const secret = newSecret();
+    const row = {
+      id: "mx-1", user_id: "u1", service: "GitHub", tag: null, address: "gh@menyurat.me",
+      username: "ghuser", password: "my-secret-password", totp_secret: secret,
+      api_key: "sk-secret", recovery_codes: "rc-1", opsec_note: null,
+      status: "active", expires_at: null, created_at: 1000, updated_at: 1000,
+    };
+    const env = {
+      VAULT_SECRET: "test-vault-secret-32bytes-minimum!!",
+      DB: {
+        prepare(sql) {
+          return {
+            _args: [],
+            bind(...args) { this._args = args; return this; },
+            async first() {
+              if (sql.includes("FROM matrix_accounts WHERE id")) return row;
+              if (sql.includes("INSERT INTO rate_limits") && sql.includes("RETURNING")) return { count: 1, window_start: Date.now() };
+              return null;
+            },
+            async run() { return { success: true, meta: { changes: 1 } }; },
+            async all() {
+              if (sql.includes("FROM matrix_accounts")) return { results: [row] };
+              return { results: [] };
+            },
+          };
+        },
+      },
+    };
+    const user = { id: "u1", email: "u1@menyurat.me", role: "owner", authType: "session" };
+
+    const listRes = await handleInboxRoutes(
+      new Request("https://menyurat.me/api/matrix"),
+      env,
+      new URL("https://menyurat.me/api/matrix"),
+      user,
+    );
+    expect(listRes.status).toBe(200);
+    const listBody = await listRes.json();
+    const item = listBody.accounts[0];
+    expect(item.has_password).toBe(true);
+    expect(item.has_totp).toBe(true);
+    expect(item.totp_code).toMatch(/^\d{6}$/);
+    expect(item.password).toBeUndefined();
+    expect(item.totp_secret).toBeUndefined();
+    expect(item.api_key).toBeUndefined();
+    expect(item.recovery_codes).toBeUndefined();
+
+    const expRes = await handleInboxRoutes(
+      new Request("https://menyurat.me/api/matrix/export"),
+      env,
+      new URL("https://menyurat.me/api/matrix/export"),
+      user,
+    );
+    expect(expRes.status).toBe(200);
+    const expBody = await expRes.json();
+    expect(expBody.accounts[0].password).toBe("my-secret-password");
+    expect(expBody.accounts[0].totp_secret).toBe(secret);
+  });
+
+  it("SEC-19: rejects expired API keys while keeping legacy non-expiring keys valid", async () => {
+    const { currentUser } = await import("../src/utils.js");
+    const expiredKey = "mn_expired_key_1234567890123456789012";
+    const legacyKey = "mn_legacy_key_12345678901234567890123";
+    const expHash = await sha256Hex(expiredKey);
+    const legHash = await sha256Hex(legacyKey);
+    const env = {
+      DB: {
+        prepare(sql) {
+          return {
+            _args: [],
+            bind(...args) { this._args = args; return this; },
+            async first() {
+              if (sql.includes("FROM api_keys k")) {
+                const [h, nowMs] = this._args;
+                const row = h === expHash
+                  ? { key_id: "k1", id: "u1", email: "u1@menyurat.me", name: "U1", role: "member", status: "approved", totp_enabled: 0, expires_at: Date.now() - 1000 }
+                  : (h === legHash
+                    ? { key_id: "k2", id: "u1", email: "u1@menyurat.me", name: "U1", role: "member", status: "approved", totp_enabled: 0, expires_at: null }
+                    : null);
+                if (!row) return null;
+                if (row.expires_at !== null && row.expires_at <= nowMs) return null;
+                return row;
+              }
+              return null;
+            },
+            async run() { return { success: true }; },
+            async all() { return { results: [] }; },
+          };
+        },
+      },
+    };
+    const rExp = await currentUser(env, new Request("https://menyurat.me/api/domains", { headers: { "x-api-key": expiredKey } }));
+    const rLeg = await currentUser(env, new Request("https://menyurat.me/api/domains", { headers: { "x-api-key": legacyKey } }));
+    expect(rExp).toBeNull();
+    expect(rLeg).not.toBeNull();
+    expect(rLeg.id).toBe("u1");
+  });
+
+  it("SEC-20: hides verify link on spam messages and displays hostname in renderMessageIntoColumn", () => {
+    const appSrc = fs.readFileSync(path.resolve("public/app.js"), "utf8");
+    expect(appSrc).toContain('(m.category || "primary") === "spam"');
+    expect(appSrc).toContain("vLinkHost = new URL(vLink.url).hostname");
+    expect(appSrc).toContain('(" + esc(vLinkHost) + ")');
+  });
+
+  it("SEC-22: accepts legacy mn_session cookie only on http://localhost and rejects it on HTTPS", async () => {
+    const { currentUser } = await import("../src/utils.js");
+    const tok = "sec22-session-token-1234567890abcdef";
+    const tokHash = await sha256Hex(tok);
+    const env = {
+      DB: {
+        prepare(sql) {
+          return {
+            _args: [],
+            bind(...args) { this._args = args; return this; },
+            async first() {
+              if (sql.includes("FROM sessions s") && this._args[0] === tokHash) {
+                return { id: "u1", email: "u1@menyurat.me", name: "U1", role: "member", status: "approved", totp_enabled: 0, expires_at: Date.now() + 60_000 };
+              }
+              return null;
+            },
+          };
+        },
+      },
+    };
+    const httpsLegacy = await currentUser(env, new Request("https://menyurat.me/api/domains", {
+      headers: { Cookie: `mn_session=${tok}` },
+    }));
+    const httpLocalLegacy = await currentUser(env, new Request("http://localhost:8787/api/domains", {
+      headers: { Cookie: `mn_session=${tok}` },
+    }));
+    const httpsHost = await currentUser(env, new Request("https://menyurat.me/api/domains", {
+      headers: { Cookie: `__Host-mn_session=${tok}` },
+    }));
+    expect(httpsLegacy).toBeNull();
+    expect(httpLocalLegacy).not.toBeNull();
+    expect(httpsHost).not.toBeNull();
   });
 });

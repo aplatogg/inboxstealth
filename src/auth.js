@@ -73,7 +73,10 @@ export const LEGACY_COOKIE = "mn_session";
 
 function readSessionToken(request) {
   const cookies = parseCookies(request);
-  return cookies[COOKIE] || cookies[LEGACY_COOKIE] || null;
+  if (isPlainHttpLocal(request)) {
+    return cookies[COOKIE] || cookies[LEGACY_COOKIE] || null;
+  }
+  return cookies[COOKIE] || null;
 }
 
 export function parseCookies(request) {

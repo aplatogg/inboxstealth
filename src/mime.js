@@ -162,10 +162,79 @@ function splitParts(body, boundary) {
 }
 
 function parseAddress(input) {
-  const s = (input || "").trim();
-  const m = /^\s*"?([^"<]*)"?\s*<([^>]+)>/.exec(s);
-  if (m) return { name: m[1].trim(), address: m[2].trim() };
+  const s = String(input || "").slice(0, 1000).trim();
+  const lt = s.indexOf("<");
+  if (lt !== -1) {
+    const gt = s.indexOf(">", lt + 1);
+    if (gt !== -1) {
+      const name = s.slice(0, lt).trim().replace(/^"+|"+$/g, "").trim();
+      const address = s.slice(lt + 1, gt).trim();
+      return { name, address };
+    }
+  }
   return { name: "", address: s };
+}
+
+export function stripHtmlLinear(input, maxChars = 500000) {
+  if (!input) return "";
+  const s = String(input).slice(0, maxChars);
+  const lower = s.toLowerCase();
+  const out = [];
+  let i = 0;
+  const n = s.length;
+  while (i < n) {
+    if (s.startsWith("<!--", i)) {
+      const end = s.indexOf("-->", i + 4);
+      if (end === -1) break;
+      out.push(" ");
+      i = end + 3;
+      continue;
+    }
+    if (s[i] === "<") {
+      let blockEndTag = null;
+      for (const tag of ["<style", "<script", "<head"]) {
+        if (lower.startsWith(tag, i)) {
+          const ch = lower[i + tag.length] || "";
+          if (ch === ">" || ch === "/" || ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+            blockEndTag = `</${tag.slice(1)}>`;
+            break;
+          }
+        }
+      }
+      if (blockEndTag) {
+        const end = lower.indexOf(blockEndTag, i + 2);
+        if (end === -1) break;
+        out.push(" ");
+        i = end + blockEndTag.length;
+        continue;
+      }
+      const gt = s.indexOf(">", i + 1);
+      if (gt === -1) break;
+      out.push(" ");
+      i = gt + 1;
+      continue;
+    }
+    const nextLt = s.indexOf("<", i);
+    if (nextLt === -1) {
+      out.push(s.slice(i));
+      break;
+    }
+    out.push(s.slice(i, nextLt));
+    i = nextLt;
+  }
+  return out
+    .join("")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#(\d+);/g, (_, code) => {
+      const num = Number(code);
+      return Number.isFinite(num) && num >= 0 && num <= 0x10ffff ? String.fromCodePoint(num) : " ";
+    })
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 /* ---------- walk ---------- */
@@ -258,20 +327,7 @@ export function parseEmail(raw) {
   }
 
   if (!out.text && out.html) {
-    out.text = out.html
-      .replace(/<!--[\s\S]*?-->/g, " ")
-      .replace(/<style[\s\S]*?<\/style>/gi, " ")
-      .replace(/<script[\s\S]*?<\/script>/gi, " ")
-      .replace(/<head[\s\S]*?<\/head>/gi, " ")
-      .replace(/<[^>]+>/g, " ")
-      .replace(/&nbsp;/gi, " ")
-      .replace(/&amp;/gi, "&")
-      .replace(/&lt;/gi, "<")
-      .replace(/&gt;/gi, ">")
-      .replace(/&quot;/gi, '"')
-      .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
-      .replace(/\s+/g, " ")
-      .trim();
+    out.text = stripHtmlLinear(out.html);
   }
   if (out.text === null) out.text = "";
   return out;

@@ -2,7 +2,7 @@
 import { hashPassword, listUsers, getUserById, countUsers, randomToken, sha256Hex } from "../auth.js";
 import { ingest } from "../email-handler.js";
 import {
-  now, isStaff, rank, canManage, json, maxMailBytes, normalizeDomain, normalizeEmail,
+  now, isStaff, minPasswordLengthForRole, rank, canManage, json, maxMailBytes, normalizeDomain, normalizeEmail,
   EMAIL_RE, audit, listDomains, getDomain, inboxRow, ensureInbox, canSee, deleteFilesBatched
 } from "../utils.js";
 
@@ -45,7 +45,8 @@ export async function handleAdmin(request, env, url, user) {
       return json({ error: "owner_required_for_role" }, 403);
     const role = allowedRoles.includes(b.role) ? b.role : "member";
     if (!EMAIL_RE.test(email)) return json({ error: "invalid_email" }, 400);
-    if (password.length < 8) return json({ error: "password_too_short", min: 8 }, 400);
+    const minLen = minPasswordLengthForRole(role);
+    if (password.length < minLen) return json({ error: "password_too_short", min: minLen }, 400);
 
     if (await env.DB.prepare(`SELECT id FROM users WHERE email = ?1`).bind(email).first())
       return json({ error: "email_taken" }, 409);

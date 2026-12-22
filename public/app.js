@@ -268,7 +268,7 @@ $("resetForm").addEventListener("submit", async (e) => {
       invalid_token: "Tautan tidak berlaku.",
       token_expired: "Tautan kedaluwarsa. Minta tautan baru ke owner.",
       token_used: "Tautan sudah dipakai.",
-      password_too_short: "Kata sandi minimal 8 karakter."
+      password_too_short: "Kata sandi minimal " + (err.min || 8) + " karakter."
     };
     showMsg(msg, map[err.code] || ("Gagal menyimpan: " + err.message), "err");
   } finally { btn.disabled = false; }
@@ -341,7 +341,7 @@ $("registerForm").addEventListener("submit", async (e) => {
     const map = {
       email_taken: "Email sudah terdaftar.",
       invalid_email: "Format email tidak valid.",
-      password_too_short: "Kata sandi minimal 8 karakter.",
+      password_too_short: "Kata sandi minimal " + (err.min || 8) + " karakter.",
       captcha_required: "Verifikasi keamanan belum selesai. Tunggu widget Turnstile selesai, lalu coba lagi.",
       captcha_failed: "Verifikasi keamanan gagal. Muat ulang halaman lalu coba lagi.",
       too_many_requests: "Terlalu banyak percobaan. Coba lagi nanti."
@@ -619,12 +619,58 @@ function openNewDialog(){
 /* ---------- smart OTP & verification link extractor ---------- */
 function stripHtmlToText(s){
   if (!s) return "";
-  return String(s)
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
-    .replace(/<[^>]+>/g, " ")
+  const str = String(s).slice(0, 500000);
+  const lower = str.toLowerCase();
+  const out = [];
+  let i = 0;
+  const n = str.length;
+  while (i < n) {
+    if (str.startsWith("<!--", i)) {
+      const end = str.indexOf("-->", i + 4);
+      if (end === -1) break;
+      out.push(" ");
+      i = end + 3;
+      continue;
+    }
+    if (str[i] === "<") {
+      let blockEnd = null;
+      for (const tag of ["<style", "<script", "<head"]) {
+        if (lower.startsWith(tag, i)) {
+          const ch = lower[i + tag.length] || "";
+          if (ch === ">" || ch === "/" || ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+            blockEnd = "</" + tag.slice(1) + ">";
+            break;
+          }
+        }
+      }
+      if (blockEnd) {
+        const end = lower.indexOf(blockEnd, i + 2);
+        if (end === -1) break;
+        out.push(" ");
+        i = end + blockEnd.length;
+        continue;
+      }
+      const gt = str.indexOf(">", i + 1);
+      if (gt === -1) break;
+      out.push(" ");
+      i = gt + 1;
+      continue;
+    }
+    const nextLt = str.indexOf("<", i);
+    if (nextLt === -1) {
+      out.push(str.slice(i));
+      break;
+    }
+    out.push(str.slice(i, nextLt));
+    i = nextLt;
+  }
+  return out
+    .join("")
     .replace(/&nbsp;/gi, " ")
-    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&#(\d+);/g, (_, code) => {
+      const num = Number(code);
+      return Number.isFinite(num) && num >= 0 && num <= 0x10ffff ? String.fromCodePoint(num) : " ";
+    })
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -668,11 +714,31 @@ function extractVerifyLink(textBody, htmlBody){
   const actionRe = /\b(verify|verifikasi|confirm|konfirmasi|activate|aktivasi|magic|login|signin|sign-in|auth|reset|token=|code=|key=|accept|approve|invitation|invite|validate|callback)\b/i;
 
   if (htmlBody) {
-    const aRe = /<a\b[^>]*?\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')[^>]*>([\s\S]*?)<\/a>/gi;
-    let m;
-    while ((m = aRe.exec(htmlBody)) !== null) {
-      const rawUrl = (m[1] || m[2] || "").replace(/&amp;/g, "&").trim();
-      const label = stripHtmlToText(m[3] || "");
+    const htmlStr = String(htmlBody).slice(0, 200000);
+    const htmlLower = htmlStr.toLowerCase();
+    let pos = 0;
+    let anchorCount = 0;
+    while (pos < htmlStr.length && anchorCount < 200) {
+      const start = htmlLower.indexOf("<a", pos);
+      if (start === -1) break;
+      const nextCh = htmlLower[start + 2] || "";
+      if (nextCh !== ">" && nextCh !== " " && nextCh !== "\t" && nextCh !== "\r" && nextCh !== "\n") {
+        pos = start + 2;
+        continue;
+      }
+      const tagEnd = htmlStr.indexOf(">", start + 2);
+      if (tagEnd === -1) break;
+      const closeIdx = htmlLower.indexOf("</a>", tagEnd + 1);
+      if (closeIdx === -1) break;
+      anchorCount++;
+      const openTag = htmlStr.slice(start, tagEnd + 1);
+      const inner = htmlStr.slice(tagEnd + 1, closeIdx);
+      pos = closeIdx + 4;
+
+      const hrefM = /\bhref\s*=\s*(?:"([^"]{1,2048})"|'([^']{1,2048})')/i.exec(openTag);
+      if (!hrefM) continue;
+      const rawUrl = (hrefM[1] || hrefM[2] || "").replace(/&amp;/g, "&").trim();
+      const label = stripHtmlToText(inner);
       if (!/^https?:\/\//i.test(rawUrl)) continue;
       if (skipRe.test(rawUrl) || skipRe.test(label) || assetRe.test(rawUrl)) continue;
       let score = 1;
@@ -1003,11 +1069,16 @@ async function renderMessageIntoColumn(col, listColId, targetAddress, id, opts =
     const hasHtml = !!m.html_body;
     const extImgs = hasHtml && hasExternalImages(m.html_body);
     const otp = extractOtp(m.subject, m.text_body, m.html_body);
-    const vLink = extractVerifyLink(m.text_body, m.html_body);
+    const isSpam = (m.category || "primary") === "spam";
+    const vLink = isSpam ? null : extractVerifyLink(m.text_body, m.html_body);
+    let vLinkHost = "";
+    if (vLink && vLink.url) {
+      try { vLinkHost = new URL(vLink.url).hostname; } catch {}
+    }
     const smartBar = (otp || vLink)
       ? `<div class="smart-extract-bar">
           ${otp ? `<button type="button" class="smart-otp-btn" data-role="smartOtpBtn" data-otp="${escAttr(otp)}" title="Klik untuk salin kode OTP">Salin OTP: <b>${esc(otp)}</b></button>` : ""}
-          ${vLink ? `<a class="smart-link-btn" href="${escAttr(vLink.url)}" target="_blank" rel="noopener noreferrer" title="${escAttr(vLink.url)}">${esc(vLink.label)} &nearr;</a>
+          ${vLink ? `<a class="smart-link-btn" href="${escAttr(vLink.url)}" target="_blank" rel="noopener noreferrer" title="${escAttr(vLink.url)}">${esc(vLink.label)}${vLinkHost ? " (" + esc(vLinkHost) + ")" : ""} &nearr;</a>
           <button type="button" class="smart-otp-btn" data-role="smartCopyLinkBtn" data-url="${escAttr(vLink.url)}" title="Salin tautan verifikasi ke clipboard">Salin Link</button>` : ""}
         </div>`
       : "";
@@ -1506,7 +1577,7 @@ async function createUser(){
     const map = {
       email_taken: "Email sudah terdaftar.",
       invalid_email: "Format email tidak valid.",
-      password_too_short: "Kata sandi minimal 8 karakter.",
+      password_too_short: "Kata sandi minimal " + (err.min || 8) + " karakter.",
       owner_required_for_role: "Hanya owner yang bisa membuat akun VIP atau admin.",
       owner_required_for_admin: "Hanya owner yang bisa membuat akun VIP atau admin."
     };
@@ -2178,22 +2249,18 @@ async function tickMatrixTotp(){
   if (!wrap) return;
   const nowMs = Date.now();
   const rem = 30 - (Math.floor(nowMs / 1000) % 30);
-  const pills = wrap.querySelectorAll("[data-mx-secret]");
+  const pills = wrap.querySelectorAll("[data-mx-totp-id]");
+  let needRefresh = false;
   for (const p of pills) {
-    const sec = p.dataset.mxSecret;
-    if (!sec) continue;
-    try {
-      const code = await clientTotpAt(sec, nowMs);
-      if (code) {
-        p.dataset.mxTotpCode = code;
-        const fmt = code.slice(0, 3) + " " + code.slice(3);
-        const cEl = p.querySelector(".code");
-        const rEl = p.querySelector(".rem");
-        if (cEl) cEl.textContent = fmt;
-        if (rEl) rEl.textContent = rem + "s";
-        p.classList.toggle("low", rem <= 6);
-      }
-    } catch {}
+    const stepAtFetch = Number(p.dataset.mxTotpStep || 0);
+    const curStep = Math.floor(nowMs / 30000);
+    if (stepAtFetch && curStep !== stepAtFetch) needRefresh = true;
+    const rEl = p.querySelector(".rem");
+    if (rEl) rEl.textContent = rem + "s";
+    p.classList.toggle("low", rem <= 6);
+  }
+  if (needRefresh && state.view === "matrix" && !loadMatrix._busy) {
+    loadMatrix({ silent: true });
   }
 }
 
@@ -2326,9 +2393,10 @@ function renderMatrix(){
   const icUser = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="5.5" r="2.3" stroke="currentColor" stroke-width="1.35"/><path d="M3.5 13c.6-2.2 2.1-3.3 4.5-3.3s3.9 1.1 4.5 3.3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>';
   const icLink = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6.5 9.5 9.5 6.5M6 4.5H4.5a3 3 0 0 0 0 6H6M10 4.5h1.5a3 3 0 0 1 0 6H10" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>';
   wrap.innerHTML = rows.map((a) => {
+    const curTotpStep = Math.floor(Date.now() / 30000);
     const totpFmt = a.totp_code ? (a.totp_code.slice(0, 3) + " " + a.totp_code.slice(3)) : "—";
-    const totpCell = a.totp_secret
-      ? `<button type="button" class="mx-totp-pill${(a.totp_rem && a.totp_rem <= 6) ? " low" : ""}" data-mx-secret="${escAttr(a.totp_secret)}" data-mx-totp-code="${escAttr(a.totp_code || "")}" title="Klik untuk menyalin kode 2FA TOTP">
+    const totpCell = (a.has_totp || a.totp_code)
+      ? `<button type="button" class="mx-totp-pill${(a.totp_rem && a.totp_rem <= 6) ? " low" : ""}" data-mx-totp-id="${escAttr(a.id)}" data-mx-totp-step="${curTotpStep}" data-mx-totp-code="${escAttr(a.totp_code || "")}" title="Klik untuk menyalin kode 2FA TOTP">
            <span class="code">${esc(totpFmt)}</span>
            <span class="rem">${a.totp_rem || 30}s</span>
          </button>`
@@ -2346,8 +2414,8 @@ function renderMatrix(){
     }
     otpCellHtml += `<button type="button" class="mx-pull-btn" data-mx-pull="${escAttr(a.id)}" title="Tarik OTP &amp; cek email terbaru" aria-label="Tarik OTP">${icRefresh}</button>`;
 
-    const pwBtnHtml = a.password
-      ? `<button type="button" class="mx-mini-btn" data-mx-copy-val="${escAttr(a.password)}" data-mx-copy-lbl="Password" title="Klik untuk salin password">${icKey} Sandi</button>`
+    const pwBtnHtml = (a.has_password || a.password)
+      ? `<button type="button" class="mx-mini-btn" data-mx-copy-secret="${escAttr(a.id)}" data-mx-secret-field="password" data-mx-copy-lbl="Password" title="Klik untuk salin password">${icKey} Sandi</button>`
       : `<button type="button" class="mx-mini-btn" data-mx-gen-pw="${escAttr(a.id)}" title="Generate &amp; salin password kuat 18-karakter">+ Sandi</button>`;
 
     return `<div class="mx-row" data-mx-id="${escAttr(a.id)}">
@@ -2368,7 +2436,7 @@ function renderMatrix(){
           <button type="button" class="mx-mini-btn" data-mx-open-inbox="${escAttr(a.address)}" title="Buka inbox email ini">Inbox (${a.message_count || 0})</button>
           ${a.username ? `<button type="button" class="mx-mini-btn" data-mx-copy-val="${escAttr(a.username)}" data-mx-copy-lbl="Username" title="Klik untuk salin username">${icUser} ${esc(a.username)}</button>` : ""}
           ${pwBtnHtml}
-          ${a.api_key ? `<button type="button" class="mx-mini-btn" data-mx-copy-val="${escAttr(a.api_key)}" data-mx-copy-lbl="API Key" title="Klik untuk salin API Key / Token">API Key</button>` : ""}
+          ${(a.has_api_key || a.api_key) ? `<button type="button" class="mx-mini-btn" data-mx-copy-secret="${escAttr(a.id)}" data-mx-secret-field="api_key" data-mx-copy-lbl="API Key" title="Klik untuk salin API Key / Token">API Key</button>` : ""}
         </div>
       </div>
 
@@ -2380,7 +2448,7 @@ function renderMatrix(){
           <summary class="btn btn-sm more-btn" title="Menu Akun" aria-label="Menu Akun">⋯</summary>
           <div class="menu-pop">
             <button type="button" class="menu-item" data-mx-edit="${escAttr(a.id)}">Detail &amp; Vault (Edit)</button>
-            <button type="button" class="menu-item" data-mx-gen-pw="${escAttr(a.id)}">${a.password ? "Regenerate Password Baru" : "Generate Password 18-Char"}</button>
+            <button type="button" class="menu-item" data-mx-gen-pw="${escAttr(a.id)}">${(a.has_password || a.password) ? "Regenerate Password Baru" : "Generate Password 18-Char"}</button>
             <button type="button" class="menu-item" data-mx-pull="${escAttr(a.id)}">Tarik OTP Email Terbaru</button>
             <button type="button" class="menu-item" data-mx-open-inbox="${escAttr(a.address)}">Buka Inbox Email</button>
             <button type="button" class="menu-item danger" data-mx-del="${escAttr(a.id)}" data-mx-addr="${escAttr(a.address)}">Sembunyikan / Hapus dari Matrix</button>
@@ -2398,9 +2466,32 @@ function renderMatrix(){
       } catch { toast("Gagal menyalin", true); }
     }));
 
-  wrap.querySelectorAll("[data-mx-secret]").forEach((b) =>
+  wrap.querySelectorAll("[data-mx-copy-secret]").forEach((b) =>
     b.addEventListener("click", async () => {
-      const code = b.dataset.mxTotpCode || "";
+      const id = b.dataset.mxCopySecret;
+      const field = b.dataset.mxSecretField;
+      if (!id || !field) return;
+      b.disabled = true;
+      try {
+        const j = await api("/api/matrix/" + encodeURIComponent(id) + "/secrets");
+        const val = j && j[field];
+        if (!val) { toast((b.dataset.mxCopyLbl || "Rahasia") + " kosong", true); return; }
+        await navigator.clipboard.writeText(val);
+        toast((b.dataset.mxCopyLbl || "Teks") + " disalin");
+      } catch (e) { toast("Gagal mengambil rahasia: " + e.message, true); }
+      finally { b.disabled = false; }
+    }));
+
+  wrap.querySelectorAll("[data-mx-totp-id]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      let code = b.dataset.mxTotpCode || "";
+      const stepAtFetch = Number(b.dataset.mxTotpStep || 0);
+      if (!code || (stepAtFetch && Math.floor(Date.now() / 30000) !== stepAtFetch)) {
+        try {
+          const j = await api("/api/matrix/" + encodeURIComponent(b.dataset.mxTotpId) + "/otp");
+          if (j && j.totp_code) code = j.totp_code;
+        } catch {}
+      }
       if (!code) return;
       try {
         await navigator.clipboard.writeText(code);
@@ -2491,8 +2582,16 @@ async function cycleMatrixStatus(id){
   }
 }
 
-function exportMatrixVault(fmt){
-  const rows = state.matrixList || [];
+async function exportMatrixVault(fmt){
+  let rows = state.matrixList || [];
+  if (!rows.length) { toast("Belum ada akun untuk diekspor", true); return; }
+  try {
+    const j = await api("/api/matrix/export");
+    rows = j.accounts || [];
+  } catch (e) {
+    toast("Gagal ekspor vault: " + e.message, true);
+    return;
+  }
   if (!rows.length) { toast("Belum ada akun untuk diekspor", true); return; }
   const stamp = new Date().toISOString().slice(0, 10);
   if (fmt === "csv") {
@@ -2623,7 +2722,7 @@ function clientGenStrongPass(len = 18){
   return Array.from(rnd, (v) => chars[v % chars.length]).join("");
 }
 
-function openMatrixEditDlg(id){
+async function openMatrixEditDlg(id){
   const a = (state.matrixList || []).find((x) => x.id === id);
   const dlg = $("matrixEditDlg");
   if (!a || !dlg) return;
@@ -2632,15 +2731,28 @@ function openMatrixEditDlg(id){
   $("mxeService").value = a.service || "";
   $("mxeTag").value = a.tag || "";
   $("mxeUser").value = a.username || "";
-  $("mxePass").value = a.password || "";
-  $("mxeTotp").value = a.totp_secret || "";
-  $("mxeApiKey").value = a.api_key || "";
-  $("mxeRecovery").value = a.recovery_codes || "";
+  $("mxePass").value = "";
+  $("mxeTotp").value = "";
+  $("mxeApiKey").value = "";
+  $("mxeRecovery").value = "";
   $("mxeOpsec").value = a.opsec_note || "";
   $("mxeStatus").value = a.status || "active";
   if ($("mxeTrial")) $("mxeTrial").value = "keep";
   if ($("mxeMsg")) $("mxeMsg").hidden = true;
+  const saveBtn = $("mxeSave");
+  if (saveBtn) saveBtn.disabled = true;
   dlg.showModal();
+  try {
+    const sec = await api("/api/matrix/" + encodeURIComponent(a.id) + "/secrets");
+    if (dlg.dataset.mxId !== a.id) return;
+    $("mxePass").value = sec.password || "";
+    $("mxeTotp").value = sec.totp_secret || "";
+    $("mxeApiKey").value = sec.api_key || "";
+    $("mxeRecovery").value = sec.recovery_codes || "";
+    if (saveBtn) saveBtn.disabled = false;
+  } catch (e) {
+    if ($("mxeMsg")) showMsg($("mxeMsg"), "Gagal memuat rahasia vault: " + e.message, "err");
+  }
 }
 
 async function saveMatrixEdit(){
@@ -2830,12 +2942,14 @@ function renderKeys(){
   const rows = state.keys || [];
   if (!rows.length){ wrap.innerHTML = '<div class="empty-box" style="margin-top:4px">Belum ada kunci.</div>'; return; }
   wrap.innerHTML = rows.map((k) => {
-    const active = !k.revoked_at;
+    const expired = Boolean(k.expires_at && k.expires_at <= Date.now());
+    const active = !k.revoked_at && !expired;
+    const expTxt = k.expires_at ? (" · exp " + fmtDate(k.expires_at)) : "";
     return `<div class="drow">
       <span class="name">${esc(k.prefix)}…</span>
       <span class="status">${esc(k.name || "kunci")}</span>
-      <span class="def">${active ? (k.last_used ? "dipakai " + fmtDate(k.last_used) : "belum dipakai") : '<span class="chip no">dicabut</span>'}</span>
-      <span class="act">${active
+      <span class="def">${active ? ((k.last_used ? "dipakai " + fmtDate(k.last_used) : "belum dipakai") + esc(expTxt)) : (expired ? '<span class="chip no">kedaluwarsa</span>' : '<span class="chip no">dicabut</span>')}</span>
+      <span class="act">${!k.revoked_at
         ? `<button class="btn btn-sm" data-revoke="${escAttr(k.id)}">Cabut</button>`
         : `<button class="btn btn-sm btn-quiet" data-delkey="${escAttr(k.id)}" title="Hapus riwayat kunci">Hapus</button>`}</span>
     </div>`;
@@ -2882,14 +2996,15 @@ async function changePassword(){
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ current: $("pwCurrent").value, next: $("pwNext").value, code: code.trim() || undefined })
     });
-    showMsg(msg, "Kata sandi diperbarui.", "ok");
+    showMsg(msg, "Kata sandi diperbarui. Webhook & notifikasi Telegram dinonaktifkan demi keamanan.", "ok");
     $("pwCurrent").value = ""; $("pwNext").value = "";
     loadPasskeys();
     loadSessions();
+    loadTelegramSettings();
   } catch (e){
     const map = {
       invalid_credentials: "Sandi sekarang salah.",
-      password_too_short: "Sandi baru minimal 8 karakter.",
+      password_too_short: "Sandi baru minimal " + (e.min || 8) + " karakter.",
       totp_required: "Kode 2FA diperlukan.",
       invalid_totp: "Kode 2FA tidak valid.",
       totp_replayed: "Kode 2FA baru saja dipakai. Tunggu kode 30 detik berikutnya."
@@ -4645,10 +4760,23 @@ async function loadWebhooks(address){
     const rows = j.webhooks || [];
     wrap.innerHTML = rows.length
       ? rows.map((w) => '<div class="drow2"><span class="name mono" style="word-break:break-all">' + esc(w.url) + '</span>' +
-          '<span class="status"><span class="chip ' + (w.last_status && w.last_status >= 200 && w.last_status < 300 ? "ok" : "no") + '">' +
-          (w.last_status ? "HTTP " + w.last_status : "belum dipanggil") + '</span></span>' +
-          '<span class="act"><button class="btn btn-sm" data-wh-del="' + w.id + '">Hapus</button></span></div>').join("")
+          '<span class="status"><span class="chip ' + (!w.active ? "no" : (w.last_status && w.last_status >= 200 && w.last_status < 300 ? "ok" : "no")) + '">' +
+          (!w.active ? "Nonaktif" : (w.last_status ? "HTTP " + w.last_status : "belum dipanggil")) + '</span></span>' +
+          '<span class="act" style="display:flex;gap:6px">' +
+          '<button class="btn btn-sm" data-wh-toggle="' + escAttr(w.id) + '" data-wh-next="' + (w.active ? "0" : "1") + '">' + (w.active ? "Nonaktifkan" : "Aktifkan") + '</button>' +
+          '<button class="btn btn-sm" data-wh-del="' + escAttr(w.id) + '">Hapus</button></span></div>').join("")
       : '<div class="empty-box">Belum ada webhook.</div>';
+    wrap.querySelectorAll("[data-wh-toggle]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        try {
+          await api("/api/webhook/" + encodeURIComponent(address), {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ id: b.dataset.whToggle, active: b.dataset.whNext === "1" })
+          });
+          await loadWebhooks(address);
+        } catch (e) { toast("Gagal: " + e.message, true); }
+      }));
     wrap.querySelectorAll("[data-wh-del]").forEach((b) =>
       b.addEventListener("click", async () => {
         try {

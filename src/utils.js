@@ -4,6 +4,7 @@ import { getSessionUser, sha256Hex } from "./auth.js";
 export const ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 export const now = () => Date.now();
 export const isStaff = (u) => !!u && (u.role === "owner" || u.role === "admin");
+export const minPasswordLengthForRole = (role) => (role === "owner" || role === "admin" ? 12 : 8);
 export const RANK = { owner: 4, admin: 3, vip: 2, member: 1 };
 export const rank = (r) => RANK[r] || 0;
 export const canManage = (me, target) => !!me && !!target && rank(me.role) > rank(target.role);
@@ -705,8 +706,9 @@ export async function userFromApiKey(env, request) {
   const row = await env.DB.prepare(
     `SELECT k.id AS key_id, u.id, u.email, u.name, u.role, u.status, u.totp_enabled
        FROM api_keys k JOIN users u ON u.id = k.user_id
-      WHERE k.key_hash = ?1 AND k.revoked_at IS NULL`
-  ).bind(hash).first();
+      WHERE k.key_hash = ?1 AND k.revoked_at IS NULL
+        AND (k.expires_at IS NULL OR k.expires_at > ?2)`
+  ).bind(hash, now()).first();
   if (!row || row.status !== "approved") return null;
   await env.DB.prepare(`UPDATE api_keys SET last_used = ?2 WHERE id = ?1`).bind(row.key_id, now()).run();
   return {
@@ -757,19 +759,21 @@ export async function hitLogin(env, ip, email) {
     env.DB.prepare(`SELECT count, window_start, locked_until FROM login_attempts WHERE rl_key = ?1`).bind(acctKey).first(),
   ]);
   const t = now();
+  const WINDOW = 15 * 60 * 1000;
   if (row && row.locked_until > t) {
-    return { key, acctKey, row, blocked: true, retry: Math.ceil((row.locked_until - t) / 1000) };
+    return { key, acctKey, row, blocked: true, retry: Math.ceil((row.locked_until - t) / 1000), delayMs: 0 };
   }
-  if (acctRow && acctRow.locked_until > t) {
-    // Allow known session IPs through so attackers cannot DoS-lock the victim/owner's own IP.
+  const acctActive = acctRow && (t - Number(acctRow.window_start || 0)) <= WINDOW ? Number(acctRow.count || 0) : 0;
+  let delayMs = 0;
+  if (acctActive >= 5) {
     const known = await env.DB.prepare(
       `SELECT 1 AS ok FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.email = ?1 AND s.ip = ?2 AND s.expires_at > ?3 LIMIT 1`
     ).bind(email, ip, t).first().catch(() => null);
     if (!known) {
-      return { key, acctKey, row, blocked: true, retry: Math.ceil((acctRow.locked_until - t) / 1000) };
+      delayMs = Math.min(2000, (acctActive - 4) * 100);
     }
   }
-  return { key, acctKey, row, blocked: false };
+  return { key, acctKey, row, blocked: false, delayMs };
 }
 
 async function incrementLoginAttempt(env, rlKey, maxAttempts) {
@@ -798,14 +802,13 @@ async function incrementLoginAttempt(env, rlKey, maxAttempts) {
 
 export async function failLogin(env, key, acctKey = null) {
   const t = now();
-  const MAX = 5, ACCT_MAX = 20, LOCK = 15 * 60 * 1000;
+  const MAX = 5, LOCK = 15 * 60 * 1000;
   const row = await incrementLoginAttempt(env, key, MAX);
-  const acctRow = acctKey ? await incrementLoginAttempt(env, acctKey, ACCT_MAX) : null;
+  if (acctKey) {
+    await incrementLoginAttempt(env, acctKey, Number.MAX_SAFE_INTEGER);
+  }
   const count = row ? Number(row.count) : 1;
-  const lockedUntil = Math.max(
-    row ? Number(row.locked_until) : 0,
-    acctRow ? Number(acctRow.locked_until) : 0,
-  );
+  const lockedUntil = row ? Number(row.locked_until) : 0;
   return lockedUntil > t ? { locked_for: LOCK / 1000 } : { remaining: Math.max(0, MAX - count) };
 }
 
@@ -819,6 +822,8 @@ export async function clearLogin(env, key, acctKey = null) {
 /* ---------------- AES-256-GCM Vault Encryption at Rest ---------------- */
 const VAULT_KEY_CACHE = { seed: null, key: null };
 
+let warnedShortVaultSecret = false;
+
 export function isVaultConfigured(env) {
   return Boolean(env && typeof env.VAULT_SECRET === "string" && env.VAULT_SECRET.trim().length > 0);
 }
@@ -826,6 +831,10 @@ export function isVaultConfigured(env) {
 async function getVaultCryptoKey(env) {
   if (!isVaultConfigured(env)) return null;
   const secretPart = String(env.VAULT_SECRET).trim();
+  if (secretPart.length < 32 && !warnedShortVaultSecret) {
+    warnedShortVaultSecret = true;
+    console.warn("VAULT_SECRET length is below 32 characters; use at least 32 characters for strong entropy.");
+  }
   const seed = "menyurat-vault-aes256gcm-v1|" + secretPart;
   if (VAULT_KEY_CACHE.seed === seed && VAULT_KEY_CACHE.key) return VAULT_KEY_CACHE.key;
   const rawKey = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(seed));

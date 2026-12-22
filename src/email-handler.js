@@ -5,9 +5,11 @@ import { fireWebhook } from "./routes/webhooks.js";
 import { pushTelegramForEmail } from "./routes/outbound.js";
 import { autoRegisterMatrixFromEmail, extractOtpServer } from "./routes/inbox.js";
 import {
-  now, ttlSeconds, maxMailBytes, rawKeepBytes, clipBody,
+  now, num, hitRate, ttlSeconds, maxMailBytes, rawKeepBytes, clipBody,
   getDomain, inboxRow, inboxRowOrRestoreFromMatrix, store, filePut, streamToBytes
 } from "./utils.js";
+
+export const maxInboundPerHour = (env) => num(env, "MAX_INBOUND_PER_HOUR", 60);
 
 export function classifyEmail(parsed, hasOtp = false) {
   const hdr = (parsed && parsed.headers) || {};
@@ -57,10 +59,23 @@ export async function ingest(env, to, bytes, preloadedBox = null, options = {}) 
   parsed.to = to;
   const boundedAttachments = parsed.attachments.slice(0, 20);
 
-  const msgId = parsed.messageId ? await sha256Hex(parsed.messageId) : crypto.randomUUID();
+  const msgId = parsed.messageId
+    ? await sha256Hex([
+        parsed.messageId,
+        parsed.from?.address || "",
+        parsed.subject || "",
+        (parsed.text || "").slice(0, 4096),
+        (parsed.html || "").slice(0, 4096),
+      ].join("\0"))
+    : crypto.randomUUID();
 
   const existingMsg = await env.DB.prepare(`SELECT id FROM messages WHERE inbox = ?1 AND id = ?2`).bind(to, msgId).first();
   if (existingMsg) return msgId;
+
+  if (!options?.injected && !options?.skipRateLimit) {
+    const rl = await hitRate(env, `inb|${to}`, maxInboundPerHour(env), 3600_000);
+    if (!rl.ok) return null;
+  }
 
   const canStoreRaw = Boolean(store(env) && bytes.length <= rawKeepBytes(env));
   let rawKey = canStoreRaw ? `raw/${to}/${msgId}.eml` : null;

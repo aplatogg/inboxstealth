@@ -11,8 +11,6 @@ CREATE TABLE IF NOT EXISTS domains (
   expires_at  TEXT,                 -- YYYY-MM-DD opsional untuk pengingat admin
   created_at  INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_sent_from
-  ON sent_messages(from_addr);
 
 -- Inbox: alamat lengkap <local>@<domain>
 CREATE TABLE IF NOT EXISTS inboxes (
@@ -122,7 +120,8 @@ CREATE TABLE IF NOT EXISTS api_keys (
   prefix     TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   last_used  INTEGER,
-  revoked_at INTEGER
+  revoked_at INTEGER,
+  expires_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_keys_user ON api_keys(user_id);
 
@@ -137,8 +136,6 @@ CREATE TABLE IF NOT EXISTS audit_log (
   ip          TEXT,
   created_at  INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_sent_from
-  ON sent_messages(from_addr);
 CREATE INDEX IF NOT EXISTS idx_audit_time ON audit_log(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_log(actor_id, action);
 
@@ -232,8 +229,6 @@ CREATE TABLE IF NOT EXISTS webhooks (
   last_at     INTEGER,
   created_at  INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_sent_from
-  ON sent_messages(from_addr);
 CREATE INDEX IF NOT EXISTS idx_webhooks_address ON webhooks(address);
 
 CREATE TABLE IF NOT EXISTS announcements (
@@ -299,4 +294,6 @@ CREATE TABLE IF NOT EXISTS sent_messages (
   status TEXT NOT NULL DEFAULT 'sent',
   created_at INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_sent_from
+  ON sent_messages(from_addr);
 CREATE INDEX IF NOT EXISTS idx_sent_messages_user ON sent_messages(user_id, created_at DESC);

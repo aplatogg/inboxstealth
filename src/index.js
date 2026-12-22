@@ -27,14 +27,48 @@ export {
   generatePersona, localPartFromPersona, generateFixedPassword, getPersonaPoolStats
 };
 
+async function readBodyWithLimit(request, maxBytes = 1048576) {
+  const cl = Number(request.headers.get("content-length") || 0);
+  if (Number.isFinite(cl) && cl > maxBytes) return { tooLarge: true };
+  if (!request.body) return { tooLarge: false, request };
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      return { tooLarge: true };
+    }
+    chunks.push(value);
+  }
+  const buf = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) {
+    buf.set(c, off);
+    off += c.byteLength;
+  }
+  return {
+    tooLarge: false,
+    request: new Request(request.url, {
+      method: request.method,
+      headers: request.headers,
+      body: buf,
+    }),
+  };
+}
+
 async function handleApi(request, env, url, user) {
   const p = url.pathname, method = request.method;
 
   if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && p !== "/api/admin/inject") {
-    const cl = Number(request.headers.get("content-length") || 0);
-    if (Number.isFinite(cl) && cl > 1048576) {
+    const limited = await readBodyWithLimit(request, 1048576);
+    if (limited.tooLarge) {
       return json({ error: "payload_too_large", max_bytes: 1048576 }, 413);
     }
+    request = limited.request;
   }
 
   if (p === "/api/health" && method === "GET") {
