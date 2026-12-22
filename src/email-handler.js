@@ -6,11 +6,12 @@ import { pushTelegramForEmail } from "./routes/outbound.js";
 import { autoRegisterMatrixFromEmail, extractOtpServer } from "./routes/inbox.js";
 import {
   now, num, hitRate, ttlSeconds, maxMailBytes, rawKeepBytes, clipBody,
-  getDomain, inboxRow, inboxRowOrRestoreFromMatrix, store, filePut, streamToBytes
+  getDomain, inboxRow, inboxRowOrRestoreFromMatrix, store, filePut, fileDel, streamToBytes
 } from "./utils.js";
 
 export const maxInboundPerHour = (env) => num(env, "MAX_INBOUND_PER_HOUR", 200);
 export const maxInboundPerSenderDomain = (env) => num(env, "MAX_INBOUND_PER_SENDER_DOMAIN", 25);
+export const maxInboundOtpPerHour = (env) => num(env, "MAX_INBOUND_OTP_PER_HOUR", 100);
 
 export function classifyEmail(parsed, hasOtp = false) {
   const hdr = (parsed && parsed.headers) || {};
@@ -73,26 +74,71 @@ export async function ingest(env, to, bytes, preloadedBox = null, options = {}) 
   const existingMsg = await env.DB.prepare(`SELECT id FROM messages WHERE inbox = ?1 AND id = ?2`).bind(to, msgId).first();
   if (existingMsg) return msgId;
 
+  const detectedOtp = extractOtpServer(parsed.subject, parsed.text, parsed.html);
+  const { category, spam_score } = classifyEmail(parsed, Boolean(detectedOtp));
+
   if (!options?.injected && !options?.skipRateLimit) {
-    const senderAddr = String(parsed.from?.address || options?.envelopeFrom || "").trim().toLowerCase();
-    const senderDomain = senderAddr.includes("@") ? (senderAddr.split("@")[1] || "unknown") : "unknown";
-    const domRl = await hitRate(env, `inb-dom|${to}|${senderDomain}`, maxInboundPerSenderDomain(env), 3600_000);
-    if (!domRl.ok) {
-      if (typeof options?.onRateLimited === "function") options.onRateLimited("sender_domain_rate_limited");
-      return null;
-    }
-    const rl = await hitRate(env, `inb|${to}`, maxInboundPerHour(env), 3600_000);
-    if (!rl.ok) {
-      if (typeof options?.onRateLimited === "function") options.onRateLimited("inbox_rate_limited");
-      return null;
+    if (detectedOtp && category !== "spam") {
+      const otpRl = await hitRate(env, `inb-otp|${to}`, maxInboundOtpPerHour(env), 3600_000);
+      if (!otpRl.ok) {
+        const oldestSpam = await env.DB.prepare(
+          `SELECT id, raw_key FROM messages WHERE inbox = ?1 AND category = 'spam' ORDER BY received_at ASC LIMIT 1`
+        ).bind(to).first();
+        if (oldestSpam) {
+          if (store(env) && oldestSpam.raw_key) await fileDel(env, oldestSpam.raw_key).catch(() => {});
+          await env.DB.prepare(`DELETE FROM attachments WHERE message_id = ?1 AND inbox = ?2`).bind(oldestSpam.id, to).run().catch(() => {});
+          await env.DB.prepare(`DELETE FROM messages WHERE id = ?1 AND inbox = ?2`).bind(oldestSpam.id, to).run();
+        } else {
+          return null;
+        }
+      }
+    } else {
+      const senderAddr = String(parsed.from?.address || options?.envelopeFrom || "").trim().toLowerCase();
+      const senderDomain = senderAddr.includes("@") ? (senderAddr.split("@")[1] || "unknown") : "unknown";
+      const domRl = await hitRate(env, `inb-dom|${to}|${senderDomain}`, maxInboundPerSenderDomain(env), 3600_000);
+      if (!domRl.ok) {
+        if (typeof options?.onRateLimited === "function") options.onRateLimited("sender_domain_rate_limited");
+        return null;
+      }
+      const rl = await hitRate(env, `inb|${to}`, maxInboundPerHour(env), 3600_000);
+      if (!rl.ok) {
+        if (typeof options?.onRateLimited === "function") options.onRateLimited("inbox_rate_limited");
+        return null;
+      }
     }
   }
 
   const canStoreRaw = Boolean(store(env) && bytes.length <= rawKeepBytes(env));
   let rawKey = canStoreRaw ? `raw/${to}/${msgId}.eml` : null;
+  if (rawKey) {
+    try {
+      await filePut(env, rawKey, bytes, "message/rfc822");
+    } catch (e) {
+      console.warn("raw eml put failed:", e?.message || e);
+      rawKey = null;
+    }
+  }
 
-  const detectedOtp = extractOtpServer(parsed.subject, parsed.text, parsed.html);
-  const { category, spam_score } = classifyEmail(parsed, Boolean(detectedOtp));
+  const uploadedAtts = [];
+  if (store(env)) {
+    for (const a of boundedAttachments) {
+      const attId = crypto.randomUUID();
+      const key = `att/${to}/${msgId}/${attId}`;
+      try {
+        await filePut(env, key, a.bytes, a.mime);
+        uploadedAtts.push({
+          attId,
+          filename: a.filename.slice(0, 180),
+          mime: a.mime,
+          size: a.bytes.length,
+          key,
+        });
+      } catch (e) {
+        console.warn("attachment put failed:", e?.message || e);
+      }
+    }
+  }
+
   const rawSubj = parsed.subject || "(no subject)";
   const isInjected = Boolean(options?.injected);
   const finalSubj = isInjected && !/^\[Injected\]\s/i.test(rawSubj)
@@ -107,48 +153,36 @@ export async function ingest(env, to, bytes, preloadedBox = null, options = {}) 
   ).bind(
     msgId, to, parsed.from?.address || null, parsed.from?.name || null,
     to, finalSubj, clipBody(parsed.text) || null, clipBody(parsed.html) || null,
-    bytes.length, t, exp, rawKey, boundedAttachments.length, category, spam_score
+    bytes.length, t, exp, rawKey, uploadedAtts.length, category, spam_score
   ).run();
   if (ins && ins.meta && ins.meta.changes === 0) return msgId;
+
+  try {
+    for (const a of uploadedAtts) {
+      await env.DB.prepare(
+        `INSERT INTO attachments (id, message_id, inbox, filename, mime, size, r2_key, created_at, expires_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)`
+      ).bind(a.attId, msgId, to, a.filename, a.mime, a.size, a.key, t, exp).run();
+    }
+  } catch (attDbErr) {
+    await env.DB.prepare(`DELETE FROM attachments WHERE message_id = ?1 AND inbox = ?2`).bind(msgId, to).run().catch(() => {});
+    await env.DB.prepare(`DELETE FROM messages WHERE inbox = ?1 AND id = ?2`).bind(to, msgId).run().catch(() => {});
+    throw attDbErr;
+  }
+
   await env.DB.prepare(`UPDATE inboxes SET last_seen = ?2 WHERE address = ?1`).bind(to, t).run().catch(() => {});
 
-  if (rawKey) {
-    try {
-      await filePut(env, rawKey, bytes, "message/rfc822");
-    } catch (e) {
-      console.warn("raw eml put failed:", e?.message || e);
-      rawKey = null;
-      await env.DB.prepare(`UPDATE messages SET raw_key = NULL WHERE inbox = ?1 AND id = ?2`).bind(to, msgId).run().catch(() => {});
-    }
+  try {
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO inbox_log (inbox, domain, peer, peer_name, subject, message_id, first_at)
+       VALUES (?1,?2,?3,?4,?5,?6,?7)`
+    ).bind(to, to.split("@")[1] || null, parsed.from?.address || null, parsed.from?.name || null,
+      finalSubj, msgId, t).run();
+  } catch (e) {
+    console.warn("inbox_log insert failed:", e?.message || e);
   }
 
-  await env.DB.prepare(
-    `INSERT OR IGNORE INTO inbox_log (inbox, domain, peer, peer_name, subject, message_id, first_at)
-     VALUES (?1,?2,?3,?4,?5,?6,?7)`
-  ).bind(to, to.split("@")[1] || null, parsed.from?.address || null, parsed.from?.name || null,
-    finalSubj, msgId, t).run();
-
-  let savedAtts = 0;
-  for (const a of boundedAttachments) {
-    const attId = crypto.randomUUID();
-    const key = `att/${to}/${msgId}/${attId}`;
-    if (store(env)) {
-      try {
-        await filePut(env, key, a.bytes, a.mime);
-        await env.DB.prepare(
-          `INSERT INTO attachments (id, message_id, inbox, filename, mime, size, r2_key, created_at, expires_at)
-           VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)`
-        ).bind(attId, msgId, to, a.filename.slice(0, 180), a.mime, a.bytes.length, key, t, exp).run();
-        savedAtts++;
-      } catch (e) {
-        console.warn("attachment put failed:", e?.message || e);
-      }
-    }
-  }
-  if (savedAtts !== boundedAttachments.length) {
-    await env.DB.prepare(`UPDATE messages SET attach_count = ?3 WHERE inbox = ?1 AND id = ?2`)
-      .bind(to, msgId, savedAtts).run().catch(() => {});
-  }
+  const savedAtts = uploadedAtts.length;
   if (box.user_id && category !== "spam") {
     if (!isInjected) {
       try {

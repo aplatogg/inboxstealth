@@ -6,14 +6,16 @@ export async function handleScheduled(event, env) {
   const t = now();
   let totalKvDeleted = 0;
   const MAX_KV_DELETES = 120;
+  let offset = 0;
   try {
     for (let round = 0; round < 5 && totalKvDeleted < MAX_KV_DELETES; round++) {
       const { results: dead } = await env.DB.prepare(
         `SELECT id, inbox, raw_key FROM messages
           WHERE expires_at <= ?1
             AND inbox NOT IN (SELECT address FROM inboxes WHERE pinned = 1)
-          LIMIT 25`
-      ).bind(t).all();
+          ORDER BY expires_at ASC, id ASC
+          LIMIT 25 OFFSET ?2`
+      ).bind(t, offset).all();
       const deadRows = dead || [];
       if (!deadRows.length) break;
       const deadKeySet = new Set(deadRows.map((m) => `${m.inbox}\0${m.id}`));
@@ -50,16 +52,19 @@ export async function handleScheduled(event, env) {
         totalKvDeleted += kvKeys.length;
       }
       const delStmts = [];
+      let skippedInRound = 0;
       for (const m of chosenRows) {
         const extra = attsByMsg.get(`${m.inbox}\0${m.id}`) || [];
         if ((m.raw_key && failedKv.has(m.raw_key)) || extra.some((k) => failedKv.has(k))) {
+          skippedInRound++;
           continue;
         }
         delStmts.push(env.DB.prepare(`DELETE FROM attachments WHERE message_id = ?1 AND inbox = ?2`).bind(m.id, m.inbox));
         delStmts.push(env.DB.prepare(`DELETE FROM messages WHERE id = ?1 AND inbox = ?2`).bind(m.id, m.inbox));
       }
       if (delStmts.length) await env.DB.batch(delStmts);
-      if (deadRows.length < 25 || chosenRows.length < deadRows.length) break;
+      offset += skippedInRound;
+      if (deadRows.length < 25) break;
     }
   } catch {}
 

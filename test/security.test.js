@@ -2198,7 +2198,7 @@ describe("17. Security Audit Remediation Suite (SEC-04..SEC-22)", () => {
       const eml = new TextEncoder().encode(`Message-ID: <m${i}@dom${i % 10}.example>\r\nFrom: s@dom${i % 10}.example\r\nSubject: S${i}\r\n\r\nBody ${i}`);
       await ingest(env, "flood@menyurat.me", eml);
     }
-    expect(msgs.length).toBe(60);
+    expect(msgs.length).toBe(61); // 60 regular + 1 OTP in separate quota
   });
 
   it("SEC-07: owner can still access other user's Matrix vault secrets, and audit_log records matrix.owner_peek", async () => {
@@ -2765,5 +2765,199 @@ describe("18. Reliability & Edge-Case Remediation Suite (#1..#8)", () => {
     };
     await handleScheduled({}, env);
     expect(deletedIds.size).toBe(45);
+  });
+});
+
+describe("19. Edge-Case Follow-up Fixes (B..E)", () => {
+  it("B: OTP emails bypass sender-domain/regular flood and never trigger setReject()", async () => {
+    const { handleEmail } = await import("../src/email-handler.js");
+    const rlStore = new Map();
+    const msgs = [];
+    const env = {
+      MAX_INBOUND_PER_SENDER_DOMAIN: "3",
+      MAX_INBOUND_PER_HOUR: "5",
+      MAX_INBOUND_OTP_PER_HOUR: "50",
+      DB: {
+        prepare(sql) {
+          return {
+            _args: [],
+            bind(...args) { this._args = args; return this; },
+            async first() {
+              if (sql.includes("FROM domains WHERE domain")) return { domain: "menyurat.me", is_active: 1 };
+              if (sql.includes("FROM inboxes WHERE address")) return { address: "victim@menyurat.me", domain: "menyurat.me", user_id: "u1", created_at: 1, expires_at: Date.now() + 3600_000, pinned: 1 };
+              if (sql.includes("SELECT id FROM messages WHERE inbox")) return msgs.find((m) => m.id === this._args[1]) || null;
+              if (sql.includes("INSERT INTO rate_limits") && sql.includes("RETURNING")) {
+                const [k, t, w] = this._args;
+                const prev = rlStore.get(k);
+                const next = (!prev || (t - prev.window_start > w)) ? { count: 1, window_start: t } : { count: prev.count + 1, window_start: prev.window_start };
+                rlStore.set(k, next);
+                return next;
+              }
+              return null;
+            },
+            async run() {
+              if (sql.includes("INSERT OR IGNORE INTO messages")) {
+                msgs.push({ id: this._args[0], subject: this._args[5] });
+                return { success: true, meta: { changes: 1 } };
+              }
+              return { success: true, meta: { changes: 1 } };
+            },
+            async all() { return { results: [] }; },
+          };
+        },
+        async batch() {},
+      },
+    };
+    const mkMsg = (rawStr, from) => {
+      const b = new TextEncoder().encode(rawStr);
+      let rej = null;
+      return {
+        to: "victim@menyurat.me",
+        from,
+        raw: new ReadableStream({ start(c) { c.enqueue(b); c.close(); } }),
+        setReject(r) { rej = r; },
+        getRejected: () => rej,
+      };
+    };
+
+    // Flood 5 spoofed non-OTP emails from bank.test (exceeds MAX_INBOUND_PER_SENDER_DOMAIN=3)
+    for (let i = 0; i < 5; i++) {
+      await handleEmail(mkMsg(`Message-ID: <f${i}@bank.test>\r\nFrom: spoof@bank.test\r\nSubject: Hello ${i}\r\n\r\nNoise`, "spoof@bank.test"), env, null);
+    }
+    expect(msgs.length).toBe(3);
+
+    // Genuine OTP email from the exact same flooded domain bank.test STILL succeeds without setReject
+    const otpMsg = mkMsg("Message-ID: <real-otp@bank.test>\r\nFrom: noreply@bank.test\r\nSubject: Verification code 654321\r\n\r\nYour verification code is 654321", "noreply@bank.test");
+    await handleEmail(otpMsg, env, null);
+    expect(otpMsg.getRejected()).toBeNull();
+    expect(msgs.some((m) => m.subject.includes("654321"))).toBe(true);
+  });
+
+  it("C: inbox_log failure is non-fatal, and attachment DB failure rolls back message so retry completes", async () => {
+    const { ingest } = await import("../src/email-handler.js");
+    const msgs = new Map();
+    const atts = [];
+    let failAttInsert = true;
+    let failInboxLog = true;
+    const kv = new Map();
+    const env = {
+      FILE_KV: {
+        async put(k, v) { kv.set(k, v); },
+        async delete(k) { kv.delete(k); },
+      },
+      DB: {
+        prepare(sql) {
+          return {
+            _args: [],
+            bind(...args) { this._args = args; return this; },
+            async first() {
+              if (sql.includes("FROM inboxes WHERE address")) {
+                return { address: "c@menyurat.me", domain: "menyurat.me", user_id: null, created_at: 1, expires_at: Date.now() + 3600_000, pinned: 1 };
+              }
+              if (sql.includes("SELECT id FROM messages WHERE inbox")) {
+                return msgs.has(this._args[1]) ? { id: this._args[1] } : null;
+              }
+              return null;
+            },
+            async run() {
+              if (sql.includes("INSERT OR IGNORE INTO messages")) {
+                msgs.set(this._args[0], { id: this._args[0], attach_count: this._args[12] });
+                return { success: true, meta: { changes: 1 } };
+              }
+              if (sql.includes("INSERT INTO attachments")) {
+                if (failAttInsert) throw new Error("ATT_DB_ERR");
+                atts.push({ id: this._args[0], message_id: this._args[1] });
+                return { success: true, meta: { changes: 1 } };
+              }
+              if (sql.includes("DELETE FROM messages WHERE inbox")) {
+                msgs.delete(this._args[1]);
+                return { success: true, meta: { changes: 1 } };
+              }
+              if (sql.includes("INSERT OR IGNORE INTO inbox_log")) {
+                if (failInboxLog) throw new Error("INBOX_LOG_ERR");
+              }
+              return { success: true, meta: { changes: 1 } };
+            },
+            async all() { return { results: [] }; },
+          };
+        },
+        async batch() {},
+      },
+    };
+    const emlWithAtt = new TextEncoder().encode(
+      "Message-ID: <att1@ex.com>\r\nFrom: a@ex.com\r\nSubject: Doc\r\nContent-Type: multipart/mixed; boundary=b1\r\n\r\n--b1\r\nContent-Type: text/plain\r\n\r\nHi\r\n--b1\r\nContent-Type: text/plain; name=\"a.txt\"\r\nContent-Disposition: attachment; filename=\"a.txt\"\r\n\r\nhello\r\n--b1--\r\n"
+    );
+
+    await expect(ingest(env, "c@menyurat.me", emlWithAtt, null, { skipRateLimit: true })).rejects.toThrow("ATT_DB_ERR");
+    expect(msgs.size).toBe(0); // Rolled back cleanly
+
+    // Retry succeeds even if inbox_log fails
+    failAttInsert = false;
+    const msgId = await ingest(env, "c@menyurat.me", emlWithAtt, null, { skipRateLimit: true });
+    expect(msgId).toBeTruthy();
+    expect(msgs.size).toBe(1);
+    expect(atts.length).toBe(1);
+  });
+
+  it("D: cron advances OFFSET past KV-delete failures so subsequent expired messages still get cleaned", async () => {
+    const { handleScheduled } = await import("../src/cron.js");
+    const rows = Array.from({ length: 40 }, (_, i) => ({
+      id: `m-${String(i).padStart(3, "0")}`,
+      inbox: "a@menyurat.me",
+      raw_key: `raw/a@menyurat.me/m-${i}.eml`,
+      expires_at: 1000 + i,
+    }));
+    const deletedIds = new Set();
+    const env = {
+      FILE_KV: {
+        async delete(key) {
+          for (let i = 0; i < 25; i++) {
+            if (key === `raw/a@menyurat.me/m-${i}.eml`) throw new Error("KV_FAIL");
+          }
+        },
+      },
+      DB: {
+        prepare(sql) {
+          return {
+            _args: [],
+            bind(...args) { this._args = args; return this; },
+            async all() {
+              if (sql.includes("SELECT id, inbox, raw_key FROM messages")) {
+                const offset = Number(this._args[1] || 0);
+                const rem = rows.filter((r) => !deletedIds.has(r.id)).slice(offset, offset + 25);
+                return { results: rem };
+              }
+              return { results: [] };
+            },
+            async run() {
+              if (sql.includes("DELETE FROM messages WHERE id = ?1")) deletedIds.add(this._args[0]);
+              return { success: true, meta: { changes: 1 } };
+            },
+            async first() { return null; },
+          };
+        },
+        async batch(stmts) {
+          for (const s of stmts) await s.run();
+        },
+      },
+    };
+    await handleScheduled({}, env);
+    expect(deletedIds.size).toBe(15);
+  });
+
+  it("E: non-string email/domain inputs (e.g. arrays/objects) do not throw 500", async () => {
+    const { normalizeEmail, normalizeDomain, normalizeLocal } = await import("../src/utils.js");
+    expect(normalizeEmail([])).toBe("");
+    expect(normalizeDomain(["x"])).toBe("");
+    expect(normalizeLocal({})).toBe("");
+
+    const env = createMockEnv();
+    const res = await worker.fetch(new Request("https://menyurat.me/api/auth/login", {
+      method: "POST",
+      headers: { Origin: "https://menyurat.me", "Content-Type": "application/json" },
+      body: JSON.stringify({ email: [], password: "x" }),
+    }), env);
+    expect(res.status).not.toBe(500);
+    expect(res.status).toBe(401);
   });
 });

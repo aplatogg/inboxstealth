@@ -124,9 +124,9 @@ export const BODY_MAX_CHARS = 200000;
 export const clipBody = (s) => (typeof s === "string" && s.length > BODY_MAX_CHARS)
   ? s.slice(0, BODY_MAX_CHARS) + "\n\n[...isi dipotong]"
   : s;
-export const normalizeLocal = (s) => (s || "").trim().toLowerCase().replace(/[^a-z0-9._-]/g, "").slice(0, 64);
-export const normalizeDomain = (s) => (s || "").trim().toLowerCase().replace(/^@/, "").replace(/[^a-z0-9.-]/g, "");
-export const normalizeEmail = (s) => (s || "").trim().toLowerCase();
+export const normalizeLocal = (s) => (typeof s === "string" ? s : "").trim().toLowerCase().replace(/[^a-z0-9._-]/g, "").slice(0, 64);
+export const normalizeDomain = (s) => (typeof s === "string" ? s : "").trim().toLowerCase().replace(/^@/, "").replace(/[^a-z0-9.-]/g, "");
+export const normalizeEmail = (s) => (typeof s === "string" ? s : "").trim().toLowerCase();
 export const EMAIL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 export const ipOf = (request) => request.headers.get("cf-connecting-ip") || request.headers.get("x-real-ip") || "0.0.0.0";
 
