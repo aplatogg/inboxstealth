@@ -2521,4 +2521,11 @@ describe("17. Security Audit Remediation Suite (SEC-04..SEC-22)", () => {
     expect(httpLocalLegacy).not.toBeNull();
     expect(httpsHost).not.toBeNull();
   });
+
+  it("SEC-03: deploy.ps1 fails closed when wrangler secret list returns non-zero exit code", () => {
+    const deploySrc = fs.readFileSync(path.resolve("deploy.ps1"), "utf8");
+    expect(deploySrc).toContain("$LASTEXITCODE -ne 0");
+    expect(deploySrc).toContain("ConvertFrom-Json");
+    expect(deploySrc).toContain("VAULT_SECRET tidak tertimpa");
+  });
 });

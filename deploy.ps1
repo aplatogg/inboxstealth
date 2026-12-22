@@ -107,7 +107,19 @@ Ok "default domain: $defDomain"
 Write-Host ""
 Say "Cek VAULT_SECRET di worker..."
 $secretList = npx wrangler secret list 2>&1 | Out-String
-$hasVaultSecret = $secretList -match '"VAULT_SECRET"' -or $secretList -match '\bVAULT_SECRET\b'
+if ($LASTEXITCODE -ne 0) {
+  if (-not $RotateVaultSecret) {
+    Die "gagal membaca daftar secret worker (exit $LASTEXITCODE). Deploy dihentikan agar VAULT_SECRET tidak tertimpa. Gunakan -RotateVaultSecret hanya untuk deploy pertama atau rotasi sengaja."
+  }
+  $hasVaultSecret = $false
+} else {
+  try {
+    $parsedSecrets = $secretList | ConvertFrom-Json
+    $hasVaultSecret = @($parsedSecrets | Where-Object { $_.name -eq "VAULT_SECRET" }).Count -gt 0
+  } catch {
+    Die "output wrangler secret list tidak valid JSON. Deploy dihentikan agar VAULT_SECRET tidak tertimpa."
+  }
+}
 $newVaultSecret = $null
 if ($hasVaultSecret -and -not $RotateVaultSecret) {
   Ok "VAULT_SECRET sudah ada di worker - tidak ditimpa agar vault lama aman"
