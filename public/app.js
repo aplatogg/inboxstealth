@@ -1029,7 +1029,7 @@ function renderList(){
     return;
   }
   list.innerHTML = rows.map((m) => {
-    const isUnread = !state.read.has(m.id);
+    const isUnread = !isMsgRead(state.address, m.id);
     const who = m.from_name || m.from_addr || "Pengirim tidak dikenal";
     const otp = extractOtp(m.subject, m.snippet || "", "");
     const catChip = m.category === "spam"
@@ -1522,7 +1522,7 @@ function renderAllEmptyRead(){
   if (!col) return;
   if (col.parentElement) col.parentElement.classList.remove("has-open");
   const total = Math.max((state.allMessages || []).length, state.allTotal || 0);
-  const unread = (state.allMessages || []).filter((m) => !state.read.has(m.id)).length;
+  const unread = (state.allMessages || []).filter((m) => !isMsgRead(m.inbox, m.id)).length;
   col.innerHTML = `
     <div class="read-empty">
       <h2>Belum ada pesan dibuka</h2>
@@ -1772,7 +1772,7 @@ function renderTitle(){
     $("pageTitle").textContent = "All Inbox";
     const shown = (state.allMessages || []).length;
     const total = Math.max(shown, state.allTotal || 0);
-    const unread = (state.allMessages || []).filter((m) => !state.read.has(m.id)).length;
+    const unread = (state.allMessages || []).filter((m) => !isMsgRead(m.inbox, m.id)).length;
     const parts = [total + " pesan dari " + (state.addressList || []).length + " alamat aktif"];
     if (total > shown) parts.push("menampilkan " + shown + " terbaru");
     if (unread) parts.push(unread + " belum dibaca");
