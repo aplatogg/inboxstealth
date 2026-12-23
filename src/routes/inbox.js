@@ -127,8 +127,8 @@ export function parseTotpSecretInput(raw) {
       str = m ? m[1] : "";
     }
   }
-  const clean = str.toUpperCase().replace(/[^A-Z2-7]/g, "").slice(0, 128);
-  if (!clean || b32decode(clean).length === 0) return null;
+  const clean = str.toUpperCase().replace(/[\s-]+/g, "").replace(/=+$/, "");
+  if (!/^[A-Z2-7]{16,128}$/.test(clean) || b32decode(clean).length === 0) return null;
   return clean;
 }
 
@@ -1773,7 +1773,39 @@ export async function handleInboxRoutes(request, env, url, user) {
         `SELECT id, filename, mime, size FROM attachments WHERE message_id = ?1 AND inbox = ?2`
       ).bind(id, address).all();
       const { raw_key, ...pub } = msg;
-      return json({ ...pub, has_eml: !!raw_key, attachments: atts || [] });
+      let rfcMessageId = null;
+      if (raw_key && store(env)) {
+        try {
+          const emlObj = await fileGet(env, raw_key);
+          if (emlObj && emlObj.body) {
+            let headBytes = null;
+            if (emlObj.body instanceof Uint8Array) headBytes = emlObj.body.subarray(0, 8192);
+            else if (emlObj.body instanceof ArrayBuffer) headBytes = new Uint8Array(emlObj.body, 0, Math.min(8192, emlObj.body.byteLength));
+            else if (typeof emlObj.body.getReader === "function") {
+              const rdr = emlObj.body.getReader();
+              const chunks = [];
+              let tot = 0;
+              while (tot < 8192) {
+                const { done, value } = await rdr.read();
+                if (done || !value) break;
+                const take = value.subarray(0, Math.min(value.length, 8192 - tot));
+                chunks.push(take);
+                tot += take.length;
+              }
+              await rdr.cancel().catch(() => {});
+              headBytes = new Uint8Array(tot);
+              let off = 0;
+              for (const c of chunks) { headBytes.set(c, off); off += c.length; }
+            }
+            if (headBytes && headBytes.length) {
+              const hdrText = new TextDecoder("utf-8", { fatal: false }).decode(headBytes).replace(/\r?\n[ \t]+/g, " ");
+              const mId = /^message-id:\s*(<[^>\r\n]+>|[^\r\n]+)/im.exec(hdrText);
+              if (mId && mId[1]) rfcMessageId = mId[1].trim();
+            }
+          }
+        } catch {}
+      }
+      return json({ ...pub, has_eml: !!raw_key, rfc_message_id: rfcMessageId, attachments: atts || [] });
     }
     if (method === "DELETE") {
       const msgRow = await env.DB.prepare(`SELECT raw_key FROM messages WHERE id = ?1 AND inbox = ?2`).bind(id, address).first();

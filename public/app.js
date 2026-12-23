@@ -22,6 +22,11 @@ const state = {
   allMessages: [], allTotal: 0, allSelected: null, allSelectedAddr: "", allFilter: "all", allAddrFilter: "", allQuery: "", allSeen: null, allSeenReady: false
 };
 
+const msgReadKey = (addr, id) => (addr ? String(addr).toLowerCase() + "\0" + id : id);
+const isMsgRead = (addr, id) => state.read.has(msgReadKey(addr, id)) || state.read.has(id);
+const markMsgRead = (addr, id) => { state.read.add(msgReadKey(addr, id)); };
+const unmarkMsgRead = (addr, id) => { state.read.delete(msgReadKey(addr, id)); state.read.delete(id); };
+
 function api(path, opts){
   return fetch(path, Object.assign({ credentials: "same-origin" }, opts)).then(async (r) => {
     const j = await r.json().catch(() => ({}));
@@ -29,8 +34,12 @@ function api(path, opts){
       const e = new Error(j.error || ("HTTP " + r.status));
       e.code = j.error;
       e.note = j.note || "";
+      e.min = j.min || 0;
       e.retry_after = j.retry_after || 0;
       e.status = r.status;
+      if (r.status === 401 && state.me && !/^\/api\/auth\/(login|password|2fa|passkeys)/.test(path)) {
+        resetClientSession({ expired: true });
+      }
       throw e;
     }
     return j;
@@ -849,7 +858,7 @@ async function loadInbox(){
     const next = j.messages || [];
     let readChanged = false;
     for (const m of next) {
-      if (m.read_at && !state.read.has(m.id)) { state.read.add(m.id); readChanged = true; }
+      if (m.read_at && !isMsgRead(reqAddr, m.id)) { markMsgRead(reqAddr, m.id); readChanged = true; }
     }
     if (readChanged) store.read = state.read;
     // beep & desktop notification hanya untuk pesan yang benar-benar baru
@@ -897,7 +906,7 @@ async function loadInbox(){
 
 function visibleMessages(){
   let rows = state.messages;
-  if (state.filter === "unread") rows = rows.filter((m) => !state.read.has(m.id));
+  if (state.filter === "unread") rows = rows.filter((m) => !isMsgRead(state.address, m.id));
   else if (state.filter === "primary" || state.filter === "promo" || state.filter === "spam") {
     rows = rows.filter((m) => (m.category || "primary") === state.filter);
   }
@@ -1003,7 +1012,7 @@ function renderList(){
   const list = $("msgList");
   if (!list) return;
   $("listCount").textContent = rows.length + " pesan";
-  const unread = state.messages.filter((m) => !state.read.has(m.id)).length;
+  const unread = state.messages.filter((m) => !isMsgRead(state.address, m.id)).length;
   const promoCnt = state.messages.filter((m) => m.category === "promo").length;
   const spamCnt = state.messages.filter((m) => m.category === "spam").length;
   $("navCount").textContent = String(state.messages.length);
@@ -1079,7 +1088,7 @@ async function renderMessageIntoColumn(col, listColId, targetAddress, id, opts =
   }
   try {
     const m = await api("/api/message/" + encodeURIComponent(targetAddress) + "/" + encodeURIComponent(id));
-    if (opts.isAll ? state.allSelected !== id : state.selected !== id) return;
+    if (opts.isAll ? (state.allSelected !== id || (state.allSelectedAddr || "").toLowerCase() !== String(targetAddress || "").toLowerCase()) : state.selected !== id) return;
     const hasHtml = !!m.html_body;
     const extImgs = hasHtml && hasExternalImages(m.html_body);
     const otp = extractOtp(m.subject, m.text_body, m.html_body);
@@ -1143,7 +1152,7 @@ async function renderMessageIntoColumn(col, listColId, targetAddress, id, opts =
     if (q("replyBtn")) {
       q("replyBtn").addEventListener("click", () => {
         const subj = m.subject ? (/^re:/i.test(m.subject) ? m.subject : `Re: ${m.subject}`) : "";
-        openComposeModal({ from: m.to_addr || targetAddress, to: m.from_addr || "", subject: subj });
+        openComposeModal({ from: m.to_addr || targetAddress, to: m.from_addr || "", subject: subj, in_reply_to: m.rfc_message_id || "" });
       });
     }
 
@@ -1269,10 +1278,15 @@ async function renderMessageIntoColumn(col, listColId, targetAddress, id, opts =
       btn.disabled = true;
       try {
         await api("/api/message/" + encodeURIComponent(targetAddress) + "/" + encodeURIComponent(id), { method: "DELETE" });
-        state.messages = state.messages.filter((x) => x.id !== id);
+        const targetLower = String(targetAddress || "").toLowerCase();
+        if ((state.address || "").toLowerCase() === targetLower) {
+          state.messages = state.messages.filter((x) => x.id !== id);
+        }
         const beforeAll = (state.allMessages || []).length;
-        state.allMessages = (state.allMessages || []).filter((x) => x.id !== id);
+        state.allMessages = (state.allMessages || []).filter((x) => !((x.inbox || "").toLowerCase() === targetLower && x.id === id));
         if (state.allMessages.length < beforeAll && state.allTotal > 0) state.allTotal--;
+        unmarkMsgRead(targetLower, id);
+        store.read = state.read;
         if (typeof opts.onDeleted === "function") opts.onDeleted();
         loadAddresses(); loadMatrix({ silent: true });
       } catch (e) {
@@ -1281,7 +1295,7 @@ async function renderMessageIntoColumn(col, listColId, targetAddress, id, opts =
       }
     });
   } catch (e){
-    if (!state.me || (opts.isAll ? state.allSelected !== id : state.selected !== id)) return;
+    if (!state.me || (opts.isAll ? (state.allSelected !== id || (state.allSelectedAddr || "").toLowerCase() !== String(targetAddress || "").toLowerCase()) : state.selected !== id)) return;
     col.innerHTML = '<div class="read-empty"><button type="button" class="btn btn-sm mobile-back-btn" data-role="mobileBackToList">&larr; Daftar pesan</button><div>Pesan gagal dimuat: ' + esc(e.message) + "</div></div>";
     const backBtn = col.querySelector('[data-role="mobileBackToList"]');
     if (backBtn) {
@@ -1296,7 +1310,7 @@ async function renderMessageIntoColumn(col, listColId, targetAddress, id, opts =
 
 async function openMessage(id){
   state.selected = id;
-  state.read.add(id); store.read = state.read;
+  markMsgRead(state.address, id); store.read = state.read;
   renderList();
   renderAllList();
   renderTitle();
@@ -1322,7 +1336,7 @@ async function loadAllInbox(opts = {}){
     const next = j.messages || [];
     let readChanged = false;
     for (const m of next) {
-      if (m.read_at && !state.read.has(m.id)) { state.read.add(m.id); readChanged = true; }
+      if (m.read_at && !isMsgRead(m.inbox, m.id)) { markMsgRead(m.inbox, m.id); readChanged = true; }
     }
     if (readChanged) store.read = state.read;
     if (!state.allSeen) { state.allSeen = new Set(); state.allSeenReady = false; }
@@ -1397,7 +1411,7 @@ function visibleAllMessages(){
     rows = rows.filter((m) => (m.inbox || "").toLowerCase() === state.allAddrFilter);
   }
   if (state.allFilter === "unread") {
-    rows = rows.filter((m) => !state.read.has(m.id));
+    rows = rows.filter((m) => !isMsgRead(m.inbox, m.id));
   } else if (state.allFilter === "primary" || state.allFilter === "promo" || state.allFilter === "spam") {
     rows = rows.filter((m) => (m.category || "primary") === state.allFilter);
   }
@@ -1421,7 +1435,7 @@ function renderAllList(){
   if (!list) return;
   const rows = visibleAllMessages();
   if ($("allListCount")) $("allListCount").textContent = rows.length + " pesan";
-  const unread = all.filter((m) => !state.read.has(m.id)).length;
+  const unread = all.filter((m) => !isMsgRead(m.inbox, m.id)).length;
   const promoCnt = all.filter((m) => m.category === "promo").length;
   const spamCnt = all.filter((m) => m.category === "spam").length;
   if ($("allTabPromo")) $("allTabPromo").textContent = promoCnt ? "Promosi " + promoCnt : "Promosi";
@@ -1436,7 +1450,7 @@ function renderAllList(){
     return;
   }
   list.innerHTML = rows.map((m) => {
-    const isUnread = !state.read.has(m.id);
+    const isUnread = !isMsgRead(m.inbox, m.id);
     const who = m.from_name || m.from_addr || "Pengirim tidak dikenal";
     const otp = extractOtp(m.subject, m.snippet || "", "");
     const catChip = m.category === "spam"
@@ -1446,8 +1460,9 @@ function renderAllList(){
       ? `<span class="otp-chip" role="button" tabindex="0" data-copy-otp="${escAttr(otp)}" title="Klik untuk salin kode OTP ${escAttr(otp)}">OTP ${esc(otp)}</span>`
       : "";
     const noteChip = m.inbox_note ? `<span class="all-note-chip">${esc(m.inbox_note)}</span>` : "";
+    const isSel = state.allSelected === m.id && (state.allSelectedAddr || "").toLowerCase() === (m.inbox || "").toLowerCase();
     return `<li>
-      <button class="msg-row${isUnread ? " unread" : ""}" data-all-id="${escAttr(m.id)}" data-all-addr="${escAttr(m.inbox)}" aria-selected="${state.allSelected === m.id}">
+      <button class="msg-row${isUnread ? " unread" : ""}" data-all-id="${escAttr(m.id)}" data-all-addr="${escAttr(m.inbox)}" aria-selected="${isSel}">
         <span class="from-line">
           ${isUnread ? '<span class="unread-dot" aria-hidden="true"></span>' : ""}
           <span class="who">${esc(who)}</span>
@@ -1485,7 +1500,7 @@ function renderAllList(){
 async function openAllMessage(address, id){
   state.allSelected = id;
   state.allSelectedAddr = address;
-  state.read.add(id); store.read = state.read;
+  markMsgRead(address, id); store.read = state.read;
   renderAllList();
   renderList();
   renderTitle();
@@ -1591,7 +1606,7 @@ async function createUser(){
     const map = {
       email_taken: "Email sudah terdaftar.",
       invalid_email: "Format email tidak valid.",
-      password_too_short: "Kata sandi minimal " + (err.min || 8) + " karakter.",
+      password_too_short: "Kata sandi minimal " + (e.min || 8) + " karakter.",
       owner_required_for_role: "Hanya owner yang bisa membuat akun VIP atau admin.",
       owner_required_for_admin: "Hanya owner yang bisa membuat akun VIP atau admin."
     };
@@ -1787,7 +1802,7 @@ function renderTitle(){
     return;
   }
   const n = state.messages.length;
-  const unread = state.messages.filter((m) => !state.read.has(m.id)).length;
+  const unread = state.messages.filter((m) => !isMsgRead(state.address, m.id)).length;
   const left = state.expires - Date.now();
   const parts = [n + " pesan"];
   if (unread) parts.push(unread + " belum dibaca");
@@ -2577,6 +2592,7 @@ async function genMatrixPasswordQuick(id){
     const acc = j.account;
     const idx = (state.matrixList || []).findIndex((x) => x.id === id);
     if (idx >= 0 && acc) {
+      stampMatrixTotpExpiry([acc], Date.now());
       state.matrixList[idx] = acc;
       renderMatrix();
     }
@@ -2602,6 +2618,7 @@ async function cycleMatrixStatus(id){
     });
     if (j.account) {
       Object.assign(a, j.account);
+      stampMatrixTotpExpiry([a], Date.now());
       renderMatrix();
       toast("Status " + a.service + " → " + next.toUpperCase());
     }
@@ -2922,7 +2939,7 @@ async function openUserInbox(user){
         const next = b.dataset.pinned !== "1";
         if (!next && !confirm("Lepas simpanan permanen untuk " + addr + "? Alamat akan diberi masa aktif baru dan dapat kedaluwarsa otomatis setelahnya.")) return;
         try {
-          await api("/api/inbox/" + encodeURIComponent(addr), {
+          const j = await api("/api/inbox/" + encodeURIComponent(addr), {
             method: "PATCH",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ pinned: next })
@@ -2930,6 +2947,10 @@ async function openUserInbox(user){
           if (state.address === addr) {
             state.pinned = next;
             store.pinned = next;
+            if (j && j.expires_at) {
+              state.expires = j.expires_at;
+              store.expires = j.expires_at;
+            }
             tick(); renderTitle();
           }
           toast(next ? "Alamat disimpan permanen" : "Penyimpanan permanen dilepas");
@@ -4041,87 +4062,101 @@ function closeNav(){
   if (wasOpen && $("menuBtn")) $("menuBtn").focus();
 }
 
+function resetClientSession(opts = {}){
+  state.me = null; state.address = ""; state.expires = 0; state.pinned = false; state.note = null; state.persona = null; state.fixedPassword = null; state.personaPwVisible = true;
+  state.messages = []; state.selected = null; state.seen = null; state.seenReady = false; state.read = new Set();
+  try { localStorage.removeItem("menyurat.read"); } catch {}
+  if (state.sel) state.sel.clear();
+  syncBulkBar();
+  state.allMessages = []; state.allTotal = 0; state.allSelected = null; state.allSelectedAddr = ""; state.allSeen = null; state.allSeenReady = false;
+  state.allFilter = "all"; state.allAddrFilter = ""; state.filter = "all"; state.mxStatus = "all"; state.userFilter = "all";
+  [["tabAll","all"],["tabPrimary","primary"],["tabPromo","promo"],["tabSpam","spam"],["tabUnread","unread"]].forEach(([id, val]) => {
+    if ($(id)) $(id).setAttribute("aria-selected", String(val === "all"));
+  });
+  [["allTabAll","all"],["allTabPrimary","primary"],["allTabPromo","promo"],["allTabSpam","spam"],["allTabUnread","unread"]].forEach(([id, val]) => {
+    if ($(id)) $(id).setAttribute("aria-selected", String(val === "all"));
+  });
+  [["uAll","all"],["uPending","pending"],["uApproved","approved"]].forEach(([id, val]) => {
+    if ($(id)) $(id).setAttribute("aria-selected", String(val === "all"));
+  });
+  state.addrPinOnly = false; state.addrPage = 1;
+  state.matrixList = []; state.addressList = []; state.mxSeenOtps = null; state.mxSeenReady = false;
+  state.keys = []; state.resetRequests = []; state.pending = 0; state.pendingTicket = null;
+  state.query = ""; state.allQuery = ""; state.addrQuery = ""; state.mxQuery = "";
+  state.lastReset = null; state.users = []; state.audit = []; state.adminDomains = [];
+  state.totp = null; state.stats = null; state.announcements = [];
+  if ($("navMatrix")) $("navMatrix").textContent = "0";
+  if ($("navAllCount")) $("navAllCount").textContent = "0";
+  if ($("navAddr")) $("navAddr").textContent = "0";
+  if ($("navCount")) $("navCount").textContent = "0";
+  if ($("navPending")) $("navPending").textContent = "0";
+  if ($("addrPinCount")) $("addrPinCount").textContent = "0";
+  if ($("addrPinFilter")) { $("addrPinFilter").classList.remove("active"); $("addrPinFilter").setAttribute("aria-pressed", "false"); }
+  if ($("addrSwitchList")) $("addrSwitchList").innerHTML = "";
+  if ($("addrSwitchWrap")) { $("addrSwitchWrap").hidden = true; $("addrSwitchWrap").removeAttribute("open"); }
+  if ($("allAddrFilter")) $("allAddrFilter").innerHTML = '<option value="">Semua alamat terdaftar</option>';
+  if ($("addrPager")) { $("addrPager").innerHTML = ""; $("addrPager").hidden = true; }
+  if ($("uiRows")) $("uiRows").innerHTML = "";
+  if ($("logRows")) $("logRows").innerHTML = "";
+  if ($("whList")) $("whList").innerHTML = "";
+  if ($("matrixRows")) $("matrixRows").innerHTML = "";
+  if ($("keyList")) $("keyList").innerHTML = "";
+  if ($("passkeyList")) $("passkeyList").innerHTML = "";
+  if ($("sessionsList")) $("sessionsList").innerHTML = "";
+  if ($("personaGrid")) $("personaGrid").innerHTML = "";
+  if ($("addressRows")) $("addressRows").innerHTML = "";
+  if ($("msgList")) $("msgList").innerHTML = "";
+  if ($("allMsgList")) $("allMsgList").innerHTML = "";
+  if ($("banner")) { $("banner").innerHTML = ""; $("banner").hidden = true; }
+  if ($("totpQrImg")) $("totpQrImg").removeAttribute("src");
+  for (const id of ["mxePass", "mxeTotp", "mxeApiKey", "mxeRecovery", "tgBotToken", "tgChatId", "cmpTo", "cmpSubject", "cmpBody", "addrSearch", "mxSearch", "searchInput", "mobileSearchInput", "allMobileSearchInput", "pwCurrent", "pwNext", "cuPass", "cuEmail", "cuName", "localInput"]) {
+    if ($(id)) $(id).value = "";
+  }
+  if ($("tgBotToken")) $("tgBotToken").placeholder = "Bot Token (mis. 123456789:AA...)";
+  if ($("tgEnabled")) $("tgEnabled").checked = true;
+  if ($("tgOtpOnly")) $("tgOtpOnly").checked = false;
+  if ($("tgSkipSpam")) $("tgSkipSpam").checked = true;
+  if ($("tgMsg")) { $("tgMsg").textContent = ""; $("tgMsg").hidden = true; }
+  if ($("cmpFrom")) $("cmpFrom").innerHTML = "";
+  if ($("cmpMsg")) { $("cmpMsg").textContent = ""; $("cmpMsg").hidden = true; }
+  if ($("cmpSentList")) $("cmpSentList").innerHTML = "";
+  if ($("cmpSentCount")) $("cmpSentCount").textContent = "0";
+  document.querySelectorAll("dialog[open]").forEach((d) => { try { d.close(); } catch {} });
+  closeAcct();
+  if ($("keyMsg")) { $("keyMsg").textContent = ""; $("keyMsg").hidden = true; }
+  if ($("totpCodesList")) $("totpCodesList").innerHTML = "";
+  if ($("totpSecret")) $("totpSecret").textContent = "";
+  if ($("totpCodes")) $("totpCodes").hidden = true;
+  if ($("totpSetup")) $("totpSetup").hidden = true;
+  if ($("resetQueue")) $("resetQueue").innerHTML = "";
+  if ($("statGrid")) $("statGrid").innerHTML = "";
+  if ($("statsBars")) $("statsBars").innerHTML = "";
+  if ($("statsDomains")) $("statsDomains").innerHTML = "";
+  if ($("statsSummary")) $("statsSummary").textContent = "";
+  const ct = document.getElementById("chartTip"); if (ct) ct.hidden = true;
+  if ($("annList")) $("annList").innerHTML = "";
+  if ($("userTable")) $("userTable").innerHTML = "";
+  if ($("auditRows")) $("auditRows").innerHTML = "";
+  if ($("readCol")) $("readCol").innerHTML = "";
+  if ($("allReadCol")) $("allReadCol").innerHTML = "";
+  store.address = ""; store.expires = 0; store.pinned = false; store.domain = "";
+  clearTimeout(sseReconnectTimer);
+  if (evtSource) { try { evtSource.close(); } catch {} evtSource = null; }
+  setSseLive(false);
+  disconnectAllSSE();
+  if ($("appShell")) $("appShell").hidden = true;
+  $("authScreen").hidden = false;
+  authTab("login");
+  if (opts && opts.expired) toast("Sesi berakhir, silakan masuk kembali.", true);
+}
+
 function bindAppShellEvents(){
   if (bindAppShellEvents._bound) return;
   bindAppShellEvents._bound = true;
 
   on("acctLogout", "click", async () => {
     try { await api("/api/auth/logout", { method: "POST" }); } catch {}
-    state.me = null; state.address = ""; state.expires = 0; state.pinned = false; state.note = null; state.persona = null; state.fixedPassword = null; state.personaPwVisible = true;
-    state.messages = []; state.selected = null; state.seen = null; state.seenReady = false; state.read = new Set();
-    try { localStorage.removeItem("menyurat.read"); } catch {}
-    if (state.sel) state.sel.clear();
-    syncBulkBar();
-    state.allMessages = []; state.allTotal = 0; state.allSelected = null; state.allSelectedAddr = ""; state.allSeen = null; state.allSeenReady = false;
-    state.allFilter = "all"; state.allAddrFilter = ""; state.filter = "all"; state.mxStatus = "all"; state.userFilter = "all";
-    state.addrPinOnly = false; state.addrPage = 1;
-    state.matrixList = []; state.addressList = []; state.mxSeenOtps = null; state.mxSeenReady = false;
-    state.keys = []; state.resetRequests = []; state.pending = 0; state.pendingTicket = null;
-    state.query = ""; state.allQuery = ""; state.addrQuery = ""; state.mxQuery = "";
-    state.lastReset = null; state.users = []; state.audit = []; state.adminDomains = [];
-    state.totp = null; state.stats = null; state.announcements = [];
-    if ($("navMatrix")) $("navMatrix").textContent = "0";
-    if ($("navAllCount")) $("navAllCount").textContent = "0";
-    if ($("navAddr")) $("navAddr").textContent = "0";
-    if ($("navCount")) $("navCount").textContent = "0";
-    if ($("navPending")) $("navPending").textContent = "0";
-    if ($("addrPinCount")) $("addrPinCount").textContent = "0";
-    if ($("addrPinFilter")) { $("addrPinFilter").classList.remove("active"); $("addrPinFilter").setAttribute("aria-pressed", "false"); }
-    if ($("addrSwitchList")) $("addrSwitchList").innerHTML = "";
-    if ($("addrSwitchWrap")) { $("addrSwitchWrap").hidden = true; $("addrSwitchWrap").removeAttribute("open"); }
-    if ($("allAddrFilter")) $("allAddrFilter").innerHTML = '<option value="">Semua alamat terdaftar</option>';
-    if ($("addrPager")) { $("addrPager").innerHTML = ""; $("addrPager").hidden = true; }
-    if ($("uiRows")) $("uiRows").innerHTML = "";
-    if ($("logRows")) $("logRows").innerHTML = "";
-    if ($("whList")) $("whList").innerHTML = "";
-    if ($("matrixRows")) $("matrixRows").innerHTML = "";
-    if ($("keyList")) $("keyList").innerHTML = "";
-    if ($("passkeyList")) $("passkeyList").innerHTML = "";
-    if ($("sessionsList")) $("sessionsList").innerHTML = "";
-    if ($("personaGrid")) $("personaGrid").innerHTML = "";
-    if ($("addressRows")) $("addressRows").innerHTML = "";
-    if ($("msgList")) $("msgList").innerHTML = "";
-    if ($("allMsgList")) $("allMsgList").innerHTML = "";
-    if ($("banner")) { $("banner").innerHTML = ""; $("banner").hidden = true; }
-    if ($("totpQrImg")) $("totpQrImg").removeAttribute("src");
-    for (const id of ["mxePass", "mxeTotp", "mxeApiKey", "mxeRecovery", "tgBotToken", "tgChatId", "cmpTo", "cmpSubject", "cmpBody", "addrSearch", "mxSearch", "searchInput", "mobileSearchInput", "allMobileSearchInput", "pwCurrent", "pwNext", "cuPass", "cuEmail", "cuName", "localInput"]) {
-      if ($(id)) $(id).value = "";
-    }
-    if ($("tgBotToken")) $("tgBotToken").placeholder = "Bot Token (mis. 123456789:AA...)";
-    if ($("tgEnabled")) $("tgEnabled").checked = true;
-    if ($("tgOtpOnly")) $("tgOtpOnly").checked = false;
-    if ($("tgSkipSpam")) $("tgSkipSpam").checked = true;
-    if ($("tgMsg")) { $("tgMsg").textContent = ""; $("tgMsg").hidden = true; }
-    if ($("cmpFrom")) $("cmpFrom").innerHTML = "";
-    if ($("cmpMsg")) { $("cmpMsg").textContent = ""; $("cmpMsg").hidden = true; }
-    if ($("cmpSentList")) $("cmpSentList").innerHTML = "";
-    if ($("cmpSentCount")) $("cmpSentCount").textContent = "0";
-    document.querySelectorAll("dialog[open]").forEach((d) => { try { d.close(); } catch {} });
-    closeAcct();
-    if ($("keyMsg")) { $("keyMsg").textContent = ""; $("keyMsg").hidden = true; }
-    if ($("totpCodesList")) $("totpCodesList").innerHTML = "";
-    if ($("totpSecret")) $("totpSecret").textContent = "";
-    if ($("totpCodes")) $("totpCodes").hidden = true;
-    if ($("totpSetup")) $("totpSetup").hidden = true;
-    if ($("resetQueue")) $("resetQueue").innerHTML = "";
-    if ($("statGrid")) $("statGrid").innerHTML = "";
-    if ($("statsBars")) $("statsBars").innerHTML = "";
-    if ($("statsDomains")) $("statsDomains").innerHTML = "";
-    if ($("statsSummary")) $("statsSummary").textContent = "";
-    const ct = document.getElementById("chartTip"); if (ct) ct.hidden = true;
-    if ($("annList")) $("annList").innerHTML = "";
-    if ($("userTable")) $("userTable").innerHTML = "";
-    if ($("auditRows")) $("auditRows").innerHTML = "";
-    if ($("readCol")) $("readCol").innerHTML = "";
-    if ($("allReadCol")) $("allReadCol").innerHTML = "";
-    store.address = ""; store.expires = 0; store.pinned = false; store.domain = "";
-    clearTimeout(sseReconnectTimer);
-    if (evtSource) { try { evtSource.close(); } catch {} evtSource = null; }
-    setSseLive(false);
-    disconnectAllSSE();
-    if ($("appShell")) $("appShell").hidden = true;
-    $("authScreen").hidden = false;
-    authTab("login");
+    resetClientSession();
   });
 
   on("dlgLocal", "input", dlgPreviewText);
@@ -4381,7 +4416,7 @@ function bindAppShellEvents(){
   on("allTabUnread", "click", () => setAllFilter("unread"));
   on("allMarkAllReadBtn", "click", () => {
     if (!state.allMessages.length) return;
-    for (const m of state.allMessages) state.read.add(m.id);
+    for (const m of state.allMessages) markMsgRead(m.inbox, m.id);
     store.read = state.read;
     renderAllList(); renderList(); renderTitle();
     api("/api/my/messages/read-all", { method: "POST" }).catch(() => {});
@@ -4412,7 +4447,7 @@ function bindAppShellEvents(){
   on("passkeyAddBtn", "click", registerPasskey);
   on("markAllReadBtn", "click", () => {
     if (!state.messages.length) return;
-    for (const m of state.messages) state.read.add(m.id);
+    for (const m of state.messages) markMsgRead(state.address, m.id);
     store.read = state.read;
     renderList(); renderAllList(); renderTitle();
     if (state.address) api("/api/inbox/" + encodeURIComponent(state.address) + "/read-all", { method: "POST" }).catch(() => {});
@@ -4424,7 +4459,7 @@ function bindAppShellEvents(){
     try {
       const clearedAddr = state.address.toLowerCase();
       await api("/api/inbox/" + encodeURIComponent(state.address) + "/messages", { method: "DELETE" });
-      for (const m of state.messages) state.read.delete(m.id);
+      for (const m of state.messages) unmarkMsgRead(clearedAddr, m.id);
       store.read = state.read;
       state.messages = [];
       state.selected = null;
@@ -5246,8 +5281,8 @@ async function sendOutboundEmail(e){
   setInterval(tick, 1000);
   setInterval(() => { if (state.me && state.address && state.view !== "all" && !evtSource && !document.hidden) loadInbox(); }, 15000);
   setInterval(() => { if (state.me && state.view === "all" && !allEvtSource && !document.hidden) loadAllInbox({ silent: true }); }, 10000);
-  setInterval(() => { if (state.me && state.view === "matrix" && !document.hidden) loadMatrix({ silent: true }); }, 8000);
-  setInterval(() => { if (state.me && isStaff() && state.view === "users" && !document.hidden) loadUsers(); }, 20000);
+  setInterval(() => { if (state.me && state.view === "matrix" && !document.hidden && !document.querySelector("#matrixRows details.rowmenu[open]")) loadMatrix({ silent: true }); }, 8000);
+  setInterval(() => { if (state.me && isStaff() && state.view === "users" && !document.hidden && !document.querySelector("#userTable details.rowmenu[open]")) loadUsers(); }, 20000);
   const rm = location.hash.match(/#\/reset\?token=(.+)$/);
   if (rm){
     $("resetToken").value = decodeURIComponent(rm[1]);

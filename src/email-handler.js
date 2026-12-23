@@ -6,12 +6,13 @@ import { pushTelegramForEmail } from "./routes/outbound.js";
 import { autoRegisterMatrixFromEmail, extractOtpServer } from "./routes/inbox.js";
 import {
   now, num, hitRate, ttlSeconds, maxMailBytes, rawKeepBytes, clipBody,
-  getDomain, inboxRow, inboxRowOrRestoreFromMatrix, store, filePut, fileDel, streamToBytes
+  getDomain, inboxRow, inboxRowOrRestoreFromMatrix, store, filePut, deleteFilesBatched, streamToBytes
 } from "./utils.js";
 
 export const maxInboundPerHour = (env) => num(env, "MAX_INBOUND_PER_HOUR", 200);
 export const maxInboundPerSenderDomain = (env) => num(env, "MAX_INBOUND_PER_SENDER_DOMAIN", 25);
 export const maxInboundOtpPerHour = (env) => num(env, "MAX_INBOUND_OTP_PER_HOUR", 100);
+export const maxInboundOtpPerSenderDomain = (env) => num(env, "MAX_INBOUND_OTP_PER_SENDER_DOMAIN", 25);
 
 export function classifyEmail(parsed, hasOtp = false) {
   const hdr = (parsed && parsed.headers) || {};
@@ -78,23 +79,42 @@ export async function ingest(env, to, bytes, preloadedBox = null, options = {}) 
   const { category, spam_score } = classifyEmail(parsed, Boolean(detectedOtp));
 
   if (!options?.injected && !options?.skipRateLimit) {
+    const senderAddr = String(parsed.from?.address || options?.envelopeFrom || "").trim().toLowerCase();
+    const senderDomain = senderAddr.includes("@") ? (senderAddr.split("@")[1] || "unknown") : "unknown";
     if (detectedOtp && category !== "spam") {
+      const otpDomRl = await hitRate(env, `inb-otp-dom|${to}|${senderDomain}`, maxInboundOtpPerSenderDomain(env), 3600_000);
+      if (!otpDomRl.ok) {
+        if (typeof options?.onRateLimited === "function") options.onRateLimited("otp_sender_domain_rate_limited");
+        return null;
+      }
       const otpRl = await hitRate(env, `inb-otp|${to}`, maxInboundOtpPerHour(env), 3600_000);
       if (!otpRl.ok) {
-        const oldestSpam = await env.DB.prepare(
-          `SELECT id, raw_key FROM messages WHERE inbox = ?1 AND category = 'spam' ORDER BY received_at ASC LIMIT 1`
+        if (box.pinned) {
+          if (typeof options?.onRateLimited === "function") options.onRateLimited("otp_inbox_rate_limited");
+          return null;
+        }
+        const evict = await env.DB.prepare(
+          `SELECT id, raw_key FROM messages
+            WHERE inbox = ?1
+            ORDER BY CASE WHEN category = 'spam' THEN 0 ELSE 1 END, received_at ASC
+            LIMIT 1`
         ).bind(to).first();
-        if (oldestSpam) {
-          if (store(env) && oldestSpam.raw_key) await fileDel(env, oldestSpam.raw_key).catch(() => {});
-          await env.DB.prepare(`DELETE FROM attachments WHERE message_id = ?1 AND inbox = ?2`).bind(oldestSpam.id, to).run().catch(() => {});
-          await env.DB.prepare(`DELETE FROM messages WHERE id = ?1 AND inbox = ?2`).bind(oldestSpam.id, to).run();
+        if (evict) {
+          if (store(env)) {
+            const { results: evAtts } = await env.DB.prepare(
+              `SELECT r2_key FROM attachments WHERE message_id = ?1 AND inbox = ?2`
+            ).bind(evict.id, to).all().catch(() => ({ results: [] }));
+            const evKeys = [evict.raw_key, ...(evAtts || []).map((a) => a.r2_key)].filter(Boolean);
+            if (evKeys.length) await deleteFilesBatched(env, evKeys).catch(() => {});
+          }
+          await env.DB.prepare(`DELETE FROM attachments WHERE message_id = ?1 AND inbox = ?2`).bind(evict.id, to).run().catch(() => {});
+          await env.DB.prepare(`DELETE FROM messages WHERE id = ?1 AND inbox = ?2`).bind(evict.id, to).run();
         } else {
+          if (typeof options?.onRateLimited === "function") options.onRateLimited("otp_inbox_rate_limited");
           return null;
         }
       }
     } else {
-      const senderAddr = String(parsed.from?.address || options?.envelopeFrom || "").trim().toLowerCase();
-      const senderDomain = senderAddr.includes("@") ? (senderAddr.split("@")[1] || "unknown") : "unknown";
       const domRl = await hitRate(env, `inb-dom|${to}|${senderDomain}`, maxInboundPerSenderDomain(env), 3600_000);
       if (!domRl.ok) {
         if (typeof options?.onRateLimited === "function") options.onRateLimited("sender_domain_rate_limited");
@@ -165,6 +185,10 @@ export async function ingest(env, to, bytes, preloadedBox = null, options = {}) 
       ).bind(a.attId, msgId, to, a.filename, a.mime, a.size, a.key, t, exp).run();
     }
   } catch (attDbErr) {
+    const orphanKvKeys = [rawKey, ...uploadedAtts.map((a) => a.key)].filter(Boolean);
+    if (store(env) && orphanKvKeys.length) {
+      await deleteFilesBatched(env, orphanKvKeys).catch(() => {});
+    }
     await env.DB.prepare(`DELETE FROM attachments WHERE message_id = ?1 AND inbox = ?2`).bind(msgId, to).run().catch(() => {});
     await env.DB.prepare(`DELETE FROM messages WHERE inbox = ?1 AND id = ?2`).bind(to, msgId).run().catch(() => {});
     throw attDbErr;

@@ -2961,3 +2961,191 @@ describe("19. Edge-Case Follow-up Fixes (B..E)", () => {
     expect(res.status).toBe(401);
   });
 });
+
+describe("20. Second-Pass Reliability & UI Fixes (#2..#14)", () => {
+  it("#2 & #3: OTP per-sender-domain cap triggers onRateLimited, and pinned inbox skips eviction while non-pinned evicts spam + attachment KV keys", async () => {
+    const { handleEmail } = await import("../src/email-handler.js");
+    const rlStore = new Map();
+    const deletedKv = [];
+    const deletedMsgs = [];
+    let isPinned = 1;
+    const env = {
+      MAX_INBOUND_OTP_PER_SENDER_DOMAIN: "2",
+      MAX_INBOUND_OTP_PER_HOUR: "2",
+      FILE_KV: {
+        async put() {},
+        async delete(k) { deletedKv.push(k); },
+      },
+      DB: {
+        prepare(sql) {
+          return {
+            _args: [],
+            bind(...args) { this._args = args; return this; },
+            async first() {
+              if (sql.includes("FROM domains WHERE domain")) return { domain: "menyurat.me", is_active: 1 };
+              if (sql.includes("FROM inboxes WHERE address")) {
+                return { address: "a@menyurat.me", domain: "menyurat.me", user_id: "u1", created_at: 1, expires_at: Date.now() + 3600_000, pinned: isPinned };
+              }
+              if (sql.includes("INSERT INTO rate_limits") && sql.includes("RETURNING")) {
+                const [k, t, w] = this._args;
+                const prev = rlStore.get(k);
+                const next = (!prev || (t - prev.window_start > w)) ? { count: 1, window_start: t } : { count: prev.count + 1, window_start: prev.window_start };
+                rlStore.set(k, next);
+                return next;
+              }
+              if (sql.includes("ORDER BY CASE WHEN category = 'spam'")) {
+                return { id: "old-spam-1", raw_key: "raw/a@menyurat.me/old-spam-1.eml" };
+              }
+              return null;
+            },
+            async all() {
+              if (sql.includes("SELECT r2_key FROM attachments")) {
+                return { results: [{ r2_key: "att/a@menyurat.me/old-spam-1/att1" }] };
+              }
+              return { results: [] };
+            },
+            async run() {
+              if (sql.includes("DELETE FROM messages WHERE id = ?1")) deletedMsgs.push(this._args[0]);
+              return { success: true, meta: { changes: 1 } };
+            },
+          };
+        },
+        async batch() {},
+      },
+    };
+    const mkOtp = (id, dom) => {
+      const b = new TextEncoder().encode(`Message-ID: <${id}@${dom}>\r\nFrom: s@${dom}\r\nSubject: OTP 123456\r\n\r\nYour verification code is 123456`);
+      let rej = null;
+      return {
+        to: "a@menyurat.me",
+        from: `s@${dom}`,
+        raw: new ReadableStream({ start(c) { c.enqueue(b); c.close(); } }),
+        setReject(r) { rej = r; },
+        getRejected: () => rej,
+      };
+    };
+
+    // 2 OTPs from evil.test succeed; 3rd from evil.test hits per-sender-domain OTP cap and calls setReject()
+    await handleEmail(mkOtp("1", "evil.test"), env, null);
+    await handleEmail(mkOtp("2", "evil.test"), env, null);
+    const m3 = mkOtp("3", "evil.test");
+    await handleEmail(m3, env, null);
+    expect(m3.getRejected()).toContain("otp_sender_domain_rate_limited");
+
+    // On pinned inbox with full OTP quota (2/2), new domain triggers setReject() and does NOT delete spam
+    const mPinned = mkOtp("4", "good.test");
+    await handleEmail(mPinned, env, null);
+    expect(mPinned.getRejected()).toContain("otp_inbox_rate_limited");
+    expect(deletedMsgs.length).toBe(0);
+
+    // On non-pinned inbox with full OTP quota, evicts oldest spam + its raw/attachment KV keys and accepts OTP
+    isPinned = 0;
+    const mUnpinned = mkOtp("5", "good2.test");
+    await handleEmail(mUnpinned, env, null);
+    expect(mUnpinned.getRejected()).toBeNull();
+    expect(deletedMsgs).toContain("old-spam-1");
+    expect(deletedKv).toContain("raw/a@menyurat.me/old-spam-1.eml");
+    expect(deletedKv).toContain("att/a@menyurat.me/old-spam-1/att1");
+  });
+
+  it("#14: cleans up uploaded raw & attachment KV files when attachment DB insert throws", async () => {
+    const { ingest } = await import("../src/email-handler.js");
+    const kv = new Map();
+    const env = {
+      FILE_KV: {
+        async put(k, v) { kv.set(k, v); },
+        async delete(k) { kv.delete(k); },
+      },
+      DB: {
+        prepare(sql) {
+          return {
+            _args: [],
+            bind(...args) { this._args = args; return this; },
+            async first() {
+              if (sql.includes("FROM inboxes WHERE address")) {
+                return { address: "c@menyurat.me", domain: "menyurat.me", user_id: null, created_at: 1, expires_at: Date.now() + 3600_000, pinned: 1 };
+              }
+              return null;
+            },
+            async run() {
+              if (sql.includes("INSERT INTO attachments")) throw new Error("ATT_DB_BOOM");
+              return { success: true, meta: { changes: 1 } };
+            },
+            async all() { return { results: [] }; },
+          };
+        },
+        async batch() {},
+      },
+    };
+    const emlWithAtt = new TextEncoder().encode(
+      "Message-ID: <kv-clean@ex.com>\r\nFrom: a@ex.com\r\nSubject: Doc\r\nContent-Type: multipart/mixed; boundary=b1\r\n\r\n--b1\r\nContent-Type: text/plain\r\n\r\nHi\r\n--b1\r\nContent-Type: text/plain; name=\"a.txt\"\r\nContent-Disposition: attachment; filename=\"a.txt\"\r\n\r\nhello\r\n--b1--\r\n"
+    );
+    await expect(ingest(env, "c@menyurat.me", emlWithAtt, null, { skipRateLimit: true })).rejects.toThrow("ATT_DB_BOOM");
+    expect(kv.size).toBe(0);
+  });
+
+  it("#13: parseTotpSecretInput strictly rejects invalid Base32 typos and short strings", async () => {
+    const { parseTotpSecretInput } = await import("../src/routes/inbox.js");
+    expect(parseTotpSecretInput("JBSWY3DPEHPK3PXP")).toBe("JBSWY3DPEHPK3PXP");
+    expect(parseTotpSecretInput("otpauth://totp/x?secret=JBSW%20Y3DP-EHPK%203PXP==")).toBe("JBSWY3DPEHPK3PXP");
+    expect(parseTotpSecretInput("JBSWY3DPEHPK3PXP089")).toBeNull();
+    expect(parseTotpSecretInput("ABCD")).toBeNull();
+  });
+
+  it("#11: GET /api/message/:addr/:id returns rfc_message_id and app.js passes in_reply_to on Reply", async () => {
+    const { handleInboxRoutes } = await import("../src/routes/inbox.js");
+    const rawEml = new TextEncoder().encode("Message-ID: <orig-123@example.com>\r\nFrom: a@example.com\r\nSubject: Hi\r\n\r\nHello");
+    const env = {
+      FILE_KV: {
+        async get() { return rawEml.buffer; },
+      },
+      DB: {
+        prepare(sql) {
+          return {
+            _args: [],
+            bind(...args) { this._args = args; return this; },
+            async first() {
+              if (sql.includes("FROM inboxes WHERE address")) {
+                return { address: "a@menyurat.me", domain: "menyurat.me", user_id: "u1", created_at: 1, expires_at: Date.now() + 60_000, pinned: 1 };
+              }
+              if (sql.includes("SELECT m.* FROM messages")) {
+                return { id: "m1", inbox: "a@menyurat.me", from_addr: "a@example.com", subject: "Hi", raw_key: "raw/a@menyurat.me/m1.eml", read_at: 100 };
+              }
+              return null;
+            },
+            async all() { return { results: [] }; },
+            async run() { return { success: true }; },
+          };
+        },
+      },
+    };
+    const res = await handleInboxRoutes(
+      new Request("https://menyurat.me/api/message/a%40menyurat.me/m1"),
+      env,
+      new URL("https://menyurat.me/api/message/a%40menyurat.me/m1"),
+      { id: "u1", email: "u1@menyurat.me", role: "member", authType: "session" },
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.rfc_message_id).toBe("<orig-123@example.com>");
+
+    const appSrc = fs.readFileSync(path.resolve("public/app.js"), "utf8");
+    expect(appSrc).toContain("in_reply_to: m.rfc_message_id || \"\"");
+  });
+
+  it("#4..#10 & #12: verifies app.js session expiry redirect, e.min forwarding, address-scoped read/delete, menu refresh guards, unpin state.expires, tab reset, and TOTP stamp", () => {
+    const appSrc = fs.readFileSync(path.resolve("public/app.js"), "utf8");
+    const createUserSrc = appSrc.slice(appSrc.indexOf("async function createUser"), appSrc.indexOf("function renderUsers"));
+    expect(createUserSrc).not.toContain("err.min");
+    expect(createUserSrc).toContain("e.min");
+    expect(appSrc).toContain("e.min = j.min || 0;");
+    expect(appSrc).toContain("resetClientSession({ expired: true });");
+    expect(appSrc).toContain("msgReadKey(addr, id)");
+    expect(appSrc).toContain("(x.inbox || \"\").toLowerCase() === targetLower && x.id === id");
+    expect(appSrc).toContain("#matrixRows details.rowmenu[open]");
+    expect(appSrc).toContain("#userTable details.rowmenu[open]");
+    expect(appSrc).toContain("state.expires = j.expires_at;");
+    expect(appSrc).toContain("stampMatrixTotpExpiry([acc], Date.now());");
+    expect(appSrc).toContain("stampMatrixTotpExpiry([a], Date.now());");
+  });
+});
