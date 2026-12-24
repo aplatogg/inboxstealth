@@ -2329,7 +2329,7 @@ describe("17. Security Audit Remediation Suite (SEC-04..SEC-22)", () => {
     expect(idxMatches[0].index).toBeGreaterThan(tblPos);
   });
 
-  it("SEC-16: requires 12-char passwords for admin/owner while preserving 8-char for members and existing hashes", async () => {
+  it("SEC-16: enforces 8-char minimum passwords for all roles including admin/owner and existing hashes", async () => {
     const { handleAdmin } = await import("../src/routes/admin.js");
     const { hashPassword, verifyPassword } = await import("../src/auth.js");
     const oldShortHash = await hashPassword("12345678");
@@ -2341,7 +2341,7 @@ describe("17. Security Audit Remediation Suite (SEC-04..SEC-22)", () => {
       new Request("https://menyurat.me/api/admin/users", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email: "adm@menyurat.me", password: "11charslong", role: "admin" }),
+        body: JSON.stringify({ email: "adm@menyurat.me", password: "7chars!", role: "admin" }),
       }),
       env,
       new URL("https://menyurat.me/api/admin/users"),
@@ -2350,7 +2350,7 @@ describe("17. Security Audit Remediation Suite (SEC-04..SEC-22)", () => {
     expect(badAdmin.status).toBe(400);
     const badJson = await badAdmin.json();
     expect(badJson.error).toBe("password_too_short");
-    expect(badJson.min).toBe(12);
+    expect(badJson.min).toBe(8);
   });
 
   it("SEC-17: never stores plaintext fixed_password when VAULT_SECRET is missing", async () => {

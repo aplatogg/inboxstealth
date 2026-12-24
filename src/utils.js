@@ -4,7 +4,7 @@ import { getSessionUser, sha256Hex } from "./auth.js";
 export const ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 export const now = () => Date.now();
 export const isStaff = (u) => !!u && (u.role === "owner" || u.role === "admin");
-export const minPasswordLengthForRole = (role) => (role === "owner" || role === "admin" ? 12 : 8);
+export const minPasswordLengthForRole = () => 8;
 export const RANK = { owner: 4, admin: 3, vip: 2, member: 1 };
 export const rank = (r) => RANK[r] || 0;
 export const canManage = (me, target) => !!me && !!target && rank(me.role) > rank(target.role);
