@@ -10,8 +10,272 @@ const store = {
   get read(){ try { return new Set(JSON.parse(localStorage.getItem("menyurat.read") || "[]")) } catch { return new Set() } },
   set read(s){ localStorage.setItem("menyurat.read", JSON.stringify([...s].slice(-2000))) },
   get domain(){ return localStorage.getItem("menyurat.domain") || "" },
-  set domain(v){ v ? localStorage.setItem("menyurat.domain", v) : localStorage.removeItem("menyurat.domain") }
+  set domain(v){ v ? localStorage.setItem("menyurat.domain", v) : localStorage.removeItem("menyurat.domain") },
+  get lang(){ return localStorage.getItem("menyurat.lang") === "en" ? "en" : "id" },
+  set lang(v){ localStorage.setItem("menyurat.lang", v === "en" ? "en" : "id") }
 };
+
+const I18N = {
+  id: {
+    "brand.sub": "inbox sementara",
+    "auth.jump": "Masuk ↓",
+    "auth.hero_title": "Inbox sementara, di domain sendiri",
+    "auth.hero_sub": "Buat alamat, terima email verifikasi, lalu biarkan hilang. Tidak ada kotak masuk yang menumpuk dan tidak perlu layanan pihak ketiga.",
+    "auth.perk1_t": "Buat alamat dalam hitungan detik",
+    "auth.perk1_d": "Pilih domain, tentukan nama, langsung dipakai.",
+    "auth.perk2_t": "Hilang otomatis",
+    "auth.perk2_d": "Alamat kedaluwarsa sesuai peran (member 7 hari; VIP dan admin sampai 90 hari; owner sampai 365 hari), seluruh isinya ikut dihapus.",
+    "auth.perk3_t": "Domain milik sendiri",
+    "auth.perk3_d": "Bukan layanan pihak ketiga; data ada di akun Cloudflare kamu.",
+    "auth.step1_t": "Masuk atau daftar",
+    "auth.step1_d": "Akun baru menunggu persetujuan owner sebelum bisa dipakai.",
+    "auth.step2_t": "Buat alamat",
+    "auth.step2_d": "Pilih domain, tentukan nama sendiri atau biarkan acak.",
+    "auth.step3_t": "Terima, lalu biarkan hilang",
+    "auth.step3_d": "Email masuk tampil langsung; alamat dan isinya ikut terhapus otomatis sesuai masa aktif akun.",
+    "footer.privacy": "Kebijakan Privasi",
+    "footer.terms": "Ketentuan Layanan",
+    "footer.contact": "Kontak",
+    "auth.login": "Masuk",
+    "auth.register": "Daftar",
+    "auth.login_sub": "Pakai akun yang sudah disetujui owner.",
+    "auth.password": "Kata sandi",
+    "auth.passkey": "Masuk dengan Passkey",
+    "auth.forgot_link": "Lupa kata sandi?",
+    "auth.reg_sub": "Pendaftaran masuk antrean. Kamu bisa login setelah owner menyetujui.",
+    "auth.name": "Nama",
+    "auth.optional": "opsional",
+    "auth.min8": "Minimal 8 karakter.",
+    "auth.reg_submit": "Kirim pendaftaran",
+    "auth.otp_title": "Kode verifikasi",
+    "auth.otp_sub": "Masukkan kode 6 digit dari aplikasi authenticator, atau salah satu kode cadangan.",
+    "auth.code": "Kode",
+    "auth.verify": "Verifikasi",
+    "auth.cancel": "Batal",
+    "auth.forgot_title": "Lupa kata sandi",
+    "auth.forgot_sub": "Masukkan email akunmu. Owner akan mengirim tautan reset.",
+    "auth.forgot_submit": "Minta tautan reset",
+    "auth.back_login": "Kembali ke masuk",
+    "auth.reset_title": "Atur kata sandi baru",
+    "auth.reset_sub": "Tautan ini berlaku 30 menit dan hanya bisa dipakai sekali.",
+    "auth.new_password": "Kata sandi baru",
+    "auth.save_password": "Simpan kata sandi",
+    "nav.mail": "Surat",
+    "nav.addresses": "Alamat",
+    "nav.domains": "Domain",
+    "nav.overview": "Ringkasan",
+    "nav.log": "Log",
+    "nav.users": "Pengguna",
+    "nav.privacy": "Privasi",
+    "nav.terms": "Ketentuan",
+    "top.search": "Cari pengirim atau subjek",
+    "top.compose": "Tulis<span class=\"btn-lbl-extra\"> Email</span>",
+    "top.refresh": "Muat ulang",
+    "top.export": "Ekspor",
+    "top.copy_addr": "Salin alamat",
+    "top.new_addr": "Alamat baru",
+    "menu.dark": "Mode gelap",
+    "menu.lang": "Bahasa",
+    "menu.settings": "Pengaturan akun",
+    "menu.logout": "Keluar",
+    "addr.switch": "Ganti",
+    "addr.persona": "Identitas",
+    "addr.copy": "Salin",
+    "addr.extend": "Perpanjang masa aktif",
+    "addr.note": "Edit label / catatan",
+    "addr.open_matrix": "Buka di Account Matrix",
+    "addr.qr": "Tampilkan kode QR",
+    "addr.export": "Ekspor pesan",
+    "setup.title": "Buat alamat baru",
+    "setup.name": "Nama alamat",
+    "setup.name_ph": "tulis nama atau kosongkan untuk acak",
+    "setup.create": "Buat alamat",
+    "setup.prem_hint": "Domain bertanda premium khusus untuk pengguna VIP ke atas.",
+    "setup.name_hint": "Biarkan kosong kalau mau dibuatkan nama acak otomatis.",
+    "setup.region": "Region identitas &amp; alamat",
+    "tab.all": "Semua",
+    "tab.primary": "Utama",
+    "tab.promo": "Promosi",
+    "tab.unread": "Belum dibaca",
+    "acct.lang_title": "Bahasa tampilan",
+    "acct.lang_hint": "Perubahan bahasa langsung berlaku tanpa memuat ulang halaman.",
+    "acct.keys_title": "Kunci API",
+    "copied_check": "Tersalin ✓",
+    "copied_addr": "Alamat disalin",
+    "copied_otp": "Kode OTP disalin: ",
+    "msg_count": "{n} pesan",
+    "unread_count": "{n} belum dibaca",
+    "permanent_saved": "disimpan permanen",
+    "expires_in": "kedaluwarsa dalam {t}",
+    "addr_expired": "alamat kedaluwarsa",
+    "title_addresses": "Alamat",
+    "title_account": "Pengaturan akun",
+    "title_log": "Log aktivitas",
+    "title_overview": "Ringkasan",
+    "title_domains": "Domain",
+    "title_users": "Pengguna"
+  },
+  en: {
+    "brand.sub": "disposable inbox",
+    "auth.jump": "Sign in ↓",
+    "auth.hero_title": "Disposable inbox, on your own domain",
+    "auth.hero_sub": "Create an address, receive verification emails, then let it vanish. No clutter and no third-party mail service required.",
+    "auth.perk1_t": "Create an address in seconds",
+    "auth.perk1_d": "Pick a domain, choose a name, and use it immediately.",
+    "auth.perk2_t": "Auto-expires cleanly",
+    "auth.perk2_d": "Addresses expire by role (member 7 days; VIP/admin up to 90 days; owner up to 365 days) and all messages are wiped.",
+    "auth.perk3_t": "Your own domains",
+    "auth.perk3_d": "No third-party middleman; your data stays inside your Cloudflare account.",
+    "auth.step1_t": "Sign in or register",
+    "auth.step1_d": "New accounts wait for owner approval before activation.",
+    "auth.step2_t": "Create an address",
+    "auth.step2_d": "Pick any active domain, customize the local name or randomize.",
+    "auth.step3_t": "Receive, then let it disappear",
+    "auth.step3_d": "Incoming mail appears in real time; expired addresses and messages clean up automatically.",
+    "footer.privacy": "Privacy Policy",
+    "footer.terms": "Terms of Service",
+    "footer.contact": "Contact",
+    "auth.login": "Sign in",
+    "auth.register": "Register",
+    "auth.login_sub": "Use an owner-approved account.",
+    "auth.password": "Password",
+    "auth.passkey": "Sign in with Passkey",
+    "auth.forgot_link": "Forgot password?",
+    "auth.reg_sub": "Registrations enter an approval queue before you can sign in.",
+    "auth.name": "Name",
+    "auth.optional": "optional",
+    "auth.min8": "Minimum 8 characters.",
+    "auth.reg_submit": "Submit registration",
+    "auth.otp_title": "Verification code",
+    "auth.otp_sub": "Enter the 6-digit code from your authenticator app or a recovery code.",
+    "auth.code": "Code",
+    "auth.verify": "Verify",
+    "auth.cancel": "Cancel",
+    "auth.forgot_title": "Forgot password",
+    "auth.forgot_sub": "Enter your account email. The owner can send you a reset link.",
+    "auth.forgot_submit": "Request reset link",
+    "auth.back_login": "Back to sign in",
+    "auth.reset_title": "Set a new password",
+    "auth.reset_sub": "This link expires in 30 minutes and can only be used once.",
+    "auth.new_password": "New password",
+    "auth.save_password": "Save password",
+    "nav.mail": "Mail",
+    "nav.addresses": "Addresses",
+    "nav.domains": "Domains",
+    "nav.overview": "Overview",
+    "nav.log": "Logs",
+    "nav.users": "Users",
+    "nav.privacy": "Privacy",
+    "nav.terms": "Terms",
+    "top.search": "Search sender or subject",
+    "top.compose": "Compose<span class=\"btn-lbl-extra\"> Email</span>",
+    "top.refresh": "Refresh",
+    "top.export": "Export",
+    "top.copy_addr": "Copy address",
+    "top.new_addr": "New address",
+    "menu.dark": "Dark mode",
+    "menu.lang": "Language",
+    "menu.settings": "Account settings",
+    "menu.logout": "Sign out",
+    "addr.switch": "Switch",
+    "addr.persona": "Identity",
+    "addr.copy": "Copy",
+    "addr.extend": "Extend expiration",
+    "addr.note": "Edit label / note",
+    "addr.open_matrix": "Open in Account Matrix",
+    "addr.qr": "Show QR code",
+    "addr.export": "Export messages",
+    "setup.title": "Create new address",
+    "setup.name": "Address name",
+    "setup.name_ph": "enter a name or leave blank for random",
+    "setup.create": "Create address",
+    "setup.prem_hint": "Premium domains are reserved for VIP accounts and above.",
+    "setup.name_hint": "Leave blank to generate a random local name.",
+    "setup.region": "Identity &amp; address region",
+    "tab.all": "All",
+    "tab.primary": "Primary",
+    "tab.promo": "Promotions",
+    "tab.unread": "Unread",
+    "acct.lang_title": "Display language",
+    "acct.lang_hint": "Language changes apply immediately without reloading.",
+    "acct.keys_title": "API Keys",
+    "copied_check": "Copied ✓",
+    "copied_addr": "Address copied",
+    "copied_otp": "OTP copied: ",
+    "msg_count": "{n} messages",
+    "unread_count": "{n} unread",
+    "permanent_saved": "saved permanently",
+    "expires_in": "expires in {t}",
+    "addr_expired": "address expired",
+    "title_addresses": "Addresses",
+    "title_account": "Account settings",
+    "title_log": "Activity log",
+    "title_overview": "Overview",
+    "title_domains": "Domains",
+    "title_users": "Users"
+  }
+};
+
+function getLang(){
+  return store.lang;
+}
+
+function t(key, vars){
+  const lang = getLang();
+  let str = (I18N[lang] && I18N[lang][key]) || (I18N.id && I18N.id[key]) || key;
+  if (vars) {
+    for (const [k, v] of Object.entries(vars)) str = str.replaceAll("{" + k + "}", String(v));
+  }
+  return str;
+}
+
+function applyI18n(root = document){
+  const lang = getLang();
+  document.documentElement.lang = lang;
+  root.querySelectorAll("[data-i18n]").forEach((el) => {
+    const val = t(el.getAttribute("data-i18n"));
+    if (val.includes("<")) el.innerHTML = val;
+    else el.textContent = val;
+  });
+  root.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+    el.setAttribute("placeholder", t(el.getAttribute("data-i18n-placeholder")));
+  });
+  if ($("authLangBtn")) $("authLangBtn").textContent = lang === "en" ? "EN · ID" : "ID · EN";
+  if ($("acctLangBadge")) $("acctLangBadge").textContent = lang.toUpperCase();
+  if ($("langSelect")) $("langSelect").value = lang;
+}
+
+function setLang(next){
+  const lang = next === "en" ? "en" : "id";
+  store.lang = lang;
+  applyI18n(document);
+  if (state.me) {
+    renderTitle();
+    renderList();
+    renderAllList();
+    renderDomainControls();
+  }
+}
+
+function flashCopied(el){
+  if (!el) return;
+  if (el._copyTimer) clearTimeout(el._copyTimer);
+  if (el._origHtml === undefined) el._origHtml = el.innerHTML;
+  const labelSpan = el.querySelector("span:not(.live-dot)");
+  if (labelSpan && el._origSpanText === undefined) el._origSpanText = labelSpan.textContent;
+  el.classList.add("is-copied");
+  if (labelSpan) labelSpan.textContent = t("copied_check");
+  else el.textContent = t("copied_check");
+  el._copyTimer = setTimeout(() => {
+    el.classList.remove("is-copied");
+    if (labelSpan && el._origSpanText !== undefined) {
+      labelSpan.textContent = el._origSpanText;
+    } else if (el._origHtml !== undefined) {
+      el.innerHTML = el._origHtml;
+    }
+    el._copyTimer = null;
+  }, 1500);
+}
 
 const state = {
   me: null, domains: [], messages: [], selected: null,
@@ -177,7 +441,7 @@ function renderTs(which){
       sitekey: TS_SITEKEY,
       theme: document.documentElement.dataset.theme === "dark" ? "dark" : "light",
       size: "flexible",
-      language: "id",
+      language: getLang(),
       appearance: "always",
       "before-interactive-callback": () => { el.style.display = "block"; },
       "after-interactive-callback": () => { el.style.display = "block"; }
@@ -370,6 +634,7 @@ async function enterApp(){
     bindAppShellEvents();
     initRegionPickers();
     applyTheme(document.documentElement.dataset.theme === "dark" ? "dark" : "light");
+    applyI18n(document);
   }
   $("authScreen").hidden = true;
   $("appShell").hidden = false;
@@ -466,15 +731,29 @@ function renderDomainControls(){
   const preferred = store.domain || (state.address && state.address.split("@")[1]) || "";
   let picked = "";
   const memberOnly = !state.me || state.me.role === "member";
-  for (const d of state.domains){
+  const premiumList = state.domains.filter((d) => !!d.is_premium);
+  const standardList = state.domains.filter((d) => !d.is_premium);
+  const appendOpt = (parent, d) => {
     const locked = !!d.is_premium && memberOnly;
     const o = document.createElement("option");
     o.value = d.domain;
-    o.textContent = d.domain + (locked ? " - premium (VIP)" : "");
+    o.textContent = d.domain + (locked ? " - premium (VIP)" : (d.is_premium ? " ★" : ""));
     o.disabled = locked;
-    sel.appendChild(o);
+    parent.appendChild(o);
     if (!locked && d.domain === preferred) picked = d.domain;
     if (!picked && !locked && d.is_default) picked = d.domain;
+  };
+  if (premiumList.length > 0 && standardList.length > 0) {
+    const pg = document.createElement("optgroup");
+    pg.label = "★ Premium";
+    for (const d of premiumList) appendOpt(pg, d);
+    sel.appendChild(pg);
+    const sg = document.createElement("optgroup");
+    sg.label = "Standard";
+    for (const d of standardList) appendOpt(sg, d);
+    sel.appendChild(sg);
+  } else {
+    for (const d of state.domains) appendOpt(sel, d);
   }
   sel.value = picked || state.domains[0].domain;
   const mxSel = $("mxDomain");
@@ -1011,14 +1290,14 @@ function renderList(){
   const rows = visibleMessages();
   const list = $("msgList");
   if (!list) return;
-  $("listCount").textContent = rows.length + " pesan";
+  $("listCount").textContent = t("msg_count", { n: rows.length });
   const unread = state.messages.filter((m) => !isMsgRead(state.address, m.id)).length;
   const promoCnt = state.messages.filter((m) => m.category === "promo").length;
   const spamCnt = state.messages.filter((m) => m.category === "spam").length;
   $("navCount").textContent = String(state.messages.length);
-  if ($("tabPromo")) $("tabPromo").textContent = promoCnt ? "Promosi " + promoCnt : "Promosi";
+  if ($("tabPromo")) $("tabPromo").textContent = promoCnt ? t("tab.promo") + " " + promoCnt : t("tab.promo");
   if ($("tabSpam")) $("tabSpam").textContent = spamCnt ? "Spam " + spamCnt : "Spam";
-  $("tabUnread").textContent = unread ? "Belum dibaca " + unread : "Belum dibaca";
+  $("tabUnread").textContent = unread ? t("tab.unread") + " " + unread : t("tab.unread");
   if ($("markAllReadBtn")) $("markAllReadBtn").hidden = unread === 0;
   if ($("clearMsgsBtn")) $("clearMsgsBtn").hidden = state.messages.length === 0;
 
@@ -1055,9 +1334,10 @@ function renderList(){
       const code = chip.dataset.copyOtp;
       try {
         await navigator.clipboard.writeText(code);
-        toast("Kode OTP disalin: " + code);
+        flashCopied(chip);
+        toast(t("copied_otp") + code);
       } catch {
-        toast("Kode OTP: " + code);
+        toast("OTP: " + code);
       }
     };
     chip.addEventListener("click", copyCode);
@@ -1434,13 +1714,13 @@ function renderAllList(){
   const list = $("allMsgList");
   if (!list) return;
   const rows = visibleAllMessages();
-  if ($("allListCount")) $("allListCount").textContent = rows.length + " pesan";
+  if ($("allListCount")) $("allListCount").textContent = t("msg_count", { n: rows.length });
   const unread = all.filter((m) => !isMsgRead(m.inbox, m.id)).length;
   const promoCnt = all.filter((m) => m.category === "promo").length;
   const spamCnt = all.filter((m) => m.category === "spam").length;
-  if ($("allTabPromo")) $("allTabPromo").textContent = promoCnt ? "Promosi " + promoCnt : "Promosi";
+  if ($("allTabPromo")) $("allTabPromo").textContent = promoCnt ? t("tab.promo") + " " + promoCnt : t("tab.promo");
   if ($("allTabSpam")) $("allTabSpam").textContent = spamCnt ? "Spam " + spamCnt : "Spam";
-  if ($("allTabUnread")) $("allTabUnread").textContent = unread ? "Belum dibaca " + unread : "Belum dibaca";
+  if ($("allTabUnread")) $("allTabUnread").textContent = unread ? t("tab.unread") + " " + unread : t("tab.unread");
   if ($("allMarkAllReadBtn")) $("allMarkAllReadBtn").hidden = unread === 0;
 
   if (!rows.length){
@@ -1483,9 +1763,10 @@ function renderAllList(){
       const code = chip.dataset.copyOtp;
       try {
         await navigator.clipboard.writeText(code);
-        toast("Kode OTP disalin: " + code);
+        flashCopied(chip);
+        toast(t("copied_otp") + code);
       } catch {
-        toast("Kode OTP: " + code);
+        toast("OTP: " + code);
       }
     };
     chip.addEventListener("click", copyCode);
@@ -1773,40 +2054,40 @@ function renderTitle(){
     const shown = (state.allMessages || []).length;
     const total = Math.max(shown, state.allTotal || 0);
     const unread = (state.allMessages || []).filter((m) => !isMsgRead(m.inbox, m.id)).length;
-    const parts = [total + " pesan dari " + (state.addressList || []).length + " alamat aktif"];
-    if (total > shown) parts.push("menampilkan " + shown + " terbaru");
-    if (unread) parts.push(unread + " belum dibaca");
+    const parts = [t("msg_count", { n: total }) + " · " + (state.addressList || []).length];
+    if (total > shown) parts.push("top " + shown);
+    if (unread) parts.push(t("unread_count", { n: unread }));
     $("pageSub").textContent = parts.join(" · ");
     return;
   }
-  if (v === "addresses"){ $("pageTitle").textContent = "Alamat"; $("pageSub").textContent = (state.addressList || []).length + " alamat aktif"; return; }
-  if (v === "matrix"){ $("pageTitle").textContent = "Account Matrix"; $("pageSub").textContent = (state.matrixList || []).length + " akun terdaftar · Identity, Live 2FA TOTP & Email OTP"; return; }
-  if (v === "account"){ $("pageTitle").textContent = "Pengaturan akun"; $("pageSub").innerHTML = esc(state.me ? state.me.email : "") + ' ' + (state.me ? roleBadge(state.me.role) : ""); return; }
-  if (v === "audit"){ $("pageTitle").textContent = "Log aktivitas"; $("pageSub").textContent = (state.audit || []).length + " kejadian terakhir"; return; }
-  if (v === "dashboard"){ $("pageTitle").textContent = "Ringkasan"; $("pageSub").textContent = "Statistik 14 hari terakhir"; return; }
+  if (v === "addresses"){ $("pageTitle").textContent = t("title_addresses"); $("pageSub").textContent = (state.addressList || []).length + " " + t("title_addresses").toLowerCase(); return; }
+  if (v === "matrix"){ $("pageTitle").textContent = "Account Matrix"; $("pageSub").textContent = (state.matrixList || []).length + " · Identity, Live 2FA TOTP & Email OTP"; return; }
+  if (v === "account"){ $("pageTitle").textContent = t("title_account"); $("pageSub").innerHTML = esc(state.me ? state.me.email : "") + ' ' + (state.me ? roleBadge(state.me.role) : ""); return; }
+  if (v === "audit"){ $("pageTitle").textContent = t("title_log"); $("pageSub").textContent = (state.audit || []).length + ""; return; }
+  if (v === "dashboard"){ $("pageTitle").textContent = t("title_overview"); $("pageSub").textContent = "14d stats"; return; }
   if (v === "domains"){
-    $("pageTitle").textContent = "Domain";
-    $("pageSub").textContent = state.domains.length + " domain terdaftar";
+    $("pageTitle").textContent = t("title_domains");
+    $("pageSub").textContent = state.domains.length + " " + t("title_domains").toLowerCase();
     return;
   }
   if (v === "users"){
-    $("pageTitle").textContent = "Pengguna";
+    $("pageTitle").textContent = t("title_users");
     $("pageSub").textContent = state.pending
-      ? state.pending + " pendaftaran menunggu persetujuan"
-      : "Tidak ada pendaftaran menunggu";
+      ? state.pending + " pending"
+      : "";
     return;
   }
   $("pageTitle").textContent = "Inbox";
   if (!state.address){
-    $("pageSub").textContent = "Belum ada alamat aktif. Buat satu untuk mulai menerima email.";
+    $("pageSub").textContent = t("setup.title");
     return;
   }
   const n = state.messages.length;
   const unread = state.messages.filter((m) => !isMsgRead(state.address, m.id)).length;
   const left = state.expires - Date.now();
-  const parts = [n + " pesan"];
-  if (unread) parts.push(unread + " belum dibaca");
-  parts.push(state.pinned ? "disimpan permanen" : (left > 0 ? "kedaluwarsa dalam " + fmtLeft(left) : "alamat kedaluwarsa"));
+  const parts = [t("msg_count", { n })];
+  if (unread) parts.push(t("unread_count", { n: unread }));
+  parts.push(state.pinned ? t("permanent_saved") : (left > 0 ? t("expires_in", { t: fmtLeft(left) }) : t("addr_expired")));
   $("pageSub").textContent = parts.join(" · ");
 }
 
@@ -4038,7 +4319,12 @@ window.addEventListener("hashchange", route);
 
 async function copyAddress(){
   if (!state.address) return;
-  try { await navigator.clipboard.writeText(state.address); toast("Alamat disalin"); }
+  try {
+    await navigator.clipboard.writeText(state.address);
+    flashCopied($("copyBtn"));
+    flashCopied($("copyTop"));
+    toast(t("copied_addr"));
+  }
   catch { toast("Gagal menyalin, salin manual: " + state.address, true); }
 }
 
@@ -4251,6 +4537,17 @@ function bindAppShellEvents(){
     const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
     setTheme(next);
     toast(next === "dark" ? "Mode gelap aktif" : "Mode terang aktif");
+  });
+  on("acctLang", "click", () => {
+    const next = getLang() === "en" ? "id" : "en";
+    setLang(next);
+    closeAcct();
+    toast(next === "en" ? "Language: English" : "Bahasa: Indonesia");
+  });
+  on("langSelect", "change", (e) => {
+    const next = e.target.value === "en" ? "en" : "id";
+    setLang(next);
+    toast(next === "en" ? "Language: English" : "Bahasa: Indonesia");
   });
   on("quickThemeBtn", "click", () => {
     const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
@@ -5271,6 +5568,34 @@ async function sendOutboundEmail(e){
 
 /* ---------- boot ---------- */
 (async function boot(){
+  applyI18n(document);
+  on("authLangBtn", "click", () => {
+    setLang(getLang() === "en" ? "id" : "en");
+  });
+  document.addEventListener("keydown", (e) => {
+    if (!state.me || e.ctrlKey || e.metaKey || e.altKey) return;
+    const tag = (e.target && e.target.tagName) || "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target && e.target.isContentEditable)) return;
+    if (document.querySelector("dialog[open]")) return;
+    if (e.key === "/") {
+      e.preventDefault();
+      const target = state.view === "matrix" ? $("mxSearch") : $("searchInput");
+      if (target) target.focus();
+    } else if (e.key === "c" && state.view === "inbox" && state.address) {
+      e.preventDefault();
+      copyAddress();
+    } else if (e.key === "r") {
+      e.preventDefault();
+      if (state.view === "inbox" && state.address) loadInbox();
+      else if (state.view === "all") loadAllInbox();
+      else if (state.view === "matrix") loadMatrix();
+      else if (state.view === "addresses") loadAddresses();
+    } else if (e.key === "Escape") {
+      closeAcct();
+      closeNav();
+      document.querySelectorAll("details.rowmenu[open]").forEach((d) => { d.open = false; });
+    }
+  });
   initTurnstile();
   if ($("passkeyLoginBtn") && window.PublicKeyCredential) $("passkeyLoginBtn").hidden = false;
   on("passkeyLoginBtn", "click", loginWithPasskey);

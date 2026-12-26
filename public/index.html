@@ -23,7 +23,7 @@
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
 <link rel="apple-touch-icon" href="/icon-192.png">
-<script>try{localStorage.removeItem("menyurat.theme");var t=localStorage.getItem("menyurat.theme2");if(t!=="dark"&&t!=="light")t="light";document.documentElement.dataset.theme=t;var tc=document.querySelector('meta[name="theme-color"]');if(tc)tc.setAttribute("content",t==="dark"?"#0f0e0c":"#efeae0")}catch(e){document.documentElement.dataset.theme="light"}</script>
+<script>try{localStorage.removeItem("menyurat.theme");var t=localStorage.getItem("menyurat.theme2");if(t!=="dark"&&t!=="light")t="light";document.documentElement.dataset.theme=t;var tc=document.querySelector('meta[name="theme-color"]');if(tc)tc.setAttribute("content",t==="dark"?"#0f0e0c":"#efeae0");var lg=localStorage.getItem("menyurat.lang");if(lg==="en"||lg==="id")document.documentElement.lang=lg}catch(e){document.documentElement.dataset.theme="light"}</script>
 <script src="/qrcode.js" defer></script>
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -327,7 +327,7 @@
   .title-actions{margin-left:auto;display:flex;gap:8px;align-items:center}
 
   .address-strip{
-    margin-top:18px;display:flex;align-items:center;justify-content:space-between;gap:12px 16px;flex-wrap:wrap;
+    margin-top:18px;display:flex;align-items:center;justify-content:space-between;gap:12px 16px;flex-wrap:wrap;max-width:100%;overflow:visible;
     border:1px solid var(--border);border-radius:var(--radius-card);background:var(--raised);padding:12px 16px;
     box-shadow:0 1px 2px rgba(23,22,20,.05),0 10px 24px -14px rgba(23,22,20,.12);
   }
@@ -335,9 +335,9 @@
   :root[data-theme="dark"] .mx-composer{
     box-shadow:0 1px 2px rgba(0,0,0,.25),0 10px 24px -14px rgba(0,0,0,.45);
   }
-  .address-strip .addr{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 280px;flex-wrap:wrap}
-  .address-strip .addr b{font-family:var(--mono);font-size:15px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .address-strip .addr-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}
+  .address-strip .addr{display:flex;align-items:center;gap:6px 8px;min-width:0;max-width:100%;flex:1 1 260px;flex-wrap:wrap}
+  .address-strip .addr b{font-family:var(--mono);font-size:15px;font-weight:500;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .address-strip .addr-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:0 1 auto;max-width:100%;margin-left:auto}
   .addr-switcher .addr-switch-btn{height:24px;padding:0 8px;font-size:11.5px;gap:4px}
   .addr-switch-pop{left:0;right:auto;min-width:290px;max-width:min(380px,90vw);max-height:320px;overflow:auto}
   .addr-switch-item{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%}
@@ -1119,6 +1119,10 @@
   }
   .region-dd-opt:hover{background:var(--active)}
   .region-dd-opt[aria-selected="true"]{background:var(--accent-tint);color:var(--accent);font-weight:600}
+  .is-copied{color:var(--positive)!important;border-color:var(--positive)!important}
+  .lang-pill{height:28px;padding:0 10px;font-size:11.5px;font-weight:600;letter-spacing:.03em;margin-left:auto;border-radius:999px}
+  .auth-head{display:flex;align-items:center;gap:10px;justify-content:space-between}
+  .auth-head-right{display:flex;align-items:center;gap:8px;margin-left:auto}
 </style>
 </head>
 <body>
@@ -1133,18 +1137,21 @@
         </svg>
         <div>
           <div class="n">menyurat</div>
-          <div class="s">inbox sementara</div>
+          <div class="s" data-i18n="brand.sub">inbox sementara</div>
         </div>
       </div>
-      <a class="btn btn-sm auth-jump-btn" href="#authCard" id="mobileLoginJump">Masuk &darr;</a>
+      <div class="auth-head-right">
+        <button type="button" class="btn btn-sm lang-pill" id="authLangBtn" aria-label="Switch language">ID / EN</button>
+        <a class="btn btn-sm auth-jump-btn" href="#authCard" id="mobileLoginJump" data-i18n="auth.jump">Masuk ↓</a>
+      </div>
     </div>
-    <h1>Inbox sementara, di domain sendiri</h1>
-    <p>Buat alamat, terima email verifikasi, lalu biarkan hilang. Tidak ada kotak masuk yang menumpuk dan tidak perlu layanan pihak ketiga.</p>
+    <h1 data-i18n="auth.hero_title">Inbox sementara, di domain sendiri</h1>
+    <p data-i18n="auth.hero_sub">Buat alamat, terima email verifikasi, lalu biarkan hilang. Tidak ada kotak masuk yang menumpuk dan tidak perlu layanan pihak ketiga.</p>
 
     <ul class="perks">
-      <li><b>Buat alamat dalam hitungan detik</b> <span>Pilih domain, tentukan nama, langsung dipakai.</span></li>
-      <li><b>Hilang otomatis</b> <span>Alamat kedaluwarsa sesuai peran (member 7 hari; VIP dan admin sampai 90 hari; owner sampai 365 hari), seluruh isinya ikut dihapus.</span></li>
-      <li><b>Domain milik sendiri</b> <span>Bukan layanan pihak ketiga; data ada di akun Cloudflare kamu.</span></li>
+      <li><b data-i18n="auth.perk1_t">Buat alamat dalam hitungan detik</b> <span data-i18n="auth.perk1_d">Pilih domain, tentukan nama, langsung dipakai.</span></li>
+      <li><b data-i18n="auth.perk2_t">Hilang otomatis</b> <span data-i18n="auth.perk2_d">Alamat kedaluwarsa sesuai peran (member 7 hari; VIP dan admin sampai 90 hari; owner sampai 365 hari), seluruh isinya ikut dihapus.</span></li>
+      <li><b data-i18n="auth.perk3_t">Domain milik sendiri</b> <span data-i18n="auth.perk3_d">Bukan layanan pihak ketiga; data ada di akun Cloudflare kamu.</span></li>
     </ul>
 
     <figure class="art" aria-hidden="true">
@@ -1175,107 +1182,107 @@
     </figure>
 
     <ol class="steps-auth">
-      <li><b>Masuk atau daftar</b> <span>Akun baru menunggu persetujuan owner sebelum bisa dipakai.</span></li>
-      <li><b>Buat alamat</b> <span>Pilih domain, tentukan nama sendiri atau biarkan acak.</span></li>
-      <li><b>Terima, lalu biarkan hilang</b> <span>Email masuk tampil langsung; alamat dan isinya ikut terhapus otomatis sesuai masa aktif akun.</span></li>
+      <li><b data-i18n="auth.step1_t">Masuk atau daftar</b> <span data-i18n="auth.step1_d">Akun baru menunggu persetujuan owner sebelum bisa dipakai.</span></li>
+      <li><b data-i18n="auth.step2_t">Buat alamat</b> <span data-i18n="auth.step2_d">Pilih domain, tentukan nama sendiri atau biarkan acak.</span></li>
+      <li><b data-i18n="auth.step3_t">Terima, lalu biarkan hilang</b> <span data-i18n="auth.step3_d">Email masuk tampil langsung; alamat dan isinya ikut terhapus otomatis sesuai masa aktif akun.</span></li>
     </ol>
 
     <footer class="auth-footer">
       <span>&copy; 2026 menyurat</span>
       <div>
-        <a href="/privacy">Kebijakan Privasi</a> &middot;
-        <a href="/terms">Ketentuan Layanan</a> &middot;
-        <a href="mailto:abuse@menyurat.me">Kontak</a>
+        <a href="/privacy" data-i18n="footer.privacy">Kebijakan Privasi</a> &middot;
+        <a href="/terms" data-i18n="footer.terms">Ketentuan Layanan</a> &middot;
+        <a href="mailto:abuse@menyurat.me" data-i18n="footer.contact">Kontak</a>
       </div>
     </footer>
   </div>
 
   <div class="auth-card" id="authCard">
     <div class="seg" role="tablist" id="authTabs">
-      <button id="tabLogin" role="tab" aria-selected="true">Masuk</button>
-      <button id="tabRegister" role="tab" aria-selected="false">Daftar</button>
+      <button id="tabLogin" role="tab" aria-selected="true" data-i18n="auth.login">Masuk</button>
+      <button id="tabRegister" role="tab" aria-selected="false" data-i18n="auth.register">Daftar</button>
     </div>
 
     <form id="loginForm">
-      <h2 class="auth-title">Masuk</h2>
-      <p class="auth-sub">Pakai akun yang sudah disetujui owner.</p>
+      <h2 class="auth-title" data-i18n="auth.login">Masuk</h2>
+      <p class="auth-sub" data-i18n="auth.login_sub">Pakai akun yang sudah disetujui owner.</p>
       <div class="fld">
         <label for="loginEmail">Email</label>
         <input id="loginEmail" type="email" autocomplete="username" required>
       </div>
       <div class="fld">
-        <label for="loginPassword">Kata sandi</label>
+        <label for="loginPassword" data-i18n="auth.password">Kata sandi</label>
         <input id="loginPassword" type="password" autocomplete="current-password" required>
       </div>
       <div class="ts" id="tsLogin"></div>
-      <button class="btn btn-primary btn-block" type="submit">Masuk</button>
-      <button class="btn btn-block" type="button" id="passkeyLoginBtn" style="margin-top:8px" hidden>Masuk dengan Passkey</button>
-      <p style="margin:12px 0 0"><button class="linkbtn" type="button" id="forgotLink">Lupa kata sandi?</button></p>
+      <button class="btn btn-primary btn-block" type="submit" data-i18n="auth.login">Masuk</button>
+      <button class="btn btn-block" type="button" id="passkeyLoginBtn" style="margin-top:8px" hidden data-i18n="auth.passkey">Masuk dengan Passkey</button>
+      <p style="margin:12px 0 0"><button class="linkbtn" type="button" id="forgotLink" data-i18n="auth.forgot_link">Lupa kata sandi?</button></p>
       <div class="auth-msg" id="loginMsg" hidden></div>
     </form>
 
     <form id="registerForm" hidden>
-      <h2 class="auth-title">Daftar</h2>
-      <p class="auth-sub">Pendaftaran masuk antrean. Kamu bisa login setelah owner menyetujui.</p>
+      <h2 class="auth-title" data-i18n="auth.register">Daftar</h2>
+      <p class="auth-sub" data-i18n="auth.reg_sub">Pendaftaran masuk antrean. Kamu bisa login setelah owner menyetujui.</p>
       <div class="fld">
-        <label for="regName">Nama</label>
-        <input id="regName" type="text" maxlength="60" autocomplete="name" placeholder="opsional">
+        <label for="regName" data-i18n="auth.name">Nama</label>
+        <input id="regName" type="text" maxlength="60" autocomplete="name" placeholder="opsional" data-i18n-placeholder="auth.optional">
       </div>
       <div class="fld">
         <label for="regEmail">Email</label>
         <input id="regEmail" type="email" autocomplete="username" required>
       </div>
       <div class="fld">
-        <label for="regPassword">Kata sandi</label>
+        <label for="regPassword" data-i18n="auth.password">Kata sandi</label>
         <div class="input-group">
           <input id="regPassword" type="password" minlength="8" autocomplete="new-password" required>
           <button class="peek" type="button" data-peek="regPassword" aria-label="Tampilkan kata sandi">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M1.5 8s2.4-4 6.5-4 6.5 4 6.5 4-2.4 4-6.5 4-6.5-4-6.5-4Z" stroke="currentColor" stroke-width="1.2"/><circle cx="8" cy="8" r="1.8" stroke="currentColor" stroke-width="1.2"/></svg>
           </button>
         </div>
-        <span class="hint">Minimal 8 karakter.</span>
+        <span class="hint" data-i18n="auth.min8">Minimal 8 karakter.</span>
       </div>
       <div class="ts" id="tsRegister"></div>
-      <button class="btn btn-primary btn-block" type="submit">Kirim pendaftaran</button>
+      <button class="btn btn-primary btn-block" type="submit" data-i18n="auth.reg_submit">Kirim pendaftaran</button>
       <div class="auth-msg" id="regMsg" hidden></div>
     </form>
 
     <form id="otpForm" hidden>
-      <h2 class="auth-title">Kode verifikasi</h2>
-      <p class="auth-sub">Masukkan kode 6 digit dari aplikasi authenticator, atau salah satu kode cadangan.</p>
+      <h2 class="auth-title" data-i18n="auth.otp_title">Kode verifikasi</h2>
+      <p class="auth-sub" data-i18n="auth.otp_sub">Masukkan kode 6 digit dari aplikasi authenticator, atau salah satu kode cadangan.</p>
       <div class="fld">
-        <label for="otpCode">Kode</label>
+        <label for="otpCode" data-i18n="auth.code">Kode</label>
         <input id="otpCode" inputmode="text" autocomplete="one-time-code" maxlength="24" required>
       </div>
-      <button class="btn btn-primary btn-block" type="submit">Verifikasi</button>
-      <p style="margin:12px 0 0"><button class="linkbtn" type="button" data-back>Batal</button></p>
+      <button class="btn btn-primary btn-block" type="submit" data-i18n="auth.verify">Verifikasi</button>
+      <p style="margin:12px 0 0"><button class="linkbtn" type="button" data-back data-i18n="auth.cancel">Batal</button></p>
       <div class="auth-msg" id="otpMsg" hidden></div>
     </form>
 
     <form id="forgotForm" hidden>
-      <h2 class="auth-title">Lupa kata sandi</h2>
-      <p class="auth-sub">Masukkan email akunmu. Owner akan mengirim tautan reset.</p>
+      <h2 class="auth-title" data-i18n="auth.forgot_title">Lupa kata sandi</h2>
+      <p class="auth-sub" data-i18n="auth.forgot_sub">Masukkan email akunmu. Owner akan mengirim tautan reset.</p>
       <div class="fld">
         <label for="forgotEmail">Email</label>
         <input id="forgotEmail" type="email" autocomplete="username" required>
       </div>
       <div class="ts" id="tsForgot"></div>
-      <button class="btn btn-primary btn-block" type="submit">Minta tautan reset</button>
-      <p style="margin:12px 0 0"><button class="linkbtn" type="button" data-back>Kembali ke masuk</button></p>
+      <button class="btn btn-primary btn-block" type="submit" data-i18n="auth.forgot_submit">Minta tautan reset</button>
+      <p style="margin:12px 0 0"><button class="linkbtn" type="button" data-back data-i18n="auth.back_login">Kembali ke masuk</button></p>
       <div class="auth-msg" id="forgotMsg" hidden></div>
     </form>
 
     <form id="resetForm" hidden>
-      <h2 class="auth-title">Atur kata sandi baru</h2>
-      <p class="auth-sub">Tautan ini berlaku 30 menit dan hanya bisa dipakai sekali.</p>
+      <h2 class="auth-title" data-i18n="auth.reset_title">Atur kata sandi baru</h2>
+      <p class="auth-sub" data-i18n="auth.reset_sub">Tautan ini berlaku 30 menit dan hanya bisa dipakai sekali.</p>
       <input id="resetToken" type="hidden">
       <div class="fld">
-        <label for="resetPassword">Kata sandi baru</label>
+        <label for="resetPassword" data-i18n="auth.new_password">Kata sandi baru</label>
         <input id="resetPassword" type="password" minlength="8" autocomplete="new-password" required>
-        <span class="hint">Minimal 8 karakter.</span>
+        <span class="hint" data-i18n="auth.min8">Minimal 8 karakter.</span>
       </div>
-      <button class="btn btn-primary btn-block" type="submit">Simpan kata sandi</button>
-      <p style="margin:12px 0 0"><button class="linkbtn" type="button" data-back>Kembali ke masuk</button></p>
+      <button class="btn btn-primary btn-block" type="submit" data-i18n="auth.save_password">Simpan kata sandi</button>
+      <p style="margin:12px 0 0"><button class="linkbtn" type="button" data-back data-i18n="auth.back_login">Kembali ke masuk</button></p>
       <div class="auth-msg" id="resetMsg" hidden></div>
     </form>
   </div>

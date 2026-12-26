@@ -11,7 +11,7 @@ export const APP_SHELL_HTML = `
       </span>
       <div class="brand-text">
         <div class="brand-name">menyurat</div>
-        <div class="brand-sub">inbox sementara</div>
+        <div class="brand-sub" data-i18n="brand.sub">inbox sementara</div>
       </div>
       <button class="sidebar-collapse-btn" id="sidebarCollapseBtn" type="button" aria-expanded="true" aria-label="Ciutkan sidebar" title="Ciutkan sidebar">
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.35"/><path d="M6 2.5v11" stroke="currentColor" stroke-width="1.35"/></svg>
@@ -19,7 +19,7 @@ export const APP_SHELL_HTML = `
     </div>
 
     <nav aria-label="Navigasi utama">
-      <div class="nav-section">Surat</div>
+      <div class="nav-section" data-i18n="nav.mail">Surat</div>
       <a class="nav-item" href="#/inbox" data-nav="inbox" title="Inbox">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2" y="3.5" width="12" height="9" rx="1.5" stroke="currentColor" stroke-width="1.35"/><path d="m2.5 4.5 5.5 4 5.5-4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
         <span>Inbox</span><span class="n" id="navCount">0</span>
@@ -30,7 +30,7 @@ export const APP_SHELL_HTML = `
       </a>
       <a class="nav-item" href="#/addresses" data-nav="addresses" title="Alamat">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="2.2" stroke="currentColor" stroke-width="1.35"/><path d="M10.2 8v.8a1.6 1.6 0 0 0 3.2 0V8a5.4 5.4 0 1 0-2.1 4.3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
-        <span>Alamat</span><span class="n" id="navAddr">0</span>
+        <span data-i18n="nav.addresses">Alamat</span><span class="n" id="navAddr">0</span>
       </a>
 
       <div class="nav-section">Vault</div>
@@ -40,21 +40,21 @@ export const APP_SHELL_HTML = `
       </a>
       <a class="nav-item" href="#/domains" data-nav="domains" title="Domain">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.35"/><path d="M2.8 8h10.4M8 2.5c1.6 1.5 2.4 3.4 2.4 5.5S9.6 12 8 13.5M8 2.5C6.4 4 5.6 5.9 5.6 8s.8 4 2.4 5.5" stroke="currentColor" stroke-width="1.2"/></svg>
-        <span>Domain</span><span class="n" id="navDomains">0</span>
+        <span data-i18n="nav.domains">Domain</span><span class="n" id="navDomains">0</span>
       </a>
 
       <div class="nav-section" id="navAdminSec" hidden>Admin</div>
       <a class="nav-item" href="#/dashboard" data-nav="dashboard" id="navDash" hidden title="Ringkasan">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 13V8.5M8 13V4M13 13V6.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-        <span>Ringkasan</span>
+        <span data-i18n="nav.overview">Ringkasan</span>
       </a>
       <a class="nav-item" href="#/audit" data-nav="audit" id="navAudit" hidden title="Log">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="3" y="2.5" width="10" height="11" rx="1.4" stroke="currentColor" stroke-width="1.35"/><path d="M5.5 6h5M5.5 8.5h5M5.5 11h3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
-        <span>Log</span>
+        <span data-i18n="nav.log">Log</span>
       </a>
       <a class="nav-item" href="#/users" data-nav="users" id="navUsers" hidden title="Pengguna">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="6.2" cy="5.5" r="2.2" stroke="currentColor" stroke-width="1.35"/><path d="M2.5 12.8c.4-2 1.8-3 3.7-3s3.3 1 3.7 3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/><path d="M11 5.8c1 .3 1.7 1.1 1.7 2.2M13.5 12.8c-.2-1.2-.9-2.1-2-2.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
-        <span>Pengguna</span><span class="n" id="navPending">0</span>
+        <span data-i18n="nav.users">Pengguna</span><span class="n" id="navPending">0</span>
       </a>
     </nav>
 
@@ -64,9 +64,9 @@ export const APP_SHELL_HTML = `
         <div class="v mono" id="ttlV">—</div>
       </div>
       <div class="sidebar-links" style="font-size:11.5px;color:var(--muted);padding:4px 6px 0;display:flex;gap:8px;flex-wrap:wrap">
-        <a href="/privacy" style="color:var(--muted);text-decoration:none">Privasi</a>
+        <a href="/privacy" style="color:var(--muted);text-decoration:none" data-i18n="nav.privacy">Privasi</a>
         <span>·</span>
-        <a href="/terms" style="color:var(--muted);text-decoration:none">Ketentuan</a>
+        <a href="/terms" style="color:var(--muted);text-decoration:none" data-i18n="nav.terms">Ketentuan</a>
       </div>
     </div>
   </aside>
@@ -78,15 +78,15 @@ export const APP_SHELL_HTML = `
         <circle cx="6.8" cy="6.8" r="4.4" stroke="currentColor" stroke-width="1.3"/>
         <path d="m10.4 10.4 3 3" stroke="currentColor" stroke-width="1.3"/>
       </svg>
-      <input id="searchInput" type="search" placeholder="Cari pengirim atau subjek" aria-label="Cari pesan">
+      <input id="searchInput" type="search" placeholder="Cari pengirim atau subjek" data-i18n-placeholder="top.search" aria-label="Cari pesan">
     </div>
     <button class="btn btn-primary" id="composeOpenBtn" type="button" aria-label="Tulis Email">
       <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M11.8 2.2a1.5 1.5 0 0 1 2.1 2.1L5.6 12.6l-3 .7.7-3 8.5-8.1Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>
-      <span class="btn-lbl">Tulis<span class="btn-lbl-extra"> Email</span></span>
+      <span class="btn-lbl" data-i18n="top.compose">Tulis<span class="btn-lbl-extra"> Email</span></span>
     </button>
     <button class="btn btn-quiet" id="refreshBtn" type="button" title="Muat ulang" aria-label="Muat ulang">
       <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13.2 8a5.2 5.2 0 1 1-1.4-3.6M13.2 2.6v2.6h-2.6" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      <span class="btn-lbl">Muat ulang</span>
+      <span class="btn-lbl" data-i18n="top.refresh">Muat ulang</span>
     </button>
     <button class="btn btn-quiet theme-icon-btn" id="quickThemeBtn" type="button" title="Ganti tema terang / gelap" aria-label="Ganti tema">
       <svg class="ic-sun" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
@@ -111,9 +111,10 @@ export const APP_SHELL_HTML = `
         </div>
         <span class="acct-role" id="acctRole"></span>
         <div class="acct-sep"></div>
-        <button class="acct-item" id="acctTheme" role="menuitem">Mode gelap <span class="sw"><input type="checkbox" id="themeToggle" tabindex="-1" aria-label="Mode gelap"></span></button>
-        <button class="acct-item" id="acctSettings" role="menuitem">Pengaturan akun</button>
-        <button class="acct-item danger" id="acctLogout" role="menuitem">Keluar</button>
+        <button class="acct-item" id="acctTheme" role="menuitem"><span data-i18n="menu.dark">Mode gelap</span> <span class="sw"><input type="checkbox" id="themeToggle" tabindex="-1" aria-label="Mode gelap"></span></button>
+        <button class="acct-item" id="acctLang" role="menuitem"><span data-i18n="menu.lang">Bahasa</span> <span class="chip" id="acctLangBadge">ID</span></button>
+        <button class="acct-item" id="acctSettings" role="menuitem" data-i18n="menu.settings">Pengaturan akun</button>
+        <button class="acct-item danger" id="acctLogout" role="menuitem" data-i18n="menu.logout">Keluar</button>
       </div>
     </div>
   </header>
@@ -127,9 +128,9 @@ export const APP_SHELL_HTML = `
       </div>
       <div class="title-actions">
         <button class="btn" id="qrTop" hidden>QR</button>
-        <button class="btn" id="exportTop" hidden>Ekspor</button>
-        <button class="btn" id="copyTop">Salin alamat</button>
-        <button class="btn btn-primary" id="newTop">Alamat baru</button>
+        <button class="btn" id="exportTop" hidden data-i18n="top.export">Ekspor</button>
+        <button class="btn" id="copyTop" data-i18n="top.copy_addr">Salin alamat</button>
+        <button class="btn btn-primary" id="newTop" data-i18n="top.new_addr">Alamat baru</button>
       </div>
     </div>
 
@@ -139,7 +140,7 @@ export const APP_SHELL_HTML = `
           <b id="addrText">—</b>
           <details class="rowmenu addr-switcher" id="addrSwitchWrap" hidden>
             <summary class="btn btn-sm addr-switch-btn" title="Ganti alamat aktif dengan cepat" aria-label="Ganti alamat aktif">
-              <span>Ganti</span>
+              <span data-i18n="addr.switch">Ganti</span>
               <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="m3 4.5 3 3 3-3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
             </summary>
             <div class="menu-pop addr-switch-pop" id="addrSwitchList"></div>
@@ -152,20 +153,20 @@ export const APP_SHELL_HTML = `
           <span class="ttl" id="ttlInline">—</span>
           <button class="btn btn-sm" id="personaBtn" title="Lihat & salin identitas + alamat Google Maps inbox ini">
             <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="5.2" r="2.6" stroke="currentColor" stroke-width="1.35"/><path d="M3.2 13.4c.7-2.2 2.5-3.4 4.8-3.4s4.1 1.2 4.8 3.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
-            <span>Identitas</span>
+            <span data-i18n="addr.persona">Identitas</span>
           </button>
           <button class="btn btn-sm" id="copyBtn">
             <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.4" stroke="currentColor" stroke-width="1.35"/><path d="M10.5 5.5V3.9A1.4 1.4 0 0 0 9.1 2.5H3.9A1.4 1.4 0 0 0 2.5 3.9v5.2a1.4 1.4 0 0 0 1.4 1.4h1.6" stroke="currentColor" stroke-width="1.35"/></svg>
-            <span>Salin</span>
+            <span data-i18n="addr.copy">Salin</span>
           </button>
           <details class="rowmenu" id="addrMoreMenu">
             <summary class="btn btn-sm more-btn" title="Opsi alamat lainnya" aria-label="Opsi alamat lainnya">⋯</summary>
             <div class="menu-pop">
-              <button type="button" class="menu-item" id="extendBtn">Perpanjang masa aktif</button>
-              <button type="button" class="menu-item" id="noteBtn">Edit label / catatan</button>
-              <button type="button" class="menu-item" id="openMatrixBtn">Buka di Account Matrix</button>
-              <button type="button" class="menu-item" id="qrBtn">Tampilkan kode QR</button>
-              <button type="button" class="menu-item" id="exportBtn">Ekspor pesan</button>
+              <button type="button" class="menu-item" id="extendBtn" data-i18n="addr.extend">Perpanjang masa aktif</button>
+              <button type="button" class="menu-item" id="noteBtn" data-i18n="addr.note">Edit label / catatan</button>
+              <button type="button" class="menu-item" id="openMatrixBtn" data-i18n="addr.open_matrix">Buka di Account Matrix</button>
+              <button type="button" class="menu-item" id="qrBtn" data-i18n="addr.qr">Tampilkan kode QR</button>
+              <button type="button" class="menu-item" id="exportBtn" data-i18n="addr.export">Ekspor pesan</button>
             </div>
           </details>
         </div>
@@ -174,19 +175,19 @@ export const APP_SHELL_HTML = `
       <div class="setup" id="setupBox">
         <div class="setup-grid">
           <section class="panel">
-            <h2 class="panel-title">Buat alamat baru</h2>
+            <h2 class="panel-title" data-i18n="setup.title">Buat alamat baru</h2>
             <div class="field">
-              <label for="localInput">Nama alamat</label>
+              <label for="localInput" data-i18n="setup.name">Nama alamat</label>
               <div class="row-input">
-                <input id="localInput" placeholder="tulis nama atau kosongkan untuk acak" maxlength="64" autocomplete="off">
+                <input id="localInput" placeholder="tulis nama atau kosongkan untuk acak" data-i18n-placeholder="setup.name_ph" maxlength="64" autocomplete="off">
                 <select id="domainSelect" aria-label="Domain"></select>
-                <button class="btn btn-primary" id="createBtn">Buat alamat</button>
+                <button class="btn btn-primary" id="createBtn" data-i18n="setup.create">Buat alamat</button>
               </div>
-              <span class="hint" id="premHint" hidden>Domain bertanda premium khusus untuk pengguna VIP ke atas.</span>
-              <span class="hint">Biarkan kosong kalau mau dibuatkan nama acak otomatis.</span>
+              <span class="hint" id="premHint" hidden data-i18n="setup.prem_hint">Domain bertanda premium khusus untuk pengguna VIP ke atas.</span>
+              <span class="hint" data-i18n="setup.name_hint">Biarkan kosong kalau mau dibuatkan nama acak otomatis.</span>
             </div>
             <div class="field">
-              <label for="setupRegion">Region identitas &amp; alamat</label>
+              <label for="setupRegion" data-i18n="setup.region">Region identitas &amp; alamat</label>
               <select id="setupRegion" class="region-select" aria-label="Region identitas">
                 <option value="random">Worldwide (Acak)</option>
                 <option value="eu">Eropa (Acak)</option>
@@ -259,11 +260,11 @@ export const APP_SHELL_HTML = `
             <input id="mobileSearchInput" type="search" placeholder="Cari pengirim atau subjek…" aria-label="Cari pesan">
           </div>
           <div class="list-toolbar" role="tablist" aria-label="Filter pesan">
-            <button class="tab" role="tab" id="tabAll" aria-selected="true">Semua</button>
-            <button class="tab" role="tab" id="tabPrimary" aria-selected="false">Utama</button>
-            <button class="tab" role="tab" id="tabPromo" aria-selected="false">Promosi</button>
+            <button class="tab" role="tab" id="tabAll" aria-selected="true" data-i18n="tab.all">Semua</button>
+            <button class="tab" role="tab" id="tabPrimary" aria-selected="false" data-i18n="tab.primary">Utama</button>
+            <button class="tab" role="tab" id="tabPromo" aria-selected="false" data-i18n="tab.promo">Promosi</button>
             <button class="tab" role="tab" id="tabSpam" aria-selected="false">Spam</button>
-            <button class="tab" role="tab" id="tabUnread" aria-selected="false">Belum dibaca</button>
+            <button class="tab" role="tab" id="tabUnread" aria-selected="false" data-i18n="tab.unread">Belum dibaca</button>
             <span class="list-count" id="listCount">0 pesan</span>
             <button class="btn btn-sm list-ic-btn" id="markAllReadBtn" type="button" title="Tandai semua sudah dibaca" aria-label="Tandai semua sudah dibaca" hidden>
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m2 8.5 3 3 5.5-6M7.5 11.5l1.5 1.5L14.5 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -302,11 +303,11 @@ export const APP_SHELL_HTML = `
             <input id="allMobileSearchInput" type="search" placeholder="Cari pengirim, subjek, atau alamat…" aria-label="Cari di All Inbox">
           </div>
           <div class="list-toolbar" role="tablist" aria-label="Filter pesan All Inbox">
-            <button class="tab" role="tab" id="allTabAll" aria-selected="true">Semua</button>
-            <button class="tab" role="tab" id="allTabPrimary" aria-selected="false">Utama</button>
-            <button class="tab" role="tab" id="allTabPromo" aria-selected="false">Promosi</button>
+            <button class="tab" role="tab" id="allTabAll" aria-selected="true" data-i18n="tab.all">Semua</button>
+            <button class="tab" role="tab" id="allTabPrimary" aria-selected="false" data-i18n="tab.primary">Utama</button>
+            <button class="tab" role="tab" id="allTabPromo" aria-selected="false" data-i18n="tab.promo">Promosi</button>
             <button class="tab" role="tab" id="allTabSpam" aria-selected="false">Spam</button>
-            <button class="tab" role="tab" id="allTabUnread" aria-selected="false">Belum dibaca</button>
+            <button class="tab" role="tab" id="allTabUnread" aria-selected="false" data-i18n="tab.unread">Belum dibaca</button>
             <span class="list-count" id="allListCount">0 pesan</span>
             <button class="btn btn-sm list-ic-btn" id="allMarkAllReadBtn" type="button" title="Tandai semua sudah dibaca" aria-label="Tandai semua sudah dibaca" hidden>
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m2 8.5 3 3 5.5-6M7.5 11.5l1.5 1.5L14.5 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -507,8 +508,19 @@ export const APP_SHELL_HTML = `
     </section>
 
     <section id="accountView" hidden>
+      <div class="panel" style="margin-bottom:24px">
+        <h2 class="panel-title" data-i18n="acct.lang_title">Bahasa tampilan</h2>
+        <div class="row-input">
+          <select id="langSelect" aria-label="Bahasa tampilan">
+            <option value="id">Bahasa Indonesia (ID)</option>
+            <option value="en">English (EN)</option>
+          </select>
+        </div>
+        <p class="hint" style="margin:10px 0 0" data-i18n="acct.lang_hint">Perubahan bahasa langsung berlaku tanpa memuat ulang halaman.</p>
+      </div>
+
       <div class="panel">
-        <h2 class="panel-title">Kunci API</h2>
+        <h2 class="panel-title" data-i18n="acct.keys_title">Kunci API</h2>
         <div class="row-input">
           <input id="keyName" placeholder="nama kunci, mis. cli" autocomplete="off" aria-label="Nama kunci">
           <button class="btn btn-primary" id="keyBtn">Buat kunci</button>

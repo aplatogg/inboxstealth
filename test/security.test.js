@@ -1497,7 +1497,7 @@ describe("12. Post-Audit P0/P1/P2 Regression Suite", () => {
     expect(appSrc).toContain('on("addrPinFilter"');
     expect(appSrc).toContain('data-fav=');
     expect(appSrc).toContain('favorite: next');
-    expect(swSrc).toContain('const CACHE = "menyurat-v51";');
+    expect(swSrc).toContain('const CACHE = "menyurat-v52";');
   });
 
   it("P1: destroys both __Host-mn_session and legacy mn_session on logout and keeps first cookie occurrence", async () => {
@@ -3149,5 +3149,23 @@ describe("20. Second-Pass Reliability & UI Fixes (#2..#14)", () => {
     expect(appSrc).toContain("state.expires = j.expires_at;");
     expect(appSrc).toContain("stampMatrixTotpExpiry([acc], Date.now());");
     expect(appSrc).toContain("stampMatrixTotpExpiry([a], Date.now());");
+  });
+
+  it("UI/UX + i18n: supports ID/EN language toggle, Premium/Standard optgroups, copy feedback, and keyboard shortcuts", () => {
+    const htmlSrc = fs.readFileSync(path.resolve("public/index.html"), "utf8");
+    const shellSrc = fs.readFileSync(path.resolve("src/app-shell.js"), "utf8");
+    const appSrc = fs.readFileSync(path.resolve("public/app.js"), "utf8");
+
+    expect(htmlSrc).toContain('id="authLangBtn"');
+    expect(htmlSrc).toContain("menyurat.lang");
+    expect(shellSrc).toContain('id="acctLang"');
+    expect(shellSrc).toContain('id="langSelect"');
+    expect(appSrc).toContain("function applyI18n(");
+    expect(appSrc).toContain("function setLang(");
+    expect(appSrc).toContain("function flashCopied(");
+    expect(appSrc).toContain('document.createElement("optgroup")');
+    expect(appSrc).toContain('e.key === "/"');
+    expect(appSrc).toContain('e.key === "c"');
+    expect(appSrc).toContain('e.key === "r"');
   });
 });
