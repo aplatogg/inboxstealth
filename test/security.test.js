@@ -1497,7 +1497,7 @@ describe("12. Post-Audit P0/P1/P2 Regression Suite", () => {
     expect(appSrc).toContain('on("addrPinFilter"');
     expect(appSrc).toContain('data-fav=');
     expect(appSrc).toContain('favorite: next');
-    expect(swSrc).toContain('const CACHE = "menyurat-v52";');
+    expect(swSrc).toContain('const CACHE = "menyurat-v53";');
   });
 
   it("P1: destroys both __Host-mn_session and legacy mn_session on logout and keeps first cookie occurrence", async () => {
@@ -3157,6 +3157,9 @@ describe("20. Second-Pass Reliability & UI Fixes (#2..#14)", () => {
     const appSrc = fs.readFileSync(path.resolve("public/app.js"), "utf8");
 
     expect(htmlSrc).toContain('id="authLangBtn"');
+    expect(htmlSrc).toContain('id="authThemeBtn"');
+    expect(htmlSrc).toContain('data-peek="loginPassword"');
+    expect(htmlSrc).toContain("auth-preview");
     expect(htmlSrc).toContain("menyurat.lang");
     expect(shellSrc).toContain('id="acctLang"');
     expect(shellSrc).toContain('id="langSelect"');

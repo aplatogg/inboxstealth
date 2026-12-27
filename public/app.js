@@ -21,18 +21,14 @@ const I18N = {
     "auth.jump": "Masuk ↓",
     "auth.hero_title": "Inbox sementara, di domain sendiri",
     "auth.hero_sub": "Buat alamat, terima email verifikasi, lalu biarkan hilang. Tidak ada kotak masuk yang menumpuk dan tidak perlu layanan pihak ketiga.",
-    "auth.perk1_t": "Buat alamat dalam hitungan detik",
-    "auth.perk1_d": "Pilih domain, tentukan nama, langsung dipakai.",
-    "auth.perk2_t": "Hilang otomatis",
-    "auth.perk2_d": "Alamat kedaluwarsa sesuai peran (member 7 hari; VIP dan admin sampai 90 hari; owner sampai 365 hari), seluruh isinya ikut dihapus.",
-    "auth.perk3_t": "Domain milik sendiri",
-    "auth.perk3_d": "Bukan layanan pihak ketiga; data ada di akun Cloudflare kamu.",
-    "auth.step1_t": "Masuk atau daftar",
-    "auth.step1_d": "Akun baru menunggu persetujuan owner sebelum bisa dipakai.",
-    "auth.step2_t": "Buat alamat",
-    "auth.step2_d": "Pilih domain, tentukan nama sendiri atau biarkan acak.",
-    "auth.step3_t": "Terima, lalu biarkan hilang",
-    "auth.step3_d": "Email masuk tampil langsung; alamat dan isinya ikut terhapus otomatis sesuai masa aktif akun.",
+    "auth.perk1_t": "Domain milik sendiri",
+    "auth.perk1_d": "Pilih domain kustom, tentukan nama atau acak otomatis dalam hitungan detik.",
+    "auth.perk2_t": "Realtime &amp; OTP otomatis",
+    "auth.perk2_d": "Email masuk tampil seketika dengan deteksi kode OTP dan tautan verifikasi.",
+    "auth.perk3_t": "Account Matrix &amp; 2FA TOTP",
+    "auth.perk3_d": "Simpan kredensial terenkripsi AES-256-GCM lengkap dengan identitas &amp; generator 2FA.",
+    "auth.perk4_t": "Hilang otomatis",
+    "auth.perk4_d": "Alamat dan isinya dibersihkan otomatis sesuai masa aktif (7–365 hari) di Cloudflare kamu.",
     "footer.privacy": "Kebijakan Privasi",
     "footer.terms": "Ketentuan Layanan",
     "footer.contact": "Kontak",
@@ -120,18 +116,14 @@ const I18N = {
     "auth.jump": "Sign in ↓",
     "auth.hero_title": "Disposable inbox, on your own domain",
     "auth.hero_sub": "Create an address, receive verification emails, then let it vanish. No clutter and no third-party mail service required.",
-    "auth.perk1_t": "Create an address in seconds",
-    "auth.perk1_d": "Pick a domain, choose a name, and use it immediately.",
-    "auth.perk2_t": "Auto-expires cleanly",
-    "auth.perk2_d": "Addresses expire by role (member 7 days; VIP/admin up to 90 days; owner up to 365 days) and all messages are wiped.",
-    "auth.perk3_t": "Your own domains",
-    "auth.perk3_d": "No third-party middleman; your data stays inside your Cloudflare account.",
-    "auth.step1_t": "Sign in or register",
-    "auth.step1_d": "New accounts wait for owner approval before activation.",
-    "auth.step2_t": "Create an address",
-    "auth.step2_d": "Pick any active domain, customize the local name or randomize.",
-    "auth.step3_t": "Receive, then let it disappear",
-    "auth.step3_d": "Incoming mail appears in real time; expired addresses and messages clean up automatically.",
+    "auth.perk1_t": "Your own domains",
+    "auth.perk1_d": "Pick any custom domain and create a named or random address in seconds.",
+    "auth.perk2_t": "Realtime &amp; auto-OTP",
+    "auth.perk2_d": "Incoming mail streams live with automatic OTP code and verification link extraction.",
+    "auth.perk3_t": "Account Matrix &amp; 2FA TOTP",
+    "auth.perk3_d": "Store AES-256-GCM encrypted credentials alongside generated identities and live 2FA codes.",
+    "auth.perk4_t": "Auto-expires cleanly",
+    "auth.perk4_d": "Expired addresses and messages wipe automatically (7–365 days) inside your Cloudflare account.",
     "footer.privacy": "Privacy Policy",
     "footer.terms": "Terms of Service",
     "footer.contact": "Contact",
@@ -5571,6 +5563,10 @@ async function sendOutboundEmail(e){
   applyI18n(document);
   on("authLangBtn", "click", () => {
     setLang(getLang() === "en" ? "id" : "en");
+  });
+  on("authThemeBtn", "click", () => {
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    setTheme(next);
   });
   document.addEventListener("keydown", (e) => {
     if (!state.me || e.ctrlKey || e.metaKey || e.altKey) return;

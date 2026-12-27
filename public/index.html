@@ -93,58 +93,65 @@
   }
   .auth-intro{
     background:var(--raised);border-right:1px solid var(--border);
-    padding:clamp(28px,4vw,56px);display:flex;flex-direction:column;gap:16px;max-width:none;
+    padding:clamp(28px,4vw,56px);display:flex;flex-direction:column;max-width:none;
+  }
+  .auth-intro-inner{
+    width:100%;max-width:520px;margin:0 auto;display:flex;flex-direction:column;gap:18px;flex:1;justify-content:center;
   }
   .auth-brand{display:flex;align-items:center;gap:10px}
   .auth-brand svg{color:var(--accent)}
   .auth-brand .n{font-family:var(--display);font-weight:600;font-size:17px;letter-spacing:-.01em;line-height:18px}
   .auth-brand .s{color:var(--muted);font-size:11px;line-height:14px}
   .auth-intro h1{
-    margin:8px 0 0;font-family:var(--display);font-size:clamp(28px,2.8vw,38px);line-height:1.12;
+    margin:6px 0 0;font-family:var(--display);font-size:clamp(28px,2.8vw,38px);line-height:1.12;
     font-weight:600;letter-spacing:-.025em;
   }
-  .auth-intro p{margin:0;color:var(--muted);font-size:14.5px;line-height:1.6;max-width:46ch}
-  .perks{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;max-width:460px;counter-reset:perk;border-top:1px solid var(--border)}
+  .auth-intro p{margin:0;color:var(--muted);font-size:14.5px;line-height:1.6;max-width:48ch}
+  .perks{list-style:none;margin:4px 0 0;padding:0;display:flex;flex-direction:column;counter-reset:perk;border-top:1px solid var(--border)}
   .perks li{counter-increment:perk;padding:10px 0 10px 32px;border-bottom:1px solid var(--border);display:grid;gap:2px;position:relative}
   .perks li::before{content:"0" counter(perk);position:absolute;left:0;top:11px;font-family:var(--mono);font-size:11.5px;font-weight:500;color:var(--accent)}
   .perks b{font-size:13.5px;font-weight:600;color:var(--text)}
   .perks span{font-size:12.5px;color:var(--muted);line-height:1.5}
-  .steps-auth{margin:2px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:8px;max-width:460px}
-  .steps-auth li{font-size:13px;line-height:1.45}
-  .steps-auth li b{font-weight:500;display:block}
-  .steps-auth li span{color:var(--muted);font-size:12.5px}
-  .art{
-    margin:4px 0 0;border:1px solid var(--border);border-radius:12px;
-    background:var(--surface);max-width:460px;aspect-ratio:16/10;overflow:hidden;
+  .auth-preview{
+    border:1px solid var(--border);border-radius:12px;background:var(--surface);overflow:hidden;
+    box-shadow:0 1px 2px rgba(23,22,20,.04),0 10px 24px -16px rgba(23,22,20,.14);
   }
-  .art svg{width:100%;height:100%;display:block}
-  .art .route{fill:none;stroke:var(--control);stroke-width:1.5;stroke-dasharray:5 7;animation:dash 1.4s linear infinite}
-  @keyframes dash{to{stroke-dashoffset:-24}}
-  .art .tray{fill:var(--raised);stroke:var(--border);stroke-width:1.4}
-  .art .env{fill:var(--surface);stroke:var(--accent);stroke-width:1.6;opacity:0}
-  .art .env .flap{fill:none;stroke:var(--accent);stroke-width:1.4;opacity:.65}
-  .art .env.e1{animation:send 3.6s cubic-bezier(.45,0,.25,1) infinite}
-  .art .env.e2{animation:send 3.6s cubic-bezier(.45,0,.25,1) .62s infinite}
-  .art .env.e3{animation:send 3.6s cubic-bezier(.45,0,.25,1) 1.24s infinite}
-  @keyframes send{
-    0%{transform:translate(0,0) scale(.8);opacity:0}
-    10%{opacity:1}
-    58%{transform:translate(122px,-24px) scale(.92);opacity:1}
-    74%{transform:translate(186px,-6px) scale(.66);opacity:0}
-    100%{opacity:0}
+  :root[data-theme="dark"] .auth-preview{box-shadow:0 1px 2px rgba(0,0,0,.3),0 10px 24px -16px rgba(0,0,0,.5)}
+  .auth-preview-bar{
+    display:flex;align-items:center;justify-content:space-between;gap:10px;
+    padding:9px 13px;background:var(--raised);border-bottom:1px solid var(--border);font-size:12px;
   }
-  .art .pulse{fill:none;stroke:var(--accent);stroke-width:1.4;opacity:0;transform-box:fill-box;transform-origin:center;animation:pulse 3.6s ease-out infinite}
-  @keyframes pulse{0%,58%{opacity:0;transform:scale(.7)}70%{opacity:.45}100%{opacity:0;transform:scale(1.6)}}
-  @media (prefers-reduced-motion: reduce){
-    .art .route,.art .env,.art .pulse{animation:none}
-    .art .env{opacity:1;transform:none}
+  .auth-preview-addr{font-family:var(--mono);font-weight:500;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .auth-preview-live{
+    display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;
+    background:var(--pill-positive-bg);color:var(--pill-positive-ink);font-size:11px;font-weight:600;flex:none;
   }
+  .auth-preview-live i{width:6px;height:6px;border-radius:50%;background:currentColor;display:block}
+  .auth-preview-row{
+    display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:10px 13px;border-bottom:1px solid var(--rule);font-size:12.5px;
+  }
+  .auth-preview-row:last-child{border-bottom:0}
+  .auth-preview-row b{font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .auth-preview-row time{font-size:11px;color:var(--faint);font-variant-numeric:tabular-nums}
+  .auth-preview-row span{grid-column:1 / -1;color:var(--muted);display:flex;align-items:center;gap:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .auth-preview-otp{
+    display:inline-flex;align-items:center;padding:1px 6px;border-radius:4px;
+    background:var(--accent-tint);color:var(--accent);font-family:var(--mono);font-size:11px;font-weight:600;flex:none;
+  }
+  .auth-footer{margin-top:auto;padding-top:12px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+  .auth-footer a{color:var(--muted);text-decoration:none}
+  .auth-footer a:hover{color:var(--text);text-decoration:underline}
 
-  .auth-card{
-    margin:auto;width:100%;max-width:520px;background:var(--surface);
-    border:1px solid var(--border);border-radius:16px;
-    padding:clamp(20px,3vw,28px);
+  .auth-main{
+    display:flex;align-items:center;justify-content:center;padding:clamp(20px,4vw,48px);
   }
+  .auth-card{
+    width:100%;max-width:440px;background:var(--surface);
+    border:1px solid var(--border);border-radius:16px;
+    padding:clamp(22px,3vw,30px);
+    box-shadow:0 2px 6px rgba(23,22,20,.04),0 18px 36px -22px rgba(23,22,20,.16);
+  }
+  :root[data-theme="dark"] .auth-card{box-shadow:0 2px 6px rgba(0,0,0,.35),0 18px 36px -22px rgba(0,0,0,.55)}
   .auth-card::before{content:none}
   .seg{
     display:grid;grid-template-columns:1fr 1fr;gap:4px;
@@ -781,11 +788,13 @@
   @media (max-width:820px){
     button,a,.tab,.switch,summary{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
     .auth-wrap{grid-template-columns:1fr;gap:0;padding:0;min-height:100dvh}
-    .auth-intro{padding:calc(22px + env(safe-area-inset-top,0px)) max(18px,env(safe-area-inset-right,0px)) 24px max(18px,env(safe-area-inset-left,0px));border-right:0;border-bottom:1px solid var(--border);gap:12px}
+    .auth-intro{padding:calc(22px + env(safe-area-inset-top,0px)) max(18px,env(safe-area-inset-right,0px)) 24px max(18px,env(safe-area-inset-left,0px));border-right:0;border-bottom:1px solid var(--border)}
+    .auth-intro-inner{gap:12px}
     .auth-intro h1{font-size:24px;line-height:1.2;margin-top:4px}
     .auth-intro p{font-size:13.5px;line-height:1.55}
-    .perks{gap:8px}
-    .auth-card{max-width:none;width:auto;margin:18px 12px calc(24px + env(safe-area-inset-bottom,0px));border-radius:12px;padding:18px}
+    .perks{gap:4px}
+    .auth-main{padding:18px 12px calc(24px + env(safe-area-inset-bottom,0px))}
+    .auth-card{max-width:none;width:100%;margin:0;border-radius:12px;padding:18px}
     .fld input,
     .field input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
     .field select,
@@ -1129,74 +1138,66 @@
 
 <div class="auth-wrap" id="authScreen">
   <div class="auth-intro">
-    <div class="auth-head">
-      <div class="auth-brand">
-        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-          <path d="M2.5 5.5h15v9h-15z" stroke="currentColor" stroke-width="1.4"/>
-          <path d="M2.5 6.2 10 11l7.5-4.8" stroke="currentColor" stroke-width="1.4"/>
-        </svg>
-        <div>
-          <div class="n">menyurat</div>
-          <div class="s" data-i18n="brand.sub">inbox sementara</div>
+    <div class="auth-intro-inner">
+      <div class="auth-head">
+        <div class="auth-brand">
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M2.5 5.5h15v9h-15z" stroke="currentColor" stroke-width="1.4"/>
+            <path d="M2.5 6.2 10 11l7.5-4.8" stroke="currentColor" stroke-width="1.4"/>
+          </svg>
+          <div>
+            <div class="n">menyurat</div>
+            <div class="s" data-i18n="brand.sub">inbox sementara</div>
+          </div>
+        </div>
+        <div class="auth-head-right">
+          <button type="button" class="btn btn-sm theme-icon-btn" id="authThemeBtn" aria-label="Ganti tema" title="Ganti tema">
+            <svg class="ic-sun" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
+            <svg class="ic-moon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13 9.7A5.3 5.3 0 0 1 6.3 3a5.3 5.3 0 1 0 6.7 6.7Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+          </button>
+          <button type="button" class="btn btn-sm lang-pill" id="authLangBtn" aria-label="Switch language">ID · EN</button>
+          <a class="btn btn-sm auth-jump-btn" href="#authCard" id="mobileLoginJump" data-i18n="auth.jump">Masuk ↓</a>
         </div>
       </div>
-      <div class="auth-head-right">
-        <button type="button" class="btn btn-sm lang-pill" id="authLangBtn" aria-label="Switch language">ID / EN</button>
-        <a class="btn btn-sm auth-jump-btn" href="#authCard" id="mobileLoginJump" data-i18n="auth.jump">Masuk ↓</a>
+      <h1 data-i18n="auth.hero_title">Inbox sementara, di domain sendiri</h1>
+      <p data-i18n="auth.hero_sub">Buat alamat, terima email verifikasi, lalu biarkan hilang. Tidak ada kotak masuk yang menumpuk dan tidak perlu layanan pihak ketiga.</p>
+
+      <ul class="perks">
+        <li><b data-i18n="auth.perk1_t">Domain milik sendiri</b> <span data-i18n="auth.perk1_d">Pilih domain kustom, tentukan nama atau acak otomatis dalam hitungan detik.</span></li>
+        <li><b data-i18n="auth.perk2_t">Realtime &amp; OTP otomatis</b> <span data-i18n="auth.perk2_d">Email masuk tampil seketika dengan deteksi kode OTP dan tautan verifikasi.</span></li>
+        <li><b data-i18n="auth.perk3_t">Account Matrix &amp; 2FA TOTP</b> <span data-i18n="auth.perk3_d">Simpan kredensial terenkripsi AES-256-GCM lengkap dengan identitas &amp; generator 2FA.</span></li>
+        <li><b data-i18n="auth.perk4_t">Hilang otomatis</b> <span data-i18n="auth.perk4_d">Alamat dan isinya dibersihkan otomatis sesuai masa aktif (7–365 hari) di Cloudflare kamu.</span></li>
+      </ul>
+
+      <div class="auth-preview" aria-hidden="true">
+        <div class="auth-preview-bar">
+          <span class="auth-preview-addr">sinta.iswara@bitexro.com</span>
+          <span class="auth-preview-live"><i></i>Live</span>
+        </div>
+        <div class="auth-preview-row">
+          <b>Cloudflare</b>
+          <time>04:35</time>
+          <span>[Verification] Your code <span class="auth-preview-otp">OTP 482910</span></span>
+        </div>
+        <div class="auth-preview-row">
+          <b>GitHub</b>
+          <time>04:32</time>
+          <span>Confirm your email address</span>
+        </div>
       </div>
+
+      <footer class="auth-footer">
+        <span>&copy; 2026 menyurat</span>
+        <div>
+          <a href="/privacy" data-i18n="footer.privacy">Kebijakan Privasi</a> &middot;
+          <a href="/terms" data-i18n="footer.terms">Ketentuan Layanan</a> &middot;
+          <a href="mailto:abuse@menyurat.me" data-i18n="footer.contact">Kontak</a>
+        </div>
+      </footer>
     </div>
-    <h1 data-i18n="auth.hero_title">Inbox sementara, di domain sendiri</h1>
-    <p data-i18n="auth.hero_sub">Buat alamat, terima email verifikasi, lalu biarkan hilang. Tidak ada kotak masuk yang menumpuk dan tidak perlu layanan pihak ketiga.</p>
-
-    <ul class="perks">
-      <li><b data-i18n="auth.perk1_t">Buat alamat dalam hitungan detik</b> <span data-i18n="auth.perk1_d">Pilih domain, tentukan nama, langsung dipakai.</span></li>
-      <li><b data-i18n="auth.perk2_t">Hilang otomatis</b> <span data-i18n="auth.perk2_d">Alamat kedaluwarsa sesuai peran (member 7 hari; VIP dan admin sampai 90 hari; owner sampai 365 hari), seluruh isinya ikut dihapus.</span></li>
-      <li><b data-i18n="auth.perk3_t">Domain milik sendiri</b> <span data-i18n="auth.perk3_d">Bukan layanan pihak ketiga; data ada di akun Cloudflare kamu.</span></li>
-    </ul>
-
-    <figure class="art" aria-hidden="true">
-      <svg viewBox="0 0 320 200" role="presentation">
-        <path class="route" d="M26 152 C 86 152, 116 112, 168 112 S 226 130, 246 130" />
-        <rect class="tray" x="230" y="112" width="68" height="36" rx="8" />
-        <path d="M230 125h68" stroke="var(--control)" stroke-width="1.4" fill="none" />
-        <circle class="pulse" cx="264" cy="130" r="15" />
-        <g transform="translate(26,152)">
-          <g class="env e1">
-            <rect x="-14" y="-10" width="28" height="20" rx="3" />
-            <path class="flap" d="M-14 -7 L0 2 L14 -7" />
-          </g>
-        </g>
-        <g transform="translate(26,152)">
-          <g class="env e2">
-            <rect x="-14" y="-10" width="28" height="20" rx="3" />
-            <path class="flap" d="M-14 -7 L0 2 L14 -7" />
-          </g>
-        </g>
-        <g transform="translate(26,152)">
-          <g class="env e3">
-            <rect x="-14" y="-10" width="28" height="20" rx="3" />
-            <path class="flap" d="M-14 -7 L0 2 L14 -7" />
-          </g>
-        </g>
-      </svg>
-    </figure>
-
-    <ol class="steps-auth">
-      <li><b data-i18n="auth.step1_t">Masuk atau daftar</b> <span data-i18n="auth.step1_d">Akun baru menunggu persetujuan owner sebelum bisa dipakai.</span></li>
-      <li><b data-i18n="auth.step2_t">Buat alamat</b> <span data-i18n="auth.step2_d">Pilih domain, tentukan nama sendiri atau biarkan acak.</span></li>
-      <li><b data-i18n="auth.step3_t">Terima, lalu biarkan hilang</b> <span data-i18n="auth.step3_d">Email masuk tampil langsung; alamat dan isinya ikut terhapus otomatis sesuai masa aktif akun.</span></li>
-    </ol>
-
-    <footer class="auth-footer">
-      <span>&copy; 2026 menyurat</span>
-      <div>
-        <a href="/privacy" data-i18n="footer.privacy">Kebijakan Privasi</a> &middot;
-        <a href="/terms" data-i18n="footer.terms">Ketentuan Layanan</a> &middot;
-        <a href="mailto:abuse@menyurat.me" data-i18n="footer.contact">Kontak</a>
-      </div>
-    </footer>
   </div>
 
+  <div class="auth-main">
   <div class="auth-card" id="authCard">
     <div class="seg" role="tablist" id="authTabs">
       <button id="tabLogin" role="tab" aria-selected="true" data-i18n="auth.login">Masuk</button>
@@ -1212,7 +1213,12 @@
       </div>
       <div class="fld">
         <label for="loginPassword" data-i18n="auth.password">Kata sandi</label>
-        <input id="loginPassword" type="password" autocomplete="current-password" required>
+        <div class="input-group">
+          <input id="loginPassword" type="password" autocomplete="current-password" required>
+          <button class="peek" type="button" data-peek="loginPassword" aria-label="Tampilkan kata sandi">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M1.5 8s2.4-4 6.5-4 6.5 4 6.5 4-2.4 4-6.5 4-6.5-4-6.5-4Z" stroke="currentColor" stroke-width="1.2"/><circle cx="8" cy="8" r="1.8" stroke="currentColor" stroke-width="1.2"/></svg>
+          </button>
+        </div>
       </div>
       <div class="ts" id="tsLogin"></div>
       <button class="btn btn-primary btn-block" type="submit" data-i18n="auth.login">Masuk</button>
@@ -1285,6 +1291,7 @@
       <p style="margin:12px 0 0"><button class="linkbtn" type="button" data-back data-i18n="auth.back_login">Kembali ke masuk</button></p>
       <div class="auth-msg" id="resetMsg" hidden></div>
     </form>
+  </div>
   </div>
 </div>
 
