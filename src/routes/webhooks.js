@@ -302,6 +302,54 @@ export async function handleWebhookRoutes(request, env, url, user, address) {
     await audit(env, user, "webhook.toggle", address, { id: whId, active: Boolean(nextActive) }, request);
     return json({ ok: true, id: whId, active: nextActive });
   }
+  if (method === "PUT") {
+    if (rank(user.role) < 2) return json({ error: "vip_required", note: "webhook hanya untuk VIP ke atas" }, 403);
+    const rl = await hitRate(env, "wh-test|" + user.id, 15, 5 * 60_000);
+    if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
+    const b = await readJsonObject(request);
+    const whId = String(b.id || "").trim();
+    if (!whId) return json({ error: "id_required" }, 400);
+    const row = await env.DB.prepare(
+      `SELECT id, url, secret FROM webhooks WHERE id = ?1 AND address = ?2`
+    ).bind(whId, address).first();
+    if (!row) return json({ error: "not_found" }, 404);
+    const selfHost = url.hostname.toLowerCase().replace(/^www\./, "");
+    if (!isSafeWebhookUrl(row.url, selfHost) || !(await resolveAndValidateWebhookHost(row.url, selfHost))) {
+      return json({ error: "invalid_url", note: "URL webhook tidak valid atau mengarah ke alamat privat" }, 400);
+    }
+    const whHost = new URL(row.url).hostname.toLowerCase().replace(/\.$/, "");
+    const ownDom = await env.DB.prepare(`SELECT domain FROM domains WHERE domain = ?1 OR ?1 LIKE '%.' || domain LIMIT 1`).bind(whHost).first();
+    if (ownDom) return json({ error: "invalid_url", note: "Webhook tidak boleh mengarah ke domain menyurat sendiri" }, 400);
+
+    const payload = JSON.stringify({
+      event: "webhook.test",
+      inbox: address,
+      sent_at: new Date(now()).toISOString(),
+      test: true,
+    });
+    const headers = { "content-type": "application/json", "user-agent": "menyurat-webhook/1" };
+    if (row.secret) {
+      const plainSecret = await decryptVaultField(env, row.secret, `webhook:${address}`);
+      if (plainSecret) {
+        const ts = String(now());
+        headers["x-menyurat-timestamp"] = ts;
+        headers["x-menyurat-signature"] = "sha256=" + await hmacHex(plainSecret, ts + "." + payload);
+      }
+    }
+    const ctrl = new AbortController();
+    const to = setTimeout(() => ctrl.abort(), 3500);
+    try {
+      const res = await fetch(row.url, { method: "POST", headers, body: payload, redirect: "manual", signal: ctrl.signal });
+      await env.DB.prepare(`UPDATE webhooks SET last_status = ?2, last_at = ?3 WHERE id = ?1`).bind(row.id, res.status, now()).run();
+      await audit(env, user, "webhook.test", address, { id: row.id, status: res.status }, request);
+      return json({ ok: res.ok, status: res.status });
+    } catch {
+      await env.DB.prepare(`UPDATE webhooks SET last_status = -1, last_at = ?2 WHERE id = ?1`).bind(row.id, now()).run();
+      return json({ ok: false, status: -1, error: "delivery_failed" }, 502);
+    } finally {
+      clearTimeout(to);
+    }
+  }
   if (method === "DELETE") {
     const whId = (url.searchParams.get("id") || "").trim();
     if (!whId) return json({ error: "id_required" }, 400);

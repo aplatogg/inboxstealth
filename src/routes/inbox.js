@@ -908,7 +908,11 @@ async function handleMatrixApi(request, env, url, user, p, method) {
     const { results: stRows } = await env.DB.prepare(
       `SELECT status, COUNT(*) AS n FROM matrix_accounts WHERE user_id = ?1 AND status != 'archived' GROUP BY status`
     ).bind(user.id).all();
-    const counts = { all: 0, active: 0, trial: 0, cooldown: 0, burned: 0, otp: 0 };
+    const expiringCutoff = t + 48 * 3600_000;
+    const expRow = await env.DB.prepare(
+      `SELECT COUNT(*) AS n FROM matrix_accounts WHERE user_id = ?1 AND status != 'archived' AND status != 'burned' AND expires_at IS NOT NULL AND expires_at > 0 AND expires_at <= ?2`
+    ).bind(user.id, expiringCutoff).first();
+    const counts = { all: 0, active: 0, trial: 0, cooldown: 0, burned: 0, otp: 0, expiring: Number(expRow ? expRow.n : 0) };
     for (const sr of stRows || []) {
       const k = String(sr.status || "active");
       const cnt = Number(sr.n || 0);
@@ -922,6 +926,9 @@ async function handleMatrixApi(request, env, url, user, p, method) {
     if (["active", "trial", "cooldown", "burned"].includes(statusFilter)) {
       params.push(statusFilter);
       where.push(`status = ?${params.length}`);
+    } else if (statusFilter === "expiring") {
+      params.push(expiringCutoff);
+      where.push(`status != 'burned' AND expires_at IS NOT NULL AND expires_at > 0 AND expires_at <= ?${params.length}`);
     }
     if (q) {
       params.push(`%${q}%`);
@@ -948,8 +955,11 @@ async function handleMatrixApi(request, env, url, user, p, method) {
       ).bind(...params).first();
       total = Number(cntRow ? cntRow.n : 0);
       const offset = (page - 1) * limit;
+      const orderSql = statusFilter === "expiring"
+        ? "expires_at ASC, updated_at DESC"
+        : "updated_at DESC, created_at DESC";
       const { results } = await env.DB.prepare(
-        `SELECT * FROM matrix_accounts WHERE ${whereSql} ORDER BY updated_at DESC, created_at DESC LIMIT ?${params.length + 1} OFFSET ?${params.length + 2}`
+        `SELECT * FROM matrix_accounts WHERE ${whereSql} ORDER BY ${orderSql} LIMIT ?${params.length + 1} OFFSET ?${params.length + 2}`
       ).bind(...params, limit, offset).all();
       list = await enrichMatrixAccountList(env, results || [], t);
       counts.otp = list.filter((a) => !!(a.email_otp || a.totp_code)).length;

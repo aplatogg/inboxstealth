@@ -452,10 +452,18 @@ export const APP_SHELL_HTML = `
             <option value="90">Trial 90 hari</option>
           </select>
           <input id="mxService" placeholder="Nama layanan (opsional)" data-i18n-placeholder="mx.service_ph" maxlength="60" autocomplete="off" aria-label="Layanan">
-          <button class="btn btn-primary" id="mxSpawnBtn" type="button">
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-            <span data-i18n="mx.spawn_btn">Spawn Akun</span>
-          </button>
+          <div style="display:flex;gap:6px;align-items:stretch">
+            <select id="mxCount" aria-label="Jumlah akun" title="Jumlah akun dibuat sekaligus" style="width:68px;flex:none">
+              <option value="1" selected>1x</option>
+              <option value="3">3x</option>
+              <option value="5">5x</option>
+              <option value="10">10x</option>
+            </select>
+            <button class="btn btn-primary" id="mxSpawnBtn" type="button" style="flex:1">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+              <span data-i18n="mx.spawn_btn">Spawn Akun</span>
+            </button>
+          </div>
         </div>
 
         <details class="mx-adv">
@@ -470,6 +478,16 @@ export const APP_SHELL_HTML = `
           </div>
         </details>
         <div class="auth-msg" id="mxSpawnMsg" hidden></div>
+        <div class="mx-batch-out" id="mxBatchOut" hidden>
+          <div class="mx-batch-head">
+            <strong id="mxBatchTitle">Batch selesai</strong>
+            <div style="display:flex;gap:6px">
+              <button class="btn btn-sm" id="mxBatchCopyBtn" type="button">Salin semua (email:password)</button>
+              <button class="btn btn-sm" id="mxBatchCloseBtn" type="button" aria-label="Tutup">×</button>
+            </div>
+          </div>
+          <pre id="mxBatchPre"></pre>
+        </div>
       </div>
 
       <div class="mx-toolbar">

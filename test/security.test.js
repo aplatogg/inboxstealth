@@ -1497,7 +1497,7 @@ describe("12. Post-Audit P0/P1/P2 Regression Suite", () => {
     expect(appSrc).toContain('on("addrPinFilter"');
     expect(appSrc).toContain('data-fav=');
     expect(appSrc).toContain('favorite: next');
-    expect(swSrc).toContain('const CACHE = "menyurat-v55";');
+    expect(swSrc).toContain('const CACHE = "menyurat-v56";');
   });
 
   it("P1: destroys both __Host-mn_session and legacy mn_session on logout and keeps first cookie occurrence", async () => {
@@ -3280,5 +3280,82 @@ describe("20. Second-Pass Reliability & UI Fixes (#2..#14)", () => {
     const okBulkJson = await okBulk.json();
     expect(okBulkJson.affected).toBe(2);
     expect(bulkSql).toContain("UPDATE matrix_accounts SET status = ?1");
+  });
+
+  it("Batch spawn, expiring filter, webhook PUT test, and domain expiry alert", async () => {
+    const { handleInboxRoutes } = await import("../src/routes/inbox.js");
+    const { handleWebhookRoutes } = await import("../src/routes/webhooks.js");
+    const appSrc = fs.readFileSync(path.resolve("public/app.js"), "utf8");
+    const shellSrc = fs.readFileSync(path.resolve("src/app-shell.js"), "utf8");
+
+    expect(shellSrc).toContain('id="mxCount"');
+    expect(shellSrc).toContain('id="mxBatchOut"');
+    expect(appSrc).toContain("mxBatchCopyBtn");
+    expect(appSrc).toContain("data-wh-test");
+    expect(appSrc).toContain("dom-exp-banner");
+
+    // 1. GET /api/matrix?status=expiring includes expiring count and filter
+    let expQuerySql = "";
+    const env = {
+      DB: {
+        prepare(sql) {
+          return {
+            _args: [],
+            bind(...args) { this._args = args; return this; },
+            async first() {
+              if (sql.includes("INSERT INTO rate_limits") && sql.includes("RETURNING")) return { count: 1, window_start: Date.now() };
+              if (sql.includes("expires_at <=")) return { n: 4 };
+              if (sql.includes("SELECT COUNT(*) AS n FROM matrix_accounts")) return { n: 40 };
+              return { n: 0 };
+            },
+            async all() {
+              if (sql.includes("GROUP BY status")) return { results: [{ status: "trial", n: 10 }, { status: "active", n: 30 }] };
+              if (sql.includes("FROM matrix_accounts")) { expQuerySql = sql; return { results: [] }; }
+              return { results: [] };
+            },
+            async run() { return { success: true }; },
+          };
+        },
+        async batch() {},
+      },
+    };
+    const user = { id: "u1", email: "u1@menyurat.me", role: "owner", authType: "session" };
+    const expRes = await handleInboxRoutes(
+      new Request("https://menyurat.me/api/matrix?status=expiring"),
+      env,
+      new URL("https://menyurat.me/api/matrix?status=expiring"),
+      user,
+    );
+    expect(expRes.status).toBe(200);
+    const expJson = await expRes.json();
+    expect(expJson.counts.expiring).toBe(4);
+    expect(expQuerySql).toContain("ORDER BY expires_at ASC");
+
+    // 2. PUT /api/webhook/:addr rejects member (403)
+    const whEnv = {
+      DB: {
+        prepare(sql) {
+          return {
+            bind() { return this; },
+            async first() {
+              if (sql.includes("FROM inboxes WHERE address")) return { address: "a@menyurat.me", user_id: "m1" };
+              return null;
+            },
+          };
+        },
+      },
+    };
+    const whForbidden = await handleWebhookRoutes(
+      new Request("https://menyurat.me/api/webhook/a%40menyurat.me", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id: "w1" }),
+      }),
+      whEnv,
+      new URL("https://menyurat.me/api/webhook/a%40menyurat.me"),
+      { id: "m1", email: "m1@menyurat.me", role: "member", authType: "session" },
+      "a@menyurat.me",
+    );
+    expect(whForbidden.status).toBe(403);
   });
 });

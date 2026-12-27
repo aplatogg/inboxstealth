@@ -2698,14 +2698,16 @@ async function syncMatrixNow(){
 function mxStatusBadge(a){
   const st = a.status || "active";
   let remTxt = "";
+  let isExpiring = false;
   if (a.expires_at) {
     const left = a.expires_at - Date.now();
     remTxt = left > 0 ? " · sisa " + fmtLeft(left) : " · expired";
+    if (st !== "burned" && left <= 48 * 3600_000) isExpiring = true;
   }
   const labels = { active: "Active", trial: "Trial", cooldown: "Cooldown", burned: "Burned" };
   const label = labels[st] || "Active";
   const txt = st === "burned" ? label : label + remTxt;
-  return `<button type="button" class="mx-st-btn" data-mx-cycle-st="${escAttr(a.id)}" title="Klik untuk mengganti status akun (Active -> Trial -> Cooldown -> Burned)"><span class="mx-st-chip is-${escAttr(st)}"><i class="st-dot"></i>${esc(txt)}</span></button>`;
+  return `<button type="button" class="mx-st-btn" data-mx-cycle-st="${escAttr(a.id)}" title="Klik untuk mengganti status akun (Active -> Trial -> Cooldown -> Burned)"><span class="mx-st-chip is-${escAttr(st)}${isExpiring ? " is-expiring" : ""}"><i class="st-dot"></i>${esc(txt)}</span></button>`;
 }
 
 function renderMatrixFilterPills(all){
@@ -2714,6 +2716,7 @@ function renderMatrixFilterPills(all){
   const cur = state.mxStatus || "all";
   const c = state.mxCounts || {};
   const otpCnt = c.otp !== undefined ? c.otp : all.filter((a) => !!(a.email_otp || a.totp_code)).length;
+  const expCnt = c.expiring !== undefined ? c.expiring : all.filter((a) => a.status !== "burned" && a.expires_at && a.expires_at <= Date.now() + 48 * 3600_000).length;
   const actCnt = c.active !== undefined ? c.active : all.filter((a) => (a.status || "active") === "active").length;
   const triCnt = c.trial !== undefined ? c.trial : all.filter((a) => a.status === "trial").length;
   const cooCnt = c.cooldown !== undefined ? c.cooldown : all.filter((a) => a.status === "cooldown").length;
@@ -2722,6 +2725,7 @@ function renderMatrixFilterPills(all){
   const items = [
     ["all", t("mx.filter_all"), allCnt, ""],
     ["otp", t("mx.filter_otp"), otpCnt, "otp"],
+    ["expiring", getLang() === "en" ? "Expiring" : "Segera habis", expCnt, "trial"],
     ["active", "Active", actCnt, "active"],
     ["trial", "Trial", triCnt, "trial"],
     ["cooldown", "Cooldown", cooCnt, "cooldown"],
@@ -3093,43 +3097,89 @@ async function spawnMatrixAccount(presetService, presetDays){
   const msg = $("mxSpawnMsg");
   if (msg) msg.hidden = true;
   const isPreset = typeof presetService === "string" && presetService.length > 0;
+  const count = isPreset ? 1 : Math.max(1, Math.min(10, Number($("mxCount") ? $("mxCount").value : 1) || 1));
   const service = isPreset ? presetService : (($("mxService") && $("mxService").value || "").trim() || "Auto-Detect");
   const btn = $("mxSpawnBtn");
   const presetBtns = document.querySelectorAll("[data-mx-quick]");
   if (btn) btn.disabled = true;
   presetBtns.forEach((b) => { b.disabled = true; });
+  const created = [];
+  let lastInbox = null;
+  let lastErr = null;
   try {
     const trialDays = (isPreset && presetDays !== undefined)
       ? Number(presetDays)
       : Number($("mxTrial") ? $("mxTrial").value : 0);
-    const j = await api("/api/matrix", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        service,
-        tag: ($("mxTag") && $("mxTag").value || "").trim(),
-        domain: $("mxDomain") ? $("mxDomain").value : "",
-        region: $("mxRegion") ? $("mxRegion").value : "random",
-        local: ($("mxLocal") && $("mxLocal").value || "").trim(),
-        trial_days: trialDays > 0 ? trialDays : null,
-        status: trialDays > 0 ? "trial" : "active",
-        username: ($("mxUser") && $("mxUser").value || "").trim(),
-        password: ($("mxPass") && $("mxPass").value || "").trim(),
-        totp_secret: ($("mxTotp") && $("mxTotp").value || "").trim(),
-        opsec_note: ($("mxOpsec") && $("mxOpsec").value || "").trim(),
-        auto_pin: true
-      })
-    });
-    const acc = j.account;
+    const baseTag = ($("mxTag") && $("mxTag").value || "").trim();
+    const baseDomain = $("mxDomain") ? $("mxDomain").value : "";
+    const baseRegion = $("mxRegion") ? $("mxRegion").value : "random";
+    const baseLocal = count === 1 ? ($("mxLocal") && $("mxLocal").value || "").trim() : "";
+    const baseUser = count === 1 ? ($("mxUser") && $("mxUser").value || "").trim() : "";
+    const basePass = ($("mxPass") && $("mxPass").value || "").trim();
+    const baseTotp = count === 1 ? ($("mxTotp") && $("mxTotp").value || "").trim() : "";
+    const baseOpsec = ($("mxOpsec") && $("mxOpsec").value || "").trim();
+
+    for (let i = 0; i < count; i++) {
+      try {
+        const j = await api("/api/matrix", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            service,
+            tag: baseTag,
+            domain: baseDomain,
+            region: baseRegion,
+            local: baseLocal,
+            trial_days: trialDays > 0 ? trialDays : null,
+            status: trialDays > 0 ? "trial" : "active",
+            username: baseUser,
+            password: basePass,
+            totp_secret: baseTotp,
+            opsec_note: baseOpsec,
+            auto_pin: true
+          })
+        });
+        if (j.account) created.push(j.account);
+        if (j.inbox) lastInbox = j.inbox;
+      } catch (err) {
+        lastErr = err;
+        break;
+      }
+    }
+
+    if (!created.length) {
+      if (msg) showMsg(msg, "Gagal spawn akun: " + ((lastErr && lastErr.message) || "error"), "err");
+      return;
+    }
+
     for (const id of ["mxService", "mxTag", "mxLocal", "mxUser", "mxPass", "mxTotp", "mxOpsec"]) {
       if ($(id)) $(id).value = "";
     }
-    try { await navigator.clipboard.writeText(acc.address); } catch {}
-    // Set newly spawned address as active inbox in menyurat.me so live SSE immediately watches it
+    if ($("mxCount")) $("mxCount").value = "1";
+
+    const acc = created[created.length - 1];
+    const batchLines = created.map((a) => a.address + (a.password ? ":" + a.password : "")).join("\n");
+    state._lastBatchText = batchLines;
+
+    if (created.length > 1) {
+      if ($("mxBatchTitle")) $("mxBatchTitle").textContent = `${created.length} akun ${acc.service} dibuat`;
+      if ($("mxBatchPre")) $("mxBatchPre").textContent = batchLines;
+      if ($("mxBatchOut")) $("mxBatchOut").hidden = false;
+      try { await navigator.clipboard.writeText(batchLines); } catch {}
+      toast(`Batch ${created.length} akun ${acc.service} dibuat & disalin (email:password)`);
+    } else {
+      if ($("mxBatchOut")) $("mxBatchOut").hidden = true;
+      try { await navigator.clipboard.writeText(acc.address); } catch {}
+      toast("Spawn " + acc.service + " sukses! Email disalin: " + acc.address);
+    }
+    if (lastErr && msg) {
+      showMsg(msg, `Berhasil ${created.length}/${count} akun. Berhenti: ${lastErr.message}`, "err");
+    }
+
     const isMember = state.me && state.me.role === "member";
     state.address = acc.address;
-    state.expires = (j.inbox && j.inbox.expires_at) || (Date.now() + (isMember ? 7 : 14) * 86400_000);
-    state.pinned  = j.inbox && j.inbox.pinned !== undefined ? !!j.inbox.pinned : !isMember;
+    state.expires = (lastInbox && lastInbox.expires_at) || (Date.now() + (isMember ? 7 : 14) * 86400_000);
+    state.pinned  = lastInbox && lastInbox.pinned !== undefined ? !!lastInbox.pinned : !isMember;
     state.note    = acc.tag ? `${acc.service} (${acc.tag})` : acc.service;
     state.persona = null; state.fixedPassword = null;
     state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
@@ -3137,11 +3187,8 @@ async function spawnMatrixAccount(presetService, presetDays){
     render();
     loadInbox();
     connectSSE();
-    toast("Spawn " + acc.service + " sukses! Email disalin: " + acc.address);
     await loadMatrix();
     loadAddresses();
-  } catch (e) {
-    if (msg) showMsg(msg, "Gagal spawn akun: " + (e.message || "error"), "err");
   } finally {
     spawnMatrixAccount._busy = false;
     if (btn) btn.disabled = false;
@@ -4186,9 +4233,25 @@ function formatDomainExpiryBadge(isoDate){
 function renderAdminDomains(){
   const wrap = $("adminDomainRows");
   if (!wrap) return;
-  const rows = state.adminDomains || [];
-  if (!rows.length){ wrap.innerHTML = '<div class="empty-box" style="margin-top:4px">Belum ada domain.</div>'; return; }
-  wrap.innerHTML = rows.map((d) => `<div class="arow">
+  const raw = state.adminDomains || [];
+  if (!raw.length){ wrap.innerHTML = '<div class="empty-box" style="margin-top:4px">Belum ada domain.</div>'; return; }
+  const todayMs = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate());
+  const daysLeft = (iso) => {
+    if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return Infinity;
+    const ms = Date.parse(iso + "T00:00:00Z");
+    return Number.isFinite(ms) ? Math.round((ms - todayMs) / 86400_000) : Infinity;
+  };
+  const rows = [...raw].sort((a, b) => {
+    const da = daysLeft(a.expires_at);
+    const db = daysLeft(b.expires_at);
+    if (da !== db) return da - db;
+    return String(a.domain || "").localeCompare(String(b.domain || ""));
+  });
+  const urgent = rows.filter((d) => d.is_active && daysLeft(d.expires_at) <= 30);
+  const bannerHtml = urgent.length
+    ? `<div class="dom-exp-banner"><strong>Peringatan masa aktif:</strong> ${urgent.length} domain aktif kadaluarsa dalam &le; 30 hari (${urgent.slice(0, 4).map((d) => `${esc(d.domain)} (${daysLeft(d.expires_at)}h)`).join(", ")}${urgent.length > 4 ? ", …" : ""}).</div>`
+    : "";
+  wrap.innerHTML = bannerHtml + rows.map((d) => `<div class="arow">
       <span class="name">@${esc(d.domain)}</span>
       <span class="chips">
         <span class="chip ${d.is_active ? "ok" : "no"}">${d.is_active ? "aktif" : "nonaktif"}</span>
@@ -4796,6 +4859,16 @@ function bindAppShellEvents(){
   on("mxBulkBurned", "click", () => runMatrixBulk("status", "burned"));
   on("mxBulkDel", "click", () => runMatrixBulk("delete"));
   on("mxBulkClear", "click", () => { state.mxSel.clear(); wrapMxCheckboxes(); syncMxBulkBar(); });
+  on("mxBatchCopyBtn", "click", async () => {
+    const txt = state._lastBatchText || ($("mxBatchPre") ? $("mxBatchPre").textContent : "");
+    if (!txt) return;
+    try {
+      await navigator.clipboard.writeText(txt);
+      flashCopied($("mxBatchCopyBtn"));
+      toast("Batch email:password disalin");
+    } catch { toast("Gagal menyalin", true); }
+  });
+  on("mxBatchCloseBtn", "click", () => { if ($("mxBatchOut")) $("mxBatchOut").hidden = true; });
   on("mxRefreshAllBtn", "click", () => { loadMatrix(); toast("Memperbarui semua OTP Matrix…"); });
   on("mxExportJson", "click", () => exportMatrixVault("json"));
   on("mxExportCsv", "click", () => exportMatrixVault("csv"));
@@ -5291,10 +5364,27 @@ async function loadWebhooks(address){
       ? rows.map((w) => '<div class="drow2"><span class="name mono" style="word-break:break-all">' + esc(w.url) + '</span>' +
           '<span class="status"><span class="chip ' + (!w.active ? "no" : (w.last_status && w.last_status >= 200 && w.last_status < 300 ? "ok" : "no")) + '">' +
           (!w.active ? "Nonaktif" : (w.last_status ? "HTTP " + w.last_status : "belum dipanggil")) + '</span></span>' +
-          '<span class="act" style="display:flex;gap:6px">' +
+          '<span class="act" style="display:flex;gap:6px;flex-wrap:wrap">' +
+          '<button class="btn btn-sm" data-wh-test="' + escAttr(w.id) + '">Test</button>' +
           '<button class="btn btn-sm" data-wh-toggle="' + escAttr(w.id) + '" data-wh-next="' + (w.active ? "0" : "1") + '">' + (w.active ? "Nonaktifkan" : "Aktifkan") + '</button>' +
           '<button class="btn btn-sm" data-wh-del="' + escAttr(w.id) + '">Hapus</button></span></div>').join("")
       : '<div class="empty-box">Belum ada webhook.</div>';
+    wrap.querySelectorAll("[data-wh-test]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        b.disabled = true;
+        try {
+          const r = await api("/api/webhook/" + encodeURIComponent(address), {
+            method: "PUT",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ id: b.dataset.whTest })
+          });
+          toast("Webhook test: HTTP " + (r.status || 200), !r.ok);
+          await loadWebhooks(address);
+        } catch (e) {
+          toast("Webhook test gagal: " + e.message, true);
+          await loadWebhooks(address);
+        } finally { b.disabled = false; }
+      }));
     wrap.querySelectorAll("[data-wh-toggle]").forEach((b) =>
       b.addEventListener("click", async () => {
         try {
