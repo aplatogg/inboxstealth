@@ -63,8 +63,14 @@ async function readBodyWithLimit(request, maxBytes = 1048576) {
 async function handleApi(request, env, url, user) {
   const p = url.pathname, method = request.method;
 
+  if (p.startsWith("/api/admin/")) {
+    if (!user) return json({ error: "unauthorized" }, 401);
+    if (user.role !== "owner" && user.role !== "admin") return json({ error: "forbidden" }, 403);
+  }
+
   if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
-    const bodyLimit = p === "/api/admin/inject"
+    const isStaffSession = Boolean(user && user.authType === "session" && (user.role === "owner" || user.role === "admin"));
+    const bodyLimit = (p === "/api/admin/inject" && isStaffSession)
       ? Math.min(maxMailBytes(env) + 524288, 25 * 1024 * 1024)
       : 1048576;
     const limited = await readBodyWithLimit(request, bodyLimit);

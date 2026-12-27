@@ -308,7 +308,7 @@ function flashCopied(el){
 
 const state = {
   me: null, domains: [], messages: [], selected: null,
-  filter: "all", query: "", address: store.address, expires: store.expires, pinned: store.pinned, persona: null, fixedPassword: null, personaPwVisible: true,
+  filter: "all", query: "", address: store.address, expires: store.expires, pinned: store.pinned, persona: null, fixedPassword: null, personaPwVisible: false,
   read: store.read, view: "inbox", pending: 0, userFilter: "all", users: [], resetRequests: [], lastReset: null, keys: [], audit: [], addressList: [], adminDomains: [], pendingTicket: null,
   stats: null, announcements: [], addrQuery: "", addrPinOnly: false, addrPage: 1, sel: new Set(),
   matrixList: [], mxQuery: "", mxStatus: "all", mxPage: 1, mxPages: 1, mxTotal: 0, mxTotalAll: 0, mxCounts: null, mxSel: new Set(),
@@ -508,7 +508,12 @@ function authTab(which){
 }
 $("forgotLink").addEventListener("click", () => authTab("forgot"));
 document.querySelectorAll("[data-back]").forEach((b) =>
-  b.addEventListener("click", () => { authTab("login"); history.replaceState(null, "", location.pathname); }));
+  b.addEventListener("click", () => {
+    if ($("resetToken")) $("resetToken").value = "";
+    if ($("resetPassword")) $("resetPassword").value = "";
+    authTab("login");
+    history.replaceState(null, "", location.pathname);
+  }));
 
 $("otpForm").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -578,6 +583,19 @@ $("resetForm").addEventListener("submit", async (e) => {
 $("tabLogin").addEventListener("click", () => authTab("login"));
 $("tabRegister").addEventListener("click", () => authTab("register"));
 
+function clearAuthForms(){
+  for (const id of ["loginForm", "registerForm", "otpForm", "forgotForm", "resetForm"]) {
+    const f = $(id);
+    if (f) f.reset();
+  }
+  for (const id of ["loginPassword", "regPassword", "resetPassword"]) {
+    const inp = $(id);
+    if (inp) inp.type = "password";
+  }
+  document.querySelectorAll("[data-peek]").forEach((btn) => btn.setAttribute("aria-pressed", "false"));
+  if ($("resetToken")) $("resetToken").value = "";
+}
+
 $("loginForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const msg = $("loginMsg");
@@ -590,6 +608,7 @@ $("loginForm").addEventListener("submit", async (e) => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ email: $("loginEmail").value, password: $("loginPassword").value, captcha: tsToken("login") })
     });
+    if ($("loginPassword")) { $("loginPassword").value = ""; $("loginPassword").type = "password"; }
     if (j.otp_required){
       state.pendingTicket = j.ticket;
       authTab("otp");
@@ -597,6 +616,7 @@ $("loginForm").addEventListener("submit", async (e) => {
       return;
     }
     state.me = j.user;
+    $("loginForm").reset();
     await enterApp();
     if (j.new_device) toast("Login dari perangkat/IP baru terdeteksi. Cek Sesi aktif di Pengaturan akun.");
   } catch (err){
@@ -633,6 +653,8 @@ $("registerForm").addEventListener("submit", async (e) => {
       })
     });
     if (j.status === "approved" && j.user){
+      $("registerForm").reset();
+      if ($("regPassword")) $("regPassword").type = "password";
       state.me = j.user;
       await enterApp();
     } else {
@@ -2584,6 +2606,7 @@ function renderAddresses(){
 
 function jumpToMatrixForAddress(address){
   if (!address) return;
+  state.mxPage = 1;
   state.mxQuery = address;
   state.mxStatus = "all";
   if ($("mxSearch")) $("mxSearch").value = address;
@@ -3035,8 +3058,7 @@ async function cycleMatrixStatus(id){
 }
 
 async function exportMatrixVault(fmt){
-  let rows = state.matrixList || [];
-  if (!rows.length) { toast("Belum ada akun untuk diekspor", true); return; }
+  let rows = [];
   try {
     const j = await api("/api/matrix/export");
     rows = j.accounts || [];
@@ -4124,12 +4146,26 @@ function renderTOTP(){
   if (!$("totpChip")) return;
   $("totpChip").textContent = t.enabled ? "aktif" : "nonaktif";
   $("totpChip").className = "chip " + (t.enabled ? "ok" : "");
-  $("totpOff").hidden = !!t.enabled;
+  const inSetup = !t.enabled && $("totpSetup") && !$("totpSetup").hidden;
+  $("totpOff").hidden = !!t.enabled || inSetup;
   $("totpOn").hidden = !t.enabled;
   if (t.enabled) $("totpLeft").textContent = String(t.recovery_left || 0);
 }
 
 let _pendingTotpPass = "";
+
+function clearTotpSetupState(){
+  _pendingTotpPass = "";
+  if ($("totpSecret")) {
+    $("totpSecret").textContent = "—";
+    $("totpSecret").onclick = null;
+  }
+  if ($("totpQrImg")) $("totpQrImg").removeAttribute("src");
+  if ($("totpQrWrap")) $("totpQrWrap").hidden = true;
+  if ($("totpCode")) $("totpCode").value = "";
+  if ($("totpSetup")) $("totpSetup").hidden = true;
+  if ($("totpOff")) $("totpOff").hidden = !!(state.totp && state.totp.enabled);
+}
 
 async function totpStart(){
   const msg = $("totpMsg"); msg.hidden = true;
@@ -4139,6 +4175,8 @@ async function totpStart(){
     if ($("totpSetupPass")) $("totpSetupPass").focus();
     return;
   }
+  const btn = $("totpStart");
+  if (btn) btn.disabled = true;
   try {
     const j = await api("/api/auth/2fa/setup", {
       method: "POST",
@@ -4146,6 +4184,7 @@ async function totpStart(){
       body: JSON.stringify({ password: pw })
     });
     _pendingTotpPass = pw;
+    if ($("totpSetupPass")) $("totpSetupPass").value = "";
     $("totpSecret").textContent = j.secret;
     $("totpSecret").onclick = async () => {
       try { await navigator.clipboard.writeText(j.secret); toast("Secret 2FA disalin"); }
@@ -4171,6 +4210,8 @@ async function totpStart(){
   } catch (e){
     const map = { invalid_credentials: "Sandi salah." };
     showMsg(msg, map[e.code] || ("Gagal menyiapkan 2FA: " + e.message), "err");
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -4183,16 +4224,18 @@ async function totpEnable(){
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ code: $("totpCode").value, password: pw })
     });
-    _pendingTotpPass = "";
     if ($("totpSetupPass")) $("totpSetupPass").value = "";
+    clearTotpSetupState();
     $("totpCodesList").textContent = (j.recovery_codes || []).join("\n");
     $("totpCodes").hidden = false;
-    $("totpSetup").hidden = true;
     toast("2FA aktif. Simpan kode cadangan.");
     await loadTOTP();
   } catch (e){
     const map = { invalid_code: "Kode salah, coba lagi.", setup_required: "Mulai ulang proses aktivasi.", invalid_credentials: "Sandi salah. Mulai ulang proses aktivasi." };
     showMsg(msg, map[e.code] || ("Gagal: " + e.message), "err");
+    if (e.code === "invalid_credentials" || e.code === "setup_required") {
+      clearTotpSetupState();
+    }
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -4558,11 +4601,17 @@ function closeNav(){
 }
 
 function resetClientSession(opts = {}){
-  state.me = null; state.address = ""; state.expires = 0; state.pinned = false; state.note = null; state.persona = null; state.fixedPassword = null; state.personaPwVisible = true;
+  state.me = null; state.address = ""; state.expires = 0; state.pinned = false; state.note = null; state.persona = null; state.fixedPassword = null; state.personaPwVisible = false;
   state.messages = []; state.selected = null; state.seen = null; state.seenReady = false; state.read = new Set();
   try { localStorage.removeItem("menyurat.read"); } catch {}
   if (state.sel) state.sel.clear();
   syncBulkBar();
+  if (state.mxSel) state.mxSel.clear();
+  syncMxBulkBar();
+  state._lastBatchText = "";
+  if ($("mxBatchPre")) $("mxBatchPre").textContent = "";
+  if ($("mxBatchOut")) $("mxBatchOut").hidden = true;
+  if ($("whMsg")) { $("whMsg").textContent = ""; $("whMsg").hidden = true; }
   state.allMessages = []; state.allTotal = 0; state.allSelected = null; state.allSelectedAddr = ""; state.allSeen = null; state.allSeenReady = false;
   state.allFilter = "all"; state.allAddrFilter = ""; state.filter = "all"; state.mxStatus = "all"; state.userFilter = "all";
   [["tabAll","all"],["tabPrimary","primary"],["tabPromo","promo"],["tabSpam","spam"],["tabUnread","unread"]].forEach(([id, val]) => {
@@ -4603,9 +4652,8 @@ function resetClientSession(opts = {}){
   if ($("msgList")) $("msgList").innerHTML = "";
   if ($("allMsgList")) $("allMsgList").innerHTML = "";
   if ($("banner")) { $("banner").innerHTML = ""; $("banner").hidden = true; }
-  if ($("totpQrImg")) $("totpQrImg").removeAttribute("src");
-  _pendingTotpPass = "";
-  for (const id of ["mxePass", "mxeTotp", "mxeApiKey", "mxeRecovery", "tgBotToken", "tgChatId", "cmpTo", "cmpSubject", "cmpBody", "addrSearch", "mxSearch", "searchInput", "mobileSearchInput", "allMobileSearchInput", "pwCurrent", "pwNext", "cuPass", "cuEmail", "cuName", "localInput", "totpSetupPass", "totpPass"]) {
+  clearTotpSetupState();
+  for (const id of ["mxePass", "mxeTotp", "mxeApiKey", "mxeRecovery", "mxService", "mxTag", "mxLocal", "mxUser", "mxPass", "mxTotp", "mxOpsec", "whUrl", "totpCode", "tgBotToken", "tgChatId", "cmpTo", "cmpSubject", "cmpBody", "addrSearch", "mxSearch", "searchInput", "mobileSearchInput", "allMobileSearchInput", "pwCurrent", "pwNext", "cuPass", "cuEmail", "cuName", "localInput", "totpSetupPass", "totpPass"]) {
     if ($(id)) $(id).value = "";
   }
   if ($("tgBotToken")) $("tgBotToken").placeholder = "Bot Token (mis. 123456789:AA...)";
@@ -4640,6 +4688,7 @@ function resetClientSession(opts = {}){
   if (evtSource) { try { evtSource.close(); } catch {} evtSource = null; }
   setSseLive(false);
   disconnectAllSSE();
+  clearAuthForms();
   if ($("appShell")) $("appShell").hidden = true;
   $("authScreen").hidden = false;
   authTab("login");
@@ -4670,6 +4719,18 @@ function bindAppShellEvents(){
   });
   on("personaBtn", "click", openPersonaDialog);
   on("personaCloseBtn", "click", () => { const d = $("personaDlg"); if (d) d.close(); });
+  if ($("personaDlg")) {
+    $("personaDlg").addEventListener("close", () => {
+      state.personaPwVisible = false;
+      if ($("personaGrid")) $("personaGrid").innerHTML = "";
+    });
+  }
+  if ($("whDlg")) {
+    $("whDlg").addEventListener("close", () => {
+      if ($("whMsg")) { $("whMsg").textContent = ""; $("whMsg").hidden = true; }
+      if ($("whUrl")) $("whUrl").value = "";
+    });
+  }
   on("personaRegPick", "change", regeneratePersona);
   on("personaRegenBtn", "click", regeneratePersona);
   on("personaCopyAllBtn", "click", () => {
@@ -4724,6 +4785,10 @@ function bindAppShellEvents(){
   });
   on("totpStart", "click", totpStart);
   on("totpEnable", "click", totpEnable);
+  on("totpCancel", "click", () => {
+    if ($("totpMsg")) $("totpMsg").hidden = true;
+    clearTotpSetupState();
+  });
   on("totpDisable", "click", totpDisable);
 
   on("newTop", "click", openNewDialog);
@@ -4894,7 +4959,11 @@ function bindAppShellEvents(){
       toast("Batch email:password disalin");
     } catch { toast("Gagal menyalin", true); }
   });
-  on("mxBatchCloseBtn", "click", () => { if ($("mxBatchOut")) $("mxBatchOut").hidden = true; });
+  on("mxBatchCloseBtn", "click", () => {
+    state._lastBatchText = "";
+    if ($("mxBatchPre")) $("mxBatchPre").textContent = "";
+    if ($("mxBatchOut")) $("mxBatchOut").hidden = true;
+  });
   on("mxRefreshAllBtn", "click", () => { loadMatrix(); toast("Memperbarui semua OTP Matrix…"); });
   on("mxExportJson", "click", () => exportMatrixVault("json"));
   on("mxExportCsv", "click", () => exportMatrixVault("csv"));
@@ -5907,7 +5976,9 @@ async function sendOutboundEmail(e){
   setInterval(() => { if (state.me && isStaff() && state.view === "users" && !document.hidden && !document.querySelector("#userTable details.rowmenu[open]")) loadUsers(); }, 20000);
   const rm = location.hash.match(/#\/reset\?token=(.+)$/);
   if (rm){
-    $("resetToken").value = decodeURIComponent(rm[1]);
+    let tok = rm[1];
+    try { tok = decodeURIComponent(rm[1]); } catch {}
+    $("resetToken").value = tok;
     try { history.replaceState(null, "", location.pathname + location.search); } catch {}
     authTab("reset");
     return;

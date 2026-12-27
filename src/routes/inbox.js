@@ -940,6 +940,8 @@ async function handleMatrixApi(request, env, url, user, p, method) {
     let list = [];
     let total = 0;
     if (statusFilter === "otp") {
+      const otpRl = await hitRate(env, "mx-otp|" + user.id, 30, 5 * 60_000);
+      if (!otpRl.ok) return json({ error: "too_many_requests", retry_after: otpRl.retry }, 429);
       const { results } = await env.DB.prepare(
         `SELECT * FROM matrix_accounts WHERE ${whereSql} ORDER BY updated_at DESC, created_at DESC LIMIT 500`
       ).bind(...params).all();
@@ -1611,17 +1613,28 @@ export async function handleInboxRoutes(request, env, url, user) {
       });
     }
     if (fmt === "zip") {
-      const MAX_EML_ZIP_BYTES = 25 * 1024 * 1024;
-      let totalEmlBytes = 0;
+      const MAX_ZIP_BYTES = 18 * 1024 * 1024;
+      const csvBytes = new TextEncoder().encode("\uFEFF" + [HEADER.join(",")].concat(rows.map(csvLine)).join("\r\n"));
+      const jsonBytes = new TextEncoder().encode(JSON.stringify(
+        rows.map(({ raw_key, html_body, text_body, ...m }) => ({
+          ...m,
+          text_preview: text_body ? String(text_body).slice(0, 4096) : null,
+          has_html: Boolean(html_body),
+          has_eml: !!raw_key,
+        })),
+        null,
+        2,
+      ));
+      let totalZipBytes = csvBytes.byteLength + jsonBytes.byteLength;
       let truncated = 0;
       const files = [
-        { name: "messages.csv", bytes: "\uFEFF" + [HEADER.join(",")].concat(rows.map(csvLine)).join("\r\n") },
-        { name: "messages.json", bytes: JSON.stringify(rows.map(({ raw_key, ...m }) => ({ ...m, has_eml: !!raw_key })), null, 2) },
+        { name: "messages.csv", bytes: csvBytes },
+        { name: "messages.json", bytes: jsonBytes },
       ];
       let emlFetched = 0;
       for (const m of rows) {
         if (!m.raw_key) continue;
-        if (emlFetched >= 35 || (m.raw_size && totalEmlBytes + Number(m.raw_size) > MAX_EML_ZIP_BYTES)) {
+        if (emlFetched >= 35 || (m.raw_size && totalZipBytes + Number(m.raw_size) > MAX_ZIP_BYTES)) {
           truncated++;
           continue;
         }
@@ -1631,15 +1644,15 @@ export async function handleInboxRoutes(request, env, url, user) {
         const buf = obj.body instanceof Uint8Array
           ? obj.body
           : new Uint8Array(await new Response(obj.body).arrayBuffer());
-        if (totalEmlBytes + buf.byteLength > MAX_EML_ZIP_BYTES) {
+        if (totalZipBytes + buf.byteLength > MAX_ZIP_BYTES) {
           truncated++;
           continue;
         }
-        totalEmlBytes += buf.byteLength;
+        totalZipBytes += buf.byteLength;
         files.push({ name: `eml/${m.id}.eml`, bytes: buf });
       }
       if (truncated > 0) {
-        files.push({ name: "TRUNCATED.txt", bytes: `${truncated} older .eml file(s) omitted to stay within the 25 MB archive limit.` });
+        files.push({ name: "TRUNCATED.txt", bytes: `${truncated} older .eml file(s) omitted to stay within the 18 MB archive limit.` });
       }
       return new Response(zipStore(files), {
         headers: { "content-type": "application/zip", "content-disposition": `attachment; filename="${base}.zip"`, "cache-control": "no-store" },

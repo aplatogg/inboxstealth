@@ -1,7 +1,7 @@
 {
   "name": "inboxstealth",
   "version": "1.0.0",
-  "private": false,
+  "private": true,
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",

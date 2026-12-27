@@ -3626,3 +3626,116 @@ describe("24. Security Review Batch (Medium #1-#4 & Low #5-#11)", () => {
     expect(parsed.attachments.length).toBeLessThanOrEqual(20);
   });
 });
+
+describe("25. Full Audit Follow-up (High #1-#3, Medium #4-#7, Low #8-#14)", () => {
+  it("High #1: unauthenticated /api/admin/inject returns 401 before buffering body", async () => {
+    let pullCount = 0;
+    const hugeStream = new ReadableStream({
+      pull(ctrl) {
+        pullCount += 1;
+        if (pullCount > 40) { ctrl.close(); return; }
+        ctrl.enqueue(new Uint8Array(64 * 1024));
+      },
+    });
+    const res = await worker.fetch(new Request("https://menyurat.me/api/admin/inject", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: hugeStream,
+      duplex: "half",
+    }), { DB: { prepare() { return { bind() { return this; }, async first() { return null; } }; } } });
+    expect(res.status).toBe(401);
+    expect(pullCount).toBeLessThanOrEqual(1);
+  });
+
+  it("Medium #7 & Low #8/#10: streamToBytes cancels oversized stream, ingest cleans orphan attachments on duplicate race, and parseEmail caps 300 parts", async () => {
+    const { streamToBytes } = await import("../src/utils.js");
+    let cancelled = false;
+    const bigStream = new ReadableStream({
+      pull(ctrl) { ctrl.enqueue(new Uint8Array(1024)); },
+      cancel() { cancelled = true; },
+    });
+    const out = await streamToBytes(bigStream, 512);
+    expect(out).toBeNull();
+    expect(cancelled).toBe(true);
+
+    const { ingest } = await import("../src/email-handler.js");
+    const kv = new Map();
+    const env = {
+      FILE_KV: {
+        async put(k, v) { kv.set(k, v); },
+        async delete(k) { kv.delete(k); },
+      },
+      DB: {
+        prepare(sql) {
+          return {
+            _args: [],
+            bind(...args) { this._args = args; return this; },
+            async first() { return null; },
+            async run() {
+              if (sql.includes("INSERT OR IGNORE INTO messages")) return { success: true, meta: { changes: 0 } };
+              return { success: true, meta: { changes: 1 } };
+            },
+          };
+        },
+      },
+    };
+    const box = { address: "a@menyurat.me", domain: "menyurat.me", user_id: "u1", created_at: 1, expires_at: Date.now() + 3600_000, pinned: 0 };
+    const rawWithAtt = new TextEncoder().encode(
+      `Message-ID: <dup@ex.test>\r\nFrom: s@ex.test\r\nContent-Type: multipart/mixed; boundary="B2"\r\n\r\n--B2\r\nContent-Type: application/octet-stream; name="a.bin"\r\nContent-Disposition: attachment; filename="a.bin"\r\n\r\nHELLO\r\n--B2--`
+    );
+    await ingest(env, "a@menyurat.me", rawWithAtt, box, { skipRateLimit: true });
+    const attKeys = [...kv.keys()].filter((k) => k.startsWith("att/"));
+    expect(attKeys.length).toBe(0);
+
+    const { parseEmail } = await import("../src/mime.js");
+    const parts300 = Array.from({ length: 300 }, (_, i) =>
+      `--B3\r\nContent-Type: application/octet-stream; name="f${i}.bin"\r\nContent-Disposition: attachment; filename="f${i}.bin"\r\n\r\nD${i}`
+    ).join("\r\n");
+    const p300 = parseEmail(`From: a@b.com\r\nSubject: P300\r\nContent-Type: multipart/mixed; boundary="B3"\r\n\r\n${parts300}\r\n--B3--`);
+    expect(p300.attachments.length).toBeLessThanOrEqual(20);
+  });
+
+  it("Low #9: GET /api/matrix?status=otp enforces per-user rate limit", async () => {
+    const { handleInboxRoutes } = await import("../src/routes/inbox.js");
+    const env = {
+      DB: {
+        prepare(sql) {
+          return {
+            _args: [],
+            bind(...args) { this._args = args; return this; },
+            async first() {
+              if (sql.includes("SELECT COUNT(*) AS n FROM matrix_accounts")) return { n: 1 };
+              if (sql.includes("INSERT INTO rate_limits") && sql.includes("RETURNING")) {
+                return { count: 99, window_start: Date.now() };
+              }
+              return null;
+            },
+            async all() { return { results: [{ status: "active", n: 1 }] }; },
+          };
+        },
+      },
+    };
+    const res = await handleInboxRoutes(
+      new Request("https://menyurat.me/api/matrix?status=otp"),
+      env,
+      new URL("https://menyurat.me/api/matrix?status=otp"),
+      { id: "u1", email: "u1@menyurat.me", role: "owner", authType: "session" },
+    );
+    expect(res.status).toBe(429);
+  });
+
+  it("High #2/#3, Medium #4/#5, Low #11-#14: frontend secret hygiene, 2FA cancel, URIError guard, and private package.json", () => {
+    const appJs = fs.readFileSync(path.resolve("public/app.js"), "utf8");
+    const shellJs = fs.readFileSync(path.resolve("src/app-shell.js"), "utf8");
+    const pkg = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8"));
+
+    expect(pkg.private).toBe(true);
+    expect(shellJs).toContain('id="totpCancel"');
+    expect(appJs).toContain("function clearAuthForms()");
+    expect(appJs).toContain("function clearTotpSetupState()");
+    expect(appJs).toContain("personaPwVisible: false");
+    expect(appJs).toContain('state._lastBatchText = ""');
+    expect(appJs).toContain('try { tok = decodeURIComponent(rm[1]); } catch {}');
+    expect(appJs).toContain("state.mxPage = 1;");
+  });
+});

@@ -482,7 +482,10 @@ export async function streamToBytes(stream, limit = 10 * 1024 * 1024) {
     if (done) break;
     chunks.push(value);
     total += value.length;
-    if (total > limit) break;
+    if (total > limit) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
   }
   const buf = new Uint8Array(total);
   let off = 0;

@@ -200,7 +200,12 @@ export async function ingest(env, to, bytes, preloadedBox = null, options = {}) 
     to, finalSubj, clipBody(parsed.text) || null, clipBody(parsed.html) || null,
     bytes.length, t, exp, rawKey, uploadedAtts.length, category, spam_score
   ).run();
-  if (ins && ins.meta && ins.meta.changes === 0) return msgId;
+  if (ins && ins.meta && ins.meta.changes === 0) {
+    if (store(env) && uploadedAtts.length) {
+      await deleteFilesBatched(env, uploadedAtts.map((a) => a.key)).catch(() => {});
+    }
+    return msgId;
+  }
 
   try {
     for (const a of uploadedAtts) {
@@ -282,8 +287,8 @@ export async function handleEmail(message, env, ctx = null) {
   const box = await inboxRowOrRestoreFromMatrix(env, to);
   if (!box || (box.expires_at <= now() && !box.pinned)) return;
   const maxBytes = maxMailBytes(env);
-  const bytes = await streamToBytes(message.raw, maxBytes + 1);
-  if (bytes.length > maxBytes) return;
+  const bytes = await streamToBytes(message.raw, maxBytes);
+  if (!bytes || bytes.length > maxBytes) return;
   await ingest(env, to, bytes, box, {
     ctx,
     envelopeFrom: message.from || "",

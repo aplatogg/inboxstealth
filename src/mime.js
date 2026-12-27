@@ -144,7 +144,7 @@ function boundaryOf(contentType) {
   return b || null;
 }
 
-function splitParts(body, boundary) {
+function splitParts(body, boundary, maxParts = MAX_MIME_PARTS) {
   const delim = "--" + boundary;
   const endDelim = delim + "--";
   const parts = [];
@@ -153,11 +153,14 @@ function splitParts(body, boundary) {
     const trimmed = line.trim();
     if (trimmed === delim || trimmed === endDelim) {
       if (trimmed === endDelim) { if (cur) parts.push(cur.join("\n")); cur = null; break; }
-      if (cur) parts.push(cur.join("\n"));
+      if (cur) {
+        parts.push(cur.join("\n"));
+        if (parts.length >= maxParts) { cur = null; break; }
+      }
       cur = [];
     } else if (cur) cur.push(line);
   }
-  if (cur) parts.push(cur.join("\n"));
+  if (cur && parts.length < maxParts) parts.push(cur.join("\n"));
   return parts;
 }
 
@@ -266,7 +269,8 @@ function walk(headerText, body, out, depth, limits = { parts: 0, cids: 0 }) {
   const boundary = boundaryOf(ct);
 
   if (boundary && depth < 5) {
-    for (const part of splitParts(body, boundary)) {
+    const maxParts = Math.max(1, MAX_MIME_PARTS - limits.parts + 1);
+    for (const part of splitParts(body, boundary, maxParts)) {
       if (limits.parts >= MAX_MIME_PARTS) break;
       const sp = splitHeaders(part);
       walk(sp.headerText, sp.body, out, depth + 1, limits);
