@@ -848,29 +848,123 @@ async function handleMatrixApi(request, env, url, user, p, method) {
     return json({ ok: true, added, accounts: list });
   }
 
+  if (p === "/api/matrix/bulk" && method === "POST") {
+    const rl = await hitRate(env, "mx-bulk|" + user.id, 30, 5 * 60_000);
+    if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
+    const b = await readJsonObject(request);
+    const ids = Array.isArray(b.ids)
+      ? Array.from(new Set(b.ids.map((x) => String(x || "").trim()).filter(Boolean))).slice(0, 100)
+      : [];
+    if (!ids.length) return json({ error: "empty_ids", note: "Pilih minimal satu akun." }, 400);
+    const action = String(b.action || "").trim().toLowerCase();
+    const placeholders = ids.map((_, idx) => `?${idx + 3}`).join(",");
+    if (action === "status") {
+      const nextStatus = String(b.status || "").trim().toLowerCase();
+      if (!["active", "trial", "cooldown", "burned"].includes(nextStatus)) {
+        return json({ error: "invalid_status" }, 400);
+      }
+      const res = await env.DB.prepare(
+        `UPDATE matrix_accounts SET status = ?1, updated_at = ?2 WHERE user_id = ?${ids.length + 3} AND id IN (${placeholders.replace(/\?(\d+)/g, (_, n) => "?" + (Number(n)))})`
+      ).bind(nextStatus, t, ...ids, user.id).run();
+      await audit(env, user, "matrix.bulk", user.email, { action, status: nextStatus, count: ids.length }, request);
+      return json({ ok: true, action, affected: Number(res?.meta?.changes ?? ids.length) });
+    }
+    if (action === "delete") {
+      const res = await env.DB.prepare(
+        `UPDATE matrix_accounts SET status = 'archived', updated_at = ?1 WHERE user_id = ?2 AND id IN (${ids.map((_, i) => `?${i + 3}`).join(",")})`
+      ).bind(t, user.id, ...ids).run();
+      await audit(env, user, "matrix.bulk", user.email, { action, count: ids.length }, request);
+      return json({ ok: true, action, affected: Number(res?.meta?.changes ?? ids.length) });
+    }
+    return json({ error: "invalid_action" }, 400);
+  }
+
   if (p === "/api/matrix" && method === "GET") {
-    let { results } = await env.DB.prepare(
-      `SELECT * FROM matrix_accounts WHERE user_id = ?1 AND status != 'archived' ORDER BY updated_at DESC, created_at DESC LIMIT 500`
-    ).bind(user.id).all();
+    const page = Math.max(1, Number.parseInt(url.searchParams.get("page") || "1", 10) || 1);
+    const limit = Math.max(1, Math.min(200, Number.parseInt(url.searchParams.get("limit") || "50", 10) || 50));
+    const q = String(url.searchParams.get("q") || "").trim().toLowerCase().slice(0, 120);
+    const statusFilter = String(url.searchParams.get("status") || "all").trim().toLowerCase();
+
+    const totalRow = await env.DB.prepare(
+      `SELECT COUNT(*) AS n FROM matrix_accounts WHERE user_id = ?1 AND status != 'archived'`
+    ).bind(user.id).first();
+    let totalAll = Number(totalRow ? totalRow.n : 0);
     let autoSynced = 0;
-    const totalRow = (!results || results.length === 0)
-      ? await env.DB.prepare(`SELECT COUNT(*) AS n FROM matrix_accounts WHERE user_id = ?1`).bind(user.id).first()
-      : { n: results.length };
-    if ((totalRow ? totalRow.n : 0) === 0 || url.searchParams.get("sync") === "1") {
+
+    if (totalAll === 0 || url.searchParams.get("sync") === "1") {
       if (url.searchParams.get("sync") === "1") {
         const rl = await hitRate(env, "mx-sync|" + user.id, 10, 5 * 60_000);
         if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
       }
       autoSynced = await syncMatrixFromInboxes(env, user.id, t);
       if (autoSynced > 0) {
-        const res2 = await env.DB.prepare(
-          `SELECT * FROM matrix_accounts WHERE user_id = ?1 AND status != 'archived' ORDER BY updated_at DESC, created_at DESC LIMIT 500`
-        ).bind(user.id).all();
-        results = res2.results || [];
+        const rowAfter = await env.DB.prepare(
+          `SELECT COUNT(*) AS n FROM matrix_accounts WHERE user_id = ?1 AND status != 'archived'`
+        ).bind(user.id).first();
+        totalAll = Number(rowAfter ? rowAfter.n : totalAll);
       }
     }
-    const list = await enrichMatrixAccountList(env, results || [], t);
-    return json({ accounts: list, auto_synced: autoSynced });
+
+    const { results: stRows } = await env.DB.prepare(
+      `SELECT status, COUNT(*) AS n FROM matrix_accounts WHERE user_id = ?1 AND status != 'archived' GROUP BY status`
+    ).bind(user.id).all();
+    const counts = { all: 0, active: 0, trial: 0, cooldown: 0, burned: 0, otp: 0 };
+    for (const sr of stRows || []) {
+      const k = String(sr.status || "active");
+      const cnt = Number(sr.n || 0);
+      counts.all += cnt;
+      if (k in counts) counts[k] += cnt;
+    }
+    if (totalAll === 0 && counts.all > 0) totalAll = counts.all;
+
+    const where = ["user_id = ?1", "status != 'archived'"];
+    const params = [user.id];
+    if (["active", "trial", "cooldown", "burned"].includes(statusFilter)) {
+      params.push(statusFilter);
+      where.push(`status = ?${params.length}`);
+    }
+    if (q) {
+      params.push(`%${q}%`);
+      const pIdx = params.length;
+      where.push(`(LOWER(service) LIKE ?${pIdx} OR LOWER(COALESCE(tag,'')) LIKE ?${pIdx} OR LOWER(address) LIKE ?${pIdx} OR LOWER(COALESCE(username,'')) LIKE ?${pIdx} OR LOWER(COALESCE(opsec_note,'')) LIKE ?${pIdx})`);
+    }
+    const whereSql = where.join(" AND ");
+
+    let list = [];
+    let total = 0;
+    if (statusFilter === "otp") {
+      const { results } = await env.DB.prepare(
+        `SELECT * FROM matrix_accounts WHERE ${whereSql} ORDER BY updated_at DESC, created_at DESC LIMIT 500`
+      ).bind(...params).all();
+      const enriched = await enrichMatrixAccountList(env, results || [], t);
+      const otpOnly = enriched.filter((a) => !!(a.email_otp || a.totp_code));
+      total = otpOnly.length;
+      counts.otp = total;
+      const offset = (page - 1) * limit;
+      list = otpOnly.slice(offset, offset + limit);
+    } else {
+      const cntRow = await env.DB.prepare(
+        `SELECT COUNT(*) AS n FROM matrix_accounts WHERE ${whereSql}`
+      ).bind(...params).first();
+      total = Number(cntRow ? cntRow.n : 0);
+      const offset = (page - 1) * limit;
+      const { results } = await env.DB.prepare(
+        `SELECT * FROM matrix_accounts WHERE ${whereSql} ORDER BY updated_at DESC, created_at DESC LIMIT ?${params.length + 1} OFFSET ?${params.length + 2}`
+      ).bind(...params, limit, offset).all();
+      list = await enrichMatrixAccountList(env, results || [], t);
+      counts.otp = list.filter((a) => !!(a.email_otp || a.totp_code)).length;
+    }
+
+    return json({
+      accounts: list,
+      total,
+      total_all: totalAll,
+      page,
+      limit,
+      pages: Math.max(1, Math.ceil(total / limit)),
+      counts,
+      auto_synced: autoSynced,
+    });
   }
 
   if (p === "/api/matrix" && method === "POST") {

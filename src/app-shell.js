@@ -181,6 +181,7 @@ export const APP_SHELL_HTML = `
               <div class="row-input">
                 <input id="localInput" placeholder="tulis nama atau kosongkan untuk acak" data-i18n-placeholder="setup.name_ph" maxlength="64" autocomplete="off">
                 <select id="domainSelect" aria-label="Domain"></select>
+                <button type="button" class="btn btn-sm fav-dom-btn" id="domainFavBtn" title="Favoritkan domain ini" aria-label="Favoritkan domain">☆</button>
                 <button class="btn btn-primary" id="createBtn" data-i18n="setup.create">Buat alamat</button>
               </div>
               <span class="hint" id="premHint" hidden data-i18n="setup.prem_hint">Domain bertanda premium khusus untuk pengguna VIP ke atas.</span>
@@ -416,7 +417,10 @@ export const APP_SHELL_HTML = `
         </div>
 
         <div class="mx-grid-form mx-spawn-main">
-          <select id="mxDomain" aria-label="Domain email"></select>
+          <div class="mx-dom-wrap">
+            <select id="mxDomain" aria-label="Domain email"></select>
+            <button type="button" class="btn btn-sm fav-dom-btn" id="mxDomainFavBtn" title="Favoritkan domain ini" aria-label="Favoritkan domain">☆</button>
+          </div>
           <select id="mxRegion" class="region-select" aria-label="Region identitas">
             <option value="random">Worldwide</option>
             <option value="eu">Eropa (Acak)</option>
@@ -495,15 +499,26 @@ export const APP_SHELL_HTML = `
         <div class="mx-filter-pills" id="mxFilterPills" role="group" aria-label="Filter status akun"></div>
       </div>
 
+      <div class="bulkbar" id="mxBulkBar" hidden>
+        <span class="n" id="mxBulkCount">0 dipilih</span>
+        <button class="btn btn-sm" id="mxBulkActive" type="button">Set Active</button>
+        <button class="btn btn-sm" id="mxBulkCooldown" type="button">Set Cooldown</button>
+        <button class="btn btn-sm" id="mxBulkBurned" type="button">Set Burned</button>
+        <span class="sp"></span>
+        <button class="btn btn-sm danger" id="mxBulkDel" type="button" data-i18n="mx.bulk_del">Hapus</button>
+        <button class="btn btn-sm" id="mxBulkClear" type="button" data-i18n="auth.cancel">Batal</button>
+      </div>
+
       <div class="mx-table-wrap">
         <div class="mx-thead">
-          <span data-i18n="mx.col_service">Layanan</span>
+          <span style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="mxSelAll" class="mx-row-chk" style="margin:0" aria-label="Pilih semua di halaman ini"><span data-i18n="mx.col_service">Layanan</span></span>
           <span data-i18n="mx.col_identity">Identitas &amp; Kredensial</span>
           <span>2FA TOTP</span>
           <span style="text-align:right;padding-right:36px">Email OTP</span>
           <span></span>
         </div>
         <div class="mx-list" id="matrixRows"></div>
+        <div class="pager" id="mxPager" hidden style="padding:12px 16px"></div>
       </div>
     </section>
 

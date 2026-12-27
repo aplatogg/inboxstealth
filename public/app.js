@@ -12,7 +12,9 @@ const store = {
   get domain(){ return localStorage.getItem("menyurat.domain") || "" },
   set domain(v){ v ? localStorage.setItem("menyurat.domain", v) : localStorage.removeItem("menyurat.domain") },
   get lang(){ return localStorage.getItem("menyurat.lang") === "en" ? "en" : "id" },
-  set lang(v){ localStorage.setItem("menyurat.lang", v === "en" ? "en" : "id") }
+  set lang(v){ localStorage.setItem("menyurat.lang", v === "en" ? "en" : "id") },
+  get favDomains(){ try { const a = JSON.parse(localStorage.getItem("menyurat.favDomains") || "[]"); return Array.isArray(a) ? a.map((x) => String(x || "").toLowerCase()).filter(Boolean) : []; } catch { return []; } },
+  set favDomains(list){ localStorage.setItem("menyurat.favDomains", JSON.stringify(Array.isArray(list) ? list : [])); }
 };
 
 const I18N = {
@@ -125,7 +127,8 @@ const I18N = {
     "mx.add_pw_btn": "+ Sandi",
     "mx.pw_copied": "Password 18-char dibuat & disalin ke clipboard",
     "mx.empty_filter": "Tidak ada akun yang cocok dengan filter.",
-    "mx.empty_list": "Belum ada akun di Account Matrix. Pilih preset atau klik Spawn Akun di atas."
+    "mx.empty_list": "Belum ada akun di Account Matrix. Pilih preset atau klik Spawn Akun di atas.",
+    "mx.bulk_del": "Hapus"
   },
   en: {
     "brand.sub": "disposable inbox",
@@ -236,7 +239,8 @@ const I18N = {
     "mx.add_pw_btn": "+ Password",
     "mx.pw_copied": "18-char password generated & copied to clipboard",
     "mx.empty_filter": "No accounts match the current filter.",
-    "mx.empty_list": "No accounts in Account Matrix yet. Pick a preset or click Spawn Account above."
+    "mx.empty_list": "No accounts in Account Matrix yet. Pick a preset or click Spawn Account above.",
+    "mx.bulk_del": "Delete"
   }
 };
 
@@ -307,7 +311,7 @@ const state = {
   filter: "all", query: "", address: store.address, expires: store.expires, pinned: store.pinned, persona: null, fixedPassword: null, personaPwVisible: true,
   read: store.read, view: "inbox", pending: 0, userFilter: "all", users: [], resetRequests: [], lastReset: null, keys: [], audit: [], addressList: [], adminDomains: [], pendingTicket: null,
   stats: null, announcements: [], addrQuery: "", addrPinOnly: false, addrPage: 1, sel: new Set(),
-  matrixList: [], mxQuery: "", mxStatus: "all",
+  matrixList: [], mxQuery: "", mxStatus: "all", mxPage: 1, mxPages: 1, mxTotal: 0, mxTotalAll: 0, mxCounts: null, mxSel: new Set(),
   allMessages: [], allTotal: 0, allSelected: null, allSelectedAddr: "", allFilter: "all", allAddrFilter: "", allQuery: "", allSeen: null, allSeenReady: false
 };
 
@@ -744,6 +748,17 @@ async function loadDomains(){
   if (state.view === "domains") renderTitle();
 }
 
+function toggleFavDomain(domain){
+  const d = String(domain || "").trim().toLowerCase();
+  if (!d) return;
+  const cur = new Set(store.favDomains);
+  const added = !cur.has(d);
+  if (added) cur.add(d); else cur.delete(d);
+  store.favDomains = [...cur];
+  renderDomainControls();
+  toast(added ? ("★ " + d + " difavoritkan") : (d + " dihapus dari favorit"));
+}
+
 function renderDomainControls(){
   const sel = $("domainSelect");
   sel.innerHTML = "";
@@ -756,8 +771,10 @@ function renderDomainControls(){
   const preferred = store.domain || (state.address && state.address.split("@")[1]) || "";
   let picked = "";
   const memberOnly = !state.me || state.me.role === "member";
-  const premiumList = state.domains.filter((d) => !!d.is_premium);
-  const standardList = state.domains.filter((d) => !d.is_premium);
+  const favSet = new Set(store.favDomains);
+  const favList = state.domains.filter((d) => favSet.has(String(d.domain || "").toLowerCase()));
+  const premiumList = state.domains.filter((d) => !favSet.has(String(d.domain || "").toLowerCase()) && !!d.is_premium);
+  const standardList = state.domains.filter((d) => !favSet.has(String(d.domain || "").toLowerCase()) && !d.is_premium);
   const appendOpt = (parent, d) => {
     const locked = !!d.is_premium && memberOnly;
     const o = document.createElement("option");
@@ -768,15 +785,25 @@ function renderDomainControls(){
     if (!locked && d.domain === preferred) picked = d.domain;
     if (!picked && !locked && d.is_default) picked = d.domain;
   };
-  if (premiumList.length > 0 && standardList.length > 0) {
-    const pg = document.createElement("optgroup");
-    pg.label = "★ Premium";
-    for (const d of premiumList) appendOpt(pg, d);
-    sel.appendChild(pg);
-    const sg = document.createElement("optgroup");
-    sg.label = "Standard";
-    for (const d of standardList) appendOpt(sg, d);
-    sel.appendChild(sg);
+  if (favList.length > 0 || (premiumList.length > 0 && standardList.length > 0)) {
+    if (favList.length > 0) {
+      const fg = document.createElement("optgroup");
+      fg.label = "★ Favorit";
+      for (const d of favList) appendOpt(fg, d);
+      sel.appendChild(fg);
+    }
+    if (premiumList.length > 0) {
+      const pg = document.createElement("optgroup");
+      pg.label = "★ Premium";
+      for (const d of premiumList) appendOpt(pg, d);
+      sel.appendChild(pg);
+    }
+    if (standardList.length > 0) {
+      const sg = document.createElement("optgroup");
+      sg.label = "Standard";
+      for (const d of standardList) appendOpt(sg, d);
+      sel.appendChild(sg);
+    }
   } else {
     for (const d of state.domains) appendOpt(sel, d);
   }
@@ -785,6 +812,15 @@ function renderDomainControls(){
   if (mxSel) {
     mxSel.innerHTML = sel.innerHTML;
     mxSel.value = sel.value;
+  }
+  const curDom = String(sel.value || "").toLowerCase();
+  const isFav = !!curDom && favSet.has(curDom);
+  for (const btnId of ["domainFavBtn", "mxDomainFavBtn"]) {
+    const fb = $(btnId);
+    if (fb) {
+      fb.textContent = isFav ? "★" : "☆";
+      fb.classList.toggle("is-fav", isFav);
+    }
   }
   $("navDomains").textContent = String(state.domains.length);
   if ($("premHint")) $("premHint").hidden = !(memberOnly && state.domains.some((d) => d.is_premium));
@@ -2086,7 +2122,12 @@ function renderTitle(){
     return;
   }
   if (v === "addresses"){ $("pageTitle").textContent = t("title_addresses"); $("pageSub").textContent = (state.addressList || []).length + " " + t("title_addresses").toLowerCase(); return; }
-  if (v === "matrix"){ $("pageTitle").textContent = "Account Matrix"; $("pageSub").textContent = (state.matrixList || []).length + " · Identity, Live 2FA TOTP & Email OTP"; return; }
+  if (v === "matrix"){
+    $("pageTitle").textContent = "Account Matrix";
+    const cnt = state.mxTotalAll || (state.matrixList || []).length;
+    $("pageSub").textContent = cnt + " · Identity, Live 2FA TOTP & Email OTP";
+    return;
+  }
   if (v === "account"){ $("pageTitle").textContent = t("title_account"); $("pageSub").innerHTML = esc(state.me ? state.me.email : "") + ' ' + (state.me ? roleBadge(state.me.role) : ""); return; }
   if (v === "audit"){ $("pageTitle").textContent = t("title_log"); $("pageSub").textContent = (state.audit || []).length + ""; return; }
   if (v === "dashboard"){ $("pageTitle").textContent = t("title_overview"); $("pageSub").textContent = "14d stats"; return; }
@@ -2585,8 +2626,19 @@ async function loadMatrix(opts = {}){
   if (loadMatrix._busy) return;
   loadMatrix._busy = true;
   try {
-    const j = await api("/api/matrix");
+    const qs = new URLSearchParams({
+      page: String(state.mxPage || 1),
+      limit: "50",
+      status: state.mxStatus || "all",
+      q: (state.mxQuery || "").trim(),
+    });
+    const j = await api("/api/matrix?" + qs.toString());
     const nextList = stampMatrixTotpExpiry(j.accounts || [], Date.now());
+    state.mxTotal = Number.isFinite(j.total) ? j.total : nextList.length;
+    state.mxTotalAll = Number.isFinite(j.total_all) ? j.total_all : state.mxTotal;
+    state.mxPages = Number.isFinite(j.pages) ? j.pages : 1;
+    state.mxPage = Number.isFinite(j.page) ? j.page : 1;
+    state.mxCounts = j.counts || null;
     if (!state.mxSeenOtps) {
       state.mxSeenOtps = new Map();
       state.mxSeenReady = false;
@@ -2619,7 +2671,7 @@ async function loadMatrix(opts = {}){
   } finally {
     loadMatrix._busy = false;
   }
-  if ($("navMatrix")) $("navMatrix").textContent = String((state.matrixList || []).length);
+  if ($("navMatrix")) $("navMatrix").textContent = String(state.mxTotalAll || (state.matrixList || []).length);
   renderMatrix();
   if (state.view === "matrix") renderTitle();
 }
@@ -2629,14 +2681,12 @@ async function syncMatrixNow(){
   if (btn) btn.disabled = true;
   try {
     const j = await api("/api/matrix/sync", { method: "POST" });
-    state.matrixList = stampMatrixTotpExpiry(j.accounts || [], Date.now());
-    if ($("navMatrix")) $("navMatrix").textContent = String(state.matrixList.length);
-    renderMatrix();
-    renderTitle();
+    state.mxPage = 1;
+    await loadMatrix({ silent: true });
     if (j.added > 0) {
       toast(j.added + " akun baru ditemukan otomatis dari inbox");
     } else {
-      toast("Semua akun dari inbox sudah tersinkron (" + state.matrixList.length + " akun)");
+      toast("Semua akun dari inbox sudah tersinkron (" + (state.mxTotalAll || (state.matrixList || []).length) + " akun)");
     }
   } catch (e) {
     toast("Gagal sinkronisasi: " + e.message, true);
@@ -2662,13 +2712,15 @@ function renderMatrixFilterPills(all){
   const bar = $("mxFilterPills");
   if (!bar) return;
   const cur = state.mxStatus || "all";
-  const otpCnt = all.filter((a) => !!(a.email_otp || a.totp_code)).length;
-  const actCnt = all.filter((a) => (a.status || "active") === "active").length;
-  const triCnt = all.filter((a) => a.status === "trial").length;
-  const cooCnt = all.filter((a) => a.status === "cooldown").length;
-  const burCnt = all.filter((a) => a.status === "burned").length;
+  const c = state.mxCounts || {};
+  const otpCnt = c.otp !== undefined ? c.otp : all.filter((a) => !!(a.email_otp || a.totp_code)).length;
+  const actCnt = c.active !== undefined ? c.active : all.filter((a) => (a.status || "active") === "active").length;
+  const triCnt = c.trial !== undefined ? c.trial : all.filter((a) => a.status === "trial").length;
+  const cooCnt = c.cooldown !== undefined ? c.cooldown : all.filter((a) => a.status === "cooldown").length;
+  const burCnt = c.burned !== undefined ? c.burned : all.filter((a) => a.status === "burned").length;
+  const allCnt = c.all !== undefined ? c.all : all.length;
   const items = [
-    ["all", t("mx.filter_all"), all.length, ""],
+    ["all", t("mx.filter_all"), allCnt, ""],
     ["otp", t("mx.filter_otp"), otpCnt, "otp"],
     ["active", "Active", actCnt, "active"],
     ["trial", "Trial", triCnt, "trial"],
@@ -2681,24 +2733,89 @@ function renderMatrixFilterPills(all){
   bar.querySelectorAll("[data-mx-filter]").forEach((btn) =>
     btn.addEventListener("click", () => {
       state.mxStatus = btn.dataset.mxFilter;
-      renderMatrix();
+      state.mxPage = 1;
+      state.mxSel.clear();
+      syncMxBulkBar();
+      loadMatrix({ silent: true });
+    }));
+}
+
+function syncMxBulkBar(){
+  const bar = $("mxBulkBar");
+  const cnt = state.mxSel ? state.mxSel.size : 0;
+  if (bar) bar.hidden = cnt === 0;
+  if ($("mxBulkCount")) $("mxBulkCount").textContent = cnt + (getLang() === "en" ? " selected" : " dipilih");
+  const all = $("mxSelAll");
+  const rows = state.matrixList || [];
+  if (all) all.checked = rows.length > 0 && rows.every((a) => state.mxSel.has(a.id));
+}
+
+async function runMatrixBulk(action, status){
+  const ids = [...(state.mxSel || [])];
+  if (!ids.length) return;
+  if (action === "delete" && !confirm(`Arsipkan/hapus ${ids.length} akun terpilih dari Account Matrix?`)) return;
+  try {
+    const j = await api("/api/matrix/bulk", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ids, action, status }),
+    });
+    state.mxSel.clear();
+    syncMxBulkBar();
+    toast((j.affected || ids.length) + " akun diperbarui");
+    await loadMatrix({ silent: true });
+  } catch (e) {
+    toast("Gagal bulk action: " + e.message, true);
+  }
+}
+
+function renderMatrixPager(){
+  const pager = $("mxPager");
+  if (!pager) return;
+  const total = state.mxTotal || 0;
+  const pages = state.mxPages || 1;
+  const page = Math.min(pages, Math.max(1, state.mxPage || 1));
+  if (pages <= 1 && total <= 50) {
+    pager.hidden = true;
+    pager.innerHTML = "";
+    return;
+  }
+  const limit = 50;
+  const start = total ? (page - 1) * limit + 1 : 0;
+  const end = Math.min(total, page * limit);
+  const btns = [];
+  btns.push(`<button type="button" class="btn btn-sm pager-btn" data-mx-page="${page - 1}"${page <= 1 ? " disabled" : ""}>&lsaquo;</button>`);
+  const win = 2;
+  const from = Math.max(1, page - win);
+  const to = Math.min(pages, page + win);
+  if (from > 1) btns.push(`<button type="button" class="btn btn-sm pager-btn" data-mx-page="1">1</button>${from > 2 ? '<span class="muted">…</span>' : ""}`);
+  for (let i = from; i <= to; i++) {
+    btns.push(`<button type="button" class="btn btn-sm pager-btn${i === page ? " active" : ""}" data-mx-page="${i}">${i}</button>`);
+  }
+  if (to < pages) btns.push(`${to < pages - 1 ? '<span class="muted">…</span>' : ""}<button type="button" class="btn btn-sm pager-btn" data-mx-page="${pages}">${pages}</button>`);
+  btns.push(`<button type="button" class="btn btn-sm pager-btn" data-mx-page="${page + 1}"${page >= pages ? " disabled" : ""}>&rsaquo;</button>`);
+  pager.innerHTML = `<span class="pager-info">${start}–${end} / ${total}</span><div class="pager-btns">${btns.join("")}</div>`;
+  pager.hidden = false;
+  pager.querySelectorAll("[data-mx-page]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const p = Number(b.dataset.mxPage);
+      if (!Number.isFinite(p) || p < 1 || p > pages || p === page) return;
+      state.mxPage = p;
+      state.mxSel.clear();
+      syncMxBulkBar();
+      loadMatrix({ silent: true });
     }));
 }
 
 function renderMatrix(){
   const wrap = $("matrixRows");
   if (!wrap) return;
-  const all = state.matrixList || [];
-  renderMatrixFilterPills(all);
+  const rows = state.matrixList || [];
+  renderMatrixFilterPills(rows);
+  renderMatrixPager();
+  syncMxBulkBar();
   const q = (state.mxQuery || "").trim().toLowerCase();
   const sf = state.mxStatus || "all";
-  const rows = all.filter((a) => {
-    if (sf === "otp" && !a.email_otp && !a.totp_code) return false;
-    else if (sf !== "all" && sf !== "otp" && (a.status || "active") !== sf) return false;
-    if (!q) return true;
-    const hay = `${a.service || ""} ${a.tag || ""} ${a.address || ""} ${a.username || ""} ${a.opsec_note || ""}`.toLowerCase();
-    return hay.includes(q);
-  });
   if (!rows.length) {
     wrap.innerHTML = '<div class="empty-box" style="margin:16px">' +
       (q || sf !== "all" ? esc(t("mx.empty_filter")) : esc(t("mx.empty_list"))) +
@@ -2739,6 +2856,7 @@ function renderMatrix(){
     return `<div class="mx-row" data-mx-id="${escAttr(a.id)}">
       <div class="mx-svc">
         <div class="mx-svc-top">
+          <input type="checkbox" class="mx-row-chk" data-mx-chk="${escAttr(a.id)}"${state.mxSel && state.mxSel.has(a.id) ? " checked" : ""} aria-label="Pilih ${escAttr(a.service)}">
           <span class="mx-svc-name">${esc(a.service)}</span>
           ${a.tag ? `<span class="chip note-chip">${esc(a.tag)}</span>` : ""}
         </div>
@@ -2855,6 +2973,13 @@ function renderMatrix(){
         toast("Akun dihapus dari Matrix");
         loadMatrix();
       } catch (e) { toast("Gagal: " + e.message, true); }
+    }));
+
+  wrap.querySelectorAll("[data-mx-chk]").forEach((cb) =>
+    cb.addEventListener("change", () => {
+      const id = cb.dataset.mxChk;
+      if (cb.checked) state.mxSel.add(id); else state.mxSel.delete(id);
+      syncMxBulkBar();
     }));
 
   tickMatrixTotp();
@@ -4627,12 +4752,50 @@ function bindAppShellEvents(){
     if (state.sel && state.sel.size) { state.sel.clear(); syncBulkBar(); }
     renderAddresses();
   });
+  on("domainFavBtn", "click", () => {
+    const sel = $("domainSelect");
+    if (sel && sel.value) toggleFavDomain(sel.value);
+  });
+  on("mxDomainFavBtn", "click", () => {
+    const sel = $("mxDomain");
+    if (sel && sel.value) toggleFavDomain(sel.value);
+  });
+  on("mxDomain", "change", (e) => {
+    store.domain = e.target.value;
+    renderDomainControls();
+  });
   on("mxSpawnBtn", "click", () => spawnMatrixAccount());
   on("mxService", "keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); spawnMatrixAccount(); } });
   on("mxSyncBtn", "click", syncMatrixNow);
   document.querySelectorAll("[data-mx-quick]").forEach((b) =>
     b.addEventListener("click", () => spawnMatrixAccount(b.dataset.mxQuick, b.dataset.mxDays)));
-  on("mxSearch", "input", (e) => { state.mxQuery = e.target.value; renderMatrix(); });
+  let _mxSearchTimer = null;
+  on("mxSearch", "input", (e) => {
+    state.mxQuery = e.target.value;
+    state.mxPage = 1;
+    state.mxSel.clear();
+    syncMxBulkBar();
+    if (_mxSearchTimer) clearTimeout(_mxSearchTimer);
+    _mxSearchTimer = setTimeout(() => loadMatrix({ silent: true }), 250);
+  });
+  on("mxSelAll", "change", (e) => {
+    const checked = !!e.target.checked;
+    for (const a of state.matrixList || []) {
+      if (checked) state.mxSel.add(a.id); else state.mxSel.delete(a.id);
+    }
+    wrapMxCheckboxes();
+    syncMxBulkBar();
+  });
+  function wrapMxCheckboxes(){
+    document.querySelectorAll("[data-mx-chk]").forEach((cb) => {
+      cb.checked = state.mxSel.has(cb.dataset.mxChk);
+    });
+  }
+  on("mxBulkActive", "click", () => runMatrixBulk("status", "active"));
+  on("mxBulkCooldown", "click", () => runMatrixBulk("status", "cooldown"));
+  on("mxBulkBurned", "click", () => runMatrixBulk("status", "burned"));
+  on("mxBulkDel", "click", () => runMatrixBulk("delete"));
+  on("mxBulkClear", "click", () => { state.mxSel.clear(); wrapMxCheckboxes(); syncMxBulkBar(); });
   on("mxRefreshAllBtn", "click", () => { loadMatrix(); toast("Memperbarui semua OTP Matrix…"); });
   on("mxExportJson", "click", () => exportMatrixVault("json"));
   on("mxExportCsv", "click", () => exportMatrixVault("csv"));
@@ -5614,7 +5777,7 @@ async function sendOutboundEmail(e){
   setInterval(tick, 1000);
   setInterval(() => { if (state.me && state.address && state.view !== "all" && !evtSource && !document.hidden) loadInbox(); }, 15000);
   setInterval(() => { if (state.me && state.view === "all" && !allEvtSource && !document.hidden) loadAllInbox({ silent: true }); }, 10000);
-  setInterval(() => { if (state.me && state.view === "matrix" && !document.hidden && !document.querySelector("#matrixRows details.rowmenu[open]")) loadMatrix({ silent: true }); }, 8000);
+  setInterval(() => { if (state.me && state.view === "matrix" && !document.hidden && (!state.mxSel || state.mxSel.size === 0) && !document.querySelector("#matrixRows details.rowmenu[open]")) loadMatrix({ silent: true }); }, 8000);
   setInterval(() => { if (state.me && isStaff() && state.view === "users" && !document.hidden && !document.querySelector("#userTable details.rowmenu[open]")) loadUsers(); }, 20000);
   const rm = location.hash.match(/#\/reset\?token=(.+)$/);
   if (rm){

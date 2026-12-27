@@ -1,5 +1,5 @@
 /* menyurat service worker - cache aset statis, jaringan utama untuk HTML/API */
-const CACHE = "menyurat-v54";
+const CACHE = "menyurat-v55";
 const ASSETS = ["/favicon.ico", "/icon.svg", "/icon-maskable.svg", "/icon-192.png", "/icon-512.png", "/manifest.webmanifest", "/qrcode.js", "/app.js"];
 
 self.addEventListener("install", (e) => {

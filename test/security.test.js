@@ -1497,7 +1497,7 @@ describe("12. Post-Audit P0/P1/P2 Regression Suite", () => {
     expect(appSrc).toContain('on("addrPinFilter"');
     expect(appSrc).toContain('data-fav=');
     expect(appSrc).toContain('favorite: next');
-    expect(swSrc).toContain('const CACHE = "menyurat-v54";');
+    expect(swSrc).toContain('const CACHE = "menyurat-v55";');
   });
 
   it("P1: destroys both __Host-mn_session and legacy mn_session on logout and keeps first cookie occurrence", async () => {
@@ -3184,5 +3184,101 @@ describe("20. Second-Pass Reliability & UI Fixes (#2..#14)", () => {
     expect(appSrc).not.toContain("disalin: \" + acc.password");
     expect(appSrc).toContain("spawnMatrixAccount._busy");
     expect(appSrc).toContain("flashCopied(b)");
+  });
+
+  it("Matrix pagination, server-side search, bulk actions, and favorite domains", async () => {
+    const { handleInboxRoutes } = await import("../src/routes/inbox.js");
+    const appSrc = fs.readFileSync(path.resolve("public/app.js"), "utf8");
+    const shellSrc = fs.readFileSync(path.resolve("src/app-shell.js"), "utf8");
+
+    expect(shellSrc).toContain('id="mxPager"');
+    expect(shellSrc).toContain('id="mxBulkBar"');
+    expect(appSrc).toContain("function runMatrixBulk(");
+    expect(appSrc).toContain("function toggleFavDomain(");
+    expect(appSrc).toContain("menyurat.favDomains");
+
+    let bulkSql = "";
+    const env = {
+      DB: {
+        prepare(sql) {
+          return {
+            _args: [],
+            bind(...args) { this._args = args; return this; },
+            async first() {
+              if (sql.includes("INSERT INTO rate_limits") && sql.includes("RETURNING")) return { count: 1, window_start: Date.now() };
+              if (sql.includes("SELECT COUNT(*) AS n FROM matrix_accounts")) return { n: 120 };
+              return { n: 0 };
+            },
+            async all() {
+              if (sql.includes("GROUP BY status")) return { results: [{ status: "active", n: 100 }, { status: "burned", n: 20 }] };
+              if (sql.includes("FROM matrix_accounts")) return { results: [] };
+              return { results: [] };
+            },
+            async run() {
+              if (sql.includes("UPDATE matrix_accounts")) bulkSql = sql;
+              return { success: true, meta: { changes: 2 } };
+            },
+          };
+        },
+        async batch() {},
+      },
+    };
+    const user = { id: "u1", email: "u1@menyurat.me", role: "owner", authType: "session" };
+
+    // 1. Paginated GET /api/matrix
+    const pgRes = await handleInboxRoutes(
+      new Request("https://menyurat.me/api/matrix?page=2&limit=25&status=active&q=github"),
+      env,
+      new URL("https://menyurat.me/api/matrix?page=2&limit=25&status=active&q=github"),
+      user,
+    );
+    expect(pgRes.status).toBe(200);
+    const pgJson = await pgRes.json();
+    expect(pgJson.page).toBe(2);
+    expect(pgJson.limit).toBe(25);
+    expect(pgJson.total_all).toBe(120);
+    expect(pgJson.pages).toBe(Math.ceil(120 / 25));
+    expect(pgJson.counts.active).toBe(100);
+    expect(pgJson.counts.burned).toBe(20);
+
+    // 2. POST /api/matrix/bulk guards and batch update
+    const emptyBulk = await handleInboxRoutes(
+      new Request("https://menyurat.me/api/matrix/bulk", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ids: [], action: "delete" }),
+      }),
+      env,
+      new URL("https://menyurat.me/api/matrix/bulk"),
+      user,
+    );
+    expect(emptyBulk.status).toBe(400);
+
+    const badAction = await handleInboxRoutes(
+      new Request("https://menyurat.me/api/matrix/bulk", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ids: ["id1"], action: "nuke" }),
+      }),
+      env,
+      new URL("https://menyurat.me/api/matrix/bulk"),
+      user,
+    );
+    expect(badAction.status).toBe(400);
+
+    const okBulk = await handleInboxRoutes(
+      new Request("https://menyurat.me/api/matrix/bulk", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ids: ["id1", "id2"], action: "status", status: "burned" }),
+      }),
+      env,
+      new URL("https://menyurat.me/api/matrix/bulk"),
+      user,
+    );
+    expect(okBulk.status).toBe(200);
+    const okBulkJson = await okBulk.json();
+    expect(okBulkJson.affected).toBe(2);
+    expect(bulkSql).toContain("UPDATE matrix_accounts SET status = ?1");
   });
 });
