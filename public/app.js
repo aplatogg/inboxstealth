@@ -109,7 +109,23 @@ const I18N = {
     "title_log": "Log aktivitas",
     "title_overview": "Ringkasan",
     "title_domains": "Domain",
-    "title_users": "Pengguna"
+    "title_users": "Pengguna",
+    "mx.spawn_title": "Spawn Identitas",
+    "mx.spawn_meta": "Auto-detect dari email masuk · sandi acak 18-karakter",
+    "mx.service_ph": "Nama layanan (opsional)",
+    "mx.spawn_btn": "Spawn Akun",
+    "mx.adv_summary": "Opsi kustom (tag, email, sandi, 2FA, catatan)",
+    "mx.search_ph": "Cari layanan, tag, email, atau catatan…",
+    "mx.col_service": "Layanan",
+    "mx.col_identity": "Identitas &amp; Kredensial",
+    "mx.filter_all": "Semua",
+    "mx.filter_otp": "Ada OTP",
+    "mx.no_otp": "Belum ada OTP",
+    "mx.pw_btn": "Sandi",
+    "mx.add_pw_btn": "+ Sandi",
+    "mx.pw_copied": "Password 18-char dibuat & disalin ke clipboard",
+    "mx.empty_filter": "Tidak ada akun yang cocok dengan filter.",
+    "mx.empty_list": "Belum ada akun di Account Matrix. Pilih preset atau klik Spawn Akun di atas."
   },
   en: {
     "brand.sub": "disposable inbox",
@@ -204,7 +220,23 @@ const I18N = {
     "title_log": "Activity log",
     "title_overview": "Overview",
     "title_domains": "Domains",
-    "title_users": "Users"
+    "title_users": "Users",
+    "mx.spawn_title": "Spawn Identity",
+    "mx.spawn_meta": "Auto-detects from incoming mail · 18-char random password",
+    "mx.service_ph": "Service name (optional)",
+    "mx.spawn_btn": "Spawn Account",
+    "mx.adv_summary": "Custom options (tag, email, password, 2FA, notes)",
+    "mx.search_ph": "Search service, tag, email, or notes…",
+    "mx.col_service": "Service",
+    "mx.col_identity": "Identity &amp; Credentials",
+    "mx.filter_all": "All",
+    "mx.filter_otp": "Has OTP",
+    "mx.no_otp": "No OTP yet",
+    "mx.pw_btn": "Password",
+    "mx.add_pw_btn": "+ Password",
+    "mx.pw_copied": "18-char password generated & copied to clipboard",
+    "mx.empty_filter": "No accounts match the current filter.",
+    "mx.empty_list": "No accounts in Account Matrix yet. Pick a preset or click Spawn Account above."
   }
 };
 
@@ -246,6 +278,7 @@ function setLang(next){
     renderList();
     renderAllList();
     renderDomainControls();
+    renderMatrix();
   }
 }
 
@@ -2520,37 +2553,6 @@ function jumpToMatrixForAddress(address){
 }
 
 /* ---------- AccountMatrix (#/matrix) ---------- */
-const _MX_B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-function mxB32Decode(str){
-  const clean = String(str || "").toUpperCase().replace(/[^A-Z2-7]/g, "");
-  let bits = 0, val = 0;
-  const out = [];
-  for (const ch of clean) {
-    const idx = _MX_B32.indexOf(ch);
-    if (idx < 0) continue;
-    val = (val << 5) | idx;
-    bits += 5;
-    if (bits >= 8) {
-      out.push((val >>> (bits - 8)) & 0xff);
-      bits -= 8;
-    }
-  }
-  return new Uint8Array(out);
-}
-async function clientTotpAt(secretB32, atMs = Date.now()){
-  const bytes = mxB32Decode(secretB32);
-  if (!bytes.length) return null;
-  const counter = Math.floor(atMs / 1000 / 30);
-  const buf = new ArrayBuffer(8);
-  const view = new DataView(buf);
-  view.setUint32(0, Math.floor(counter / 0x100000000));
-  view.setUint32(4, counter % 0x100000000);
-  const key = await crypto.subtle.importKey("raw", bytes, { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
-  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, buf));
-  const off = mac[mac.length - 1] & 0x0f;
-  const code = ((mac[off] & 0x7f) << 24) | ((mac[off + 1] & 0xff) << 16) | ((mac[off + 2] & 0xff) << 8) | (mac[off + 3] & 0xff);
-  return String(code % 1000000).padStart(6, "0");
-}
 function stampMatrixTotpExpiry(list, fetchedAt = Date.now()){
   for (const acc of list || []) {
     acc._totp_expires_at = (acc && acc.totp_rem && acc.totp_rem > 0)
@@ -2666,8 +2668,8 @@ function renderMatrixFilterPills(all){
   const cooCnt = all.filter((a) => a.status === "cooldown").length;
   const burCnt = all.filter((a) => a.status === "burned").length;
   const items = [
-    ["all", "Semua", all.length, ""],
-    ["otp", "Ada OTP", otpCnt, "otp"],
+    ["all", t("mx.filter_all"), all.length, ""],
+    ["otp", t("mx.filter_otp"), otpCnt, "otp"],
     ["active", "Active", actCnt, "active"],
     ["trial", "Trial", triCnt, "trial"],
     ["cooldown", "Cooldown", cooCnt, "cooldown"],
@@ -2699,7 +2701,7 @@ function renderMatrix(){
   });
   if (!rows.length) {
     wrap.innerHTML = '<div class="empty-box" style="margin:16px">' +
-      (q || sf !== "all" ? "Tidak ada akun yang cocok dengan filter." : "Belum ada akun di Account Matrix. Pilih preset atau klik Spawn Akun di atas.") +
+      (q || sf !== "all" ? esc(t("mx.empty_filter")) : esc(t("mx.empty_list"))) +
       "</div>";
     return;
   }
@@ -2726,13 +2728,13 @@ function renderMatrix(){
       otpCellHtml += `<a class="mx-link-pill" href="${escAttr(a.magic_link)}" target="_blank" rel="noopener noreferrer" title="Buka link verifikasi dari: ${escAttr(a.latest_subject || "")}">${icLink} Link</a>`;
     }
     if (!a.email_otp && !a.magic_link) {
-      otpCellHtml += `<span class="mx-otp-empty">${a.message_count ? (a.message_count + " email") : "Belum ada OTP"}</span>`;
+      otpCellHtml += `<span class="mx-otp-empty">${a.message_count ? (a.message_count + " email") : esc(t("mx.no_otp"))}</span>`;
     }
     otpCellHtml += `<button type="button" class="mx-pull-btn" data-mx-pull="${escAttr(a.id)}" title="Tarik OTP &amp; cek email terbaru" aria-label="Tarik OTP">${icRefresh}</button>`;
 
     const pwBtnHtml = (a.has_password || a.password)
-      ? `<button type="button" class="mx-mini-btn" data-mx-copy-secret="${escAttr(a.id)}" data-mx-secret-field="password" data-mx-copy-lbl="Password" title="Klik untuk salin password">${icKey} Sandi</button>`
-      : `<button type="button" class="mx-mini-btn" data-mx-gen-pw="${escAttr(a.id)}" title="Generate &amp; salin password kuat 18-karakter">+ Sandi</button>`;
+      ? `<button type="button" class="mx-mini-btn" data-mx-copy-secret="${escAttr(a.id)}" data-mx-secret-field="password" data-mx-copy-lbl="Password" title="Klik untuk salin password">${icKey} ${esc(t("mx.pw_btn"))}</button>`
+      : `<button type="button" class="mx-mini-btn" data-mx-gen-pw="${escAttr(a.id)}" title="Generate &amp; salin password kuat 18-karakter">${esc(t("mx.add_pw_btn"))}</button>`;
 
     return `<div class="mx-row" data-mx-id="${escAttr(a.id)}">
       <div class="mx-svc">
@@ -2778,6 +2780,7 @@ function renderMatrix(){
     b.addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(b.dataset.mxCopyVal);
+        flashCopied(b);
         toast((b.dataset.mxCopyLbl || "Teks") + " disalin");
       } catch { toast("Gagal menyalin", true); }
     }));
@@ -2793,6 +2796,7 @@ function renderMatrix(){
         const val = j && j[field];
         if (!val) { toast((b.dataset.mxCopyLbl || "Rahasia") + " kosong", true); return; }
         await navigator.clipboard.writeText(val);
+        flashCopied(b);
         toast((b.dataset.mxCopyLbl || "Teks") + " disalin");
       } catch (e) { toast("Gagal mengambil rahasia: " + e.message, true); }
       finally { b.disabled = false; }
@@ -2811,6 +2815,7 @@ function renderMatrix(){
       if (!code) return;
       try {
         await navigator.clipboard.writeText(code);
+        flashCopied(b);
         toast("Kode 2FA TOTP disalin: " + code);
       } catch { toast("Gagal menyalin", true); }
     }));
@@ -2871,7 +2876,7 @@ async function genMatrixPasswordQuick(id){
     }
     if (acc && acc.password) {
       try { await navigator.clipboard.writeText(acc.password); } catch {}
-      toast("Password 18-char dibuat & disalin: " + acc.password);
+      toast(t("mx.pw_copied"));
     }
   } catch (e) {
     toast("Gagal membuat password: " + e.message, true);
@@ -2958,12 +2963,16 @@ async function exportMatrixVault(fmt){
 }
 
 async function spawnMatrixAccount(presetService, presetDays){
+  if (spawnMatrixAccount._busy) return;
+  spawnMatrixAccount._busy = true;
   const msg = $("mxSpawnMsg");
   if (msg) msg.hidden = true;
   const isPreset = typeof presetService === "string" && presetService.length > 0;
   const service = isPreset ? presetService : (($("mxService") && $("mxService").value || "").trim() || "Auto-Detect");
   const btn = $("mxSpawnBtn");
+  const presetBtns = document.querySelectorAll("[data-mx-quick]");
   if (btn) btn.disabled = true;
+  presetBtns.forEach((b) => { b.disabled = true; });
   try {
     const trialDays = (isPreset && presetDays !== undefined)
       ? Number(presetDays)
@@ -2992,9 +3001,10 @@ async function spawnMatrixAccount(presetService, presetDays){
     }
     try { await navigator.clipboard.writeText(acc.address); } catch {}
     // Set newly spawned address as active inbox in menyurat.me so live SSE immediately watches it
+    const isMember = state.me && state.me.role === "member";
     state.address = acc.address;
-    state.expires = Date.now() + 14 * 86400_000;
-    state.pinned  = true;
+    state.expires = (j.inbox && j.inbox.expires_at) || (Date.now() + (isMember ? 7 : 14) * 86400_000);
+    state.pinned  = j.inbox && j.inbox.pinned !== undefined ? !!j.inbox.pinned : !isMember;
     state.note    = acc.tag ? `${acc.service} (${acc.tag})` : acc.service;
     state.persona = null; state.fixedPassword = null;
     state.messages = []; state.selected = null; state.seen = null; state.seenReady = false;
@@ -3008,7 +3018,9 @@ async function spawnMatrixAccount(presetService, presetDays){
   } catch (e) {
     if (msg) showMsg(msg, "Gagal spawn akun: " + (e.message || "error"), "err");
   } finally {
+    spawnMatrixAccount._busy = false;
     if (btn) btn.disabled = false;
+    presetBtns.forEach((b) => { b.disabled = false; });
   }
 }
 

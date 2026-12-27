@@ -1497,7 +1497,7 @@ describe("12. Post-Audit P0/P1/P2 Regression Suite", () => {
     expect(appSrc).toContain('on("addrPinFilter"');
     expect(appSrc).toContain('data-fav=');
     expect(appSrc).toContain('favorite: next');
-    expect(swSrc).toContain('const CACHE = "menyurat-v53";');
+    expect(swSrc).toContain('const CACHE = "menyurat-v54";');
   });
 
   it("P1: destroys both __Host-mn_session and legacy mn_session on logout and keeps first cookie occurrence", async () => {
@@ -3170,5 +3170,19 @@ describe("20. Second-Pass Reliability & UI Fixes (#2..#14)", () => {
     expect(appSrc).toContain('e.key === "/"');
     expect(appSrc).toContain('e.key === "c"');
     expect(appSrc).toContain('e.key === "r"');
+  });
+
+  it("Matrix remediation: raises list/export limits, drops plaintext password toast & dead TOTP code, guards spawn, and adds flashCopied", () => {
+    const inboxSrc = fs.readFileSync(path.resolve("src/routes/inbox.js"), "utf8");
+    const appSrc = fs.readFileSync(path.resolve("public/app.js"), "utf8");
+
+    expect(inboxSrc).toContain("LIMIT 2000");
+    expect(inboxSrc).toContain("LIMIT 500");
+    expect(inboxSrc).toContain("inbox: { pinned: inboxPinned, expires_at: ensured.expires_at }");
+    expect(appSrc).not.toContain("mxB32Decode");
+    expect(appSrc).not.toContain("clientTotpAt");
+    expect(appSrc).not.toContain("disalin: \" + acc.password");
+    expect(appSrc).toContain("spawnMatrixAccount._busy");
+    expect(appSrc).toContain("flashCopied(b)");
   });
 });

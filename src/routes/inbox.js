@@ -830,7 +830,7 @@ async function handleMatrixApi(request, env, url, user, p, method) {
     const rl = await hitRate(env, "mx-export|" + user.id, 10, 15 * 60_000);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const { results } = await env.DB.prepare(
-      `SELECT * FROM matrix_accounts WHERE user_id = ?1 AND status != 'archived' ORDER BY updated_at DESC, created_at DESC LIMIT 100`
+      `SELECT * FROM matrix_accounts WHERE user_id = ?1 AND status != 'archived' ORDER BY updated_at DESC, created_at DESC LIMIT 2000`
     ).bind(user.id).all();
     const list = await enrichMatrixAccountList(env, results || [], t, { includeSecrets: true });
     await audit(env, user, "matrix.export", user.email, { count: list.length }, request);
@@ -842,7 +842,7 @@ async function handleMatrixApi(request, env, url, user, p, method) {
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const added = await syncMatrixFromInboxes(env, user.id, t);
     const { results } = await env.DB.prepare(
-      `SELECT * FROM matrix_accounts WHERE user_id = ?1 AND status != 'archived' ORDER BY updated_at DESC, created_at DESC LIMIT 100`
+      `SELECT * FROM matrix_accounts WHERE user_id = ?1 AND status != 'archived' ORDER BY updated_at DESC, created_at DESC LIMIT 500`
     ).bind(user.id).all();
     const list = await enrichMatrixAccountList(env, results || [], t);
     return json({ ok: true, added, accounts: list });
@@ -850,7 +850,7 @@ async function handleMatrixApi(request, env, url, user, p, method) {
 
   if (p === "/api/matrix" && method === "GET") {
     let { results } = await env.DB.prepare(
-      `SELECT * FROM matrix_accounts WHERE user_id = ?1 AND status != 'archived' ORDER BY updated_at DESC, created_at DESC LIMIT 100`
+      `SELECT * FROM matrix_accounts WHERE user_id = ?1 AND status != 'archived' ORDER BY updated_at DESC, created_at DESC LIMIT 500`
     ).bind(user.id).all();
     let autoSynced = 0;
     const totalRow = (!results || results.length === 0)
@@ -864,7 +864,7 @@ async function handleMatrixApi(request, env, url, user, p, method) {
       autoSynced = await syncMatrixFromInboxes(env, user.id, t);
       if (autoSynced > 0) {
         const res2 = await env.DB.prepare(
-          `SELECT * FROM matrix_accounts WHERE user_id = ?1 AND status != 'archived' ORDER BY updated_at DESC, created_at DESC LIMIT 100`
+          `SELECT * FROM matrix_accounts WHERE user_id = ?1 AND status != 'archived' ORDER BY updated_at DESC, created_at DESC LIMIT 500`
         ).bind(user.id).all();
         results = res2.results || [];
       }
@@ -961,7 +961,8 @@ async function handleMatrixApi(request, env, url, user, p, method) {
     if (ensured.conflict) {
       return json({ error: "address_taken", note: "Alamat inbox sudah dipakai pengguna lain." }, 409);
     }
-    if (b.auto_pin !== false && user.role !== "member") {
+    const inboxPinned = b.auto_pin !== false && user.role !== "member";
+    if (inboxPinned) {
       await env.DB.prepare(`UPDATE inboxes SET pinned = 1 WHERE address = ?1`).bind(fullAddress).run();
     }
 
@@ -1018,7 +1019,11 @@ async function handleMatrixApi(request, env, url, user, p, method) {
 
     await audit(env, user, "matrix.spawn", fullAddress, { id, service, tag }, request);
     const createdRow = await env.DB.prepare(`SELECT * FROM matrix_accounts WHERE id = ?1`).bind(id).first();
-    return json({ ok: true, account: await enrichMatrixAccount(env, createdRow, t, null, null, { includeSecrets: true }) }, 201);
+    return json({
+      ok: true,
+      account: await enrichMatrixAccount(env, createdRow, t, null, null, { includeSecrets: true }),
+      inbox: { pinned: inboxPinned, expires_at: ensured.expires_at },
+    }, 201);
   }
 
   const mSecrets = p.match(/^\/api\/matrix\/([^/]+)\/secrets$/);

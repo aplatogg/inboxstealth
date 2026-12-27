@@ -396,8 +396,8 @@ export const APP_SHELL_HTML = `
     <section id="matrixView" hidden>
       <div class="panel mx-composer">
         <div class="mx-composer-head">
-          <h2 class="panel-title">Spawn Identitas</h2>
-          <span class="mx-composer-meta">Auto-detect dari email masuk · sandi acak 18-karakter</span>
+          <h2 class="panel-title" data-i18n="mx.spawn_title">Spawn Identitas</h2>
+          <span class="mx-composer-meta" data-i18n="mx.spawn_meta">Auto-detect dari email masuk · sandi acak 18-karakter</span>
         </div>
 
         <div class="mx-presets" id="mxPresetBar">
@@ -447,15 +447,15 @@ export const APP_SHELL_HTML = `
             <option value="30">Trial 30 hari</option>
             <option value="90">Trial 90 hari</option>
           </select>
-          <input id="mxService" placeholder="Nama layanan (opsional)" maxlength="60" autocomplete="off" aria-label="Layanan">
+          <input id="mxService" placeholder="Nama layanan (opsional)" data-i18n-placeholder="mx.service_ph" maxlength="60" autocomplete="off" aria-label="Layanan">
           <button class="btn btn-primary" id="mxSpawnBtn" type="button">
             <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-            <span>Spawn Akun</span>
+            <span data-i18n="mx.spawn_btn">Spawn Akun</span>
           </button>
         </div>
 
         <details class="mx-adv">
-          <summary>Opsi kustom (tag, email, sandi, 2FA, catatan)</summary>
+          <summary data-i18n="mx.adv_summary">Opsi kustom (tag, email, sandi, 2FA, catatan)</summary>
           <div class="mx-grid-form" style="margin-top:10px">
             <input id="mxTag" placeholder="Tag (mis. #Alt-01, #Trial)" maxlength="40" autocomplete="off" aria-label="Tag">
             <input id="mxLocal" placeholder="Nama email (kosong = acak natural)" maxlength="64" autocomplete="off" aria-label="Nama lokal email">
@@ -470,7 +470,7 @@ export const APP_SHELL_HTML = `
 
       <div class="mx-toolbar">
         <div class="mx-toolbar-top">
-          <input id="mxSearch" class="mx-search" type="search" placeholder="Cari layanan, tag, email, atau catatan…" aria-label="Cari di Matrix">
+          <input id="mxSearch" class="mx-search" type="search" placeholder="Cari layanan, tag, email, atau catatan…" data-i18n-placeholder="mx.search_ph" aria-label="Cari di Matrix">
           <div class="mx-toolbar-acts">
             <button class="btn btn-sm" id="mxSyncBtn" type="button" title="Pindai semua inbox untuk mendeteksi akun secara otomatis">
               <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 8a5.5 5.5 0 0 1 9.4-3.9M13.5 8a5.5 5.5 0 0 1-9.4 3.9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M12.2 2.2v2.4H9.8M3.8 13.8v-2.4h2.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -497,8 +497,8 @@ export const APP_SHELL_HTML = `
 
       <div class="mx-table-wrap">
         <div class="mx-thead">
-          <span>Layanan</span>
-          <span>Identitas &amp; Kredensial</span>
+          <span data-i18n="mx.col_service">Layanan</span>
+          <span data-i18n="mx.col_identity">Identitas &amp; Kredensial</span>
           <span>2FA TOTP</span>
           <span style="text-align:right;padding-right:36px">Email OTP</span>
           <span></span>
