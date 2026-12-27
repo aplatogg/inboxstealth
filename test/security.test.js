@@ -607,7 +607,7 @@ describe("6. Hardening Regressions (Atomic hitRate, CSP Hash Key, Schema Complet
             bind(...args) {
               return {
                 async first() {
-                  if (sql.includes("SELECT totp_enabled FROM users WHERE id")) {
+                  if (sql.includes("totp_enabled FROM users WHERE id")) {
               return { totp_enabled: 1 };
             }
             if (sql.includes("FROM inboxes WHERE address")) {
@@ -744,7 +744,7 @@ describe("6. Hardening Regressions (Atomic hitRate, CSP Hash Key, Schema Complet
     expect(whSrc).toContain("inboxRowOrRestoreFromMatrix(env, address, user)");
     expect(whSrc).toContain('if (!isVaultConfigured(env)) return json({ error: "vault_unconfigured" }, 503);');
     expect(whSrc).not.toContain("(await encryptVaultField(env, secret)) || secret");
-    expect(whSrc).toContain("if (!whHost || ownDom || !(await resolveAndValidateWebhookHost(h.url, env.APP_HOST || \"menyurat.me\")))");
+    expect(whSrc).toContain("if (!whHost || ownDom || !(await resolveAndValidateWebhookHost(h.url, env.APP_HOST || \"menyurat.me\", fetch, env)))");
   });
 
   it("strips HTML payloads in detectServiceFromEmail and revokes API keys on password change", () => {
@@ -976,7 +976,7 @@ describe("9. Post-Audit Security Regressions (Vault AAD, MIME, WebAuthn UV, 2FA,
               }
               return null;
             }
-            if (sql.includes("SELECT totp_enabled FROM users WHERE id")) {
+            if (sql.includes("totp_enabled FROM users WHERE id")) {
               return { totp_enabled: 1 };
             }
             if (sql.includes("FROM inboxes WHERE address")) {
@@ -1118,7 +1118,7 @@ describe("9. Post-Audit Security Regressions (Vault AAD, MIME, WebAuthn UV, 2FA,
               }
               return null;
             }
-            if (sql.includes("SELECT totp_secret, totp_enabled FROM users")) {
+            if (sql.includes("totp_secret, totp_enabled FROM users")) {
               return { totp_secret: "enc:v1:dummy", totp_enabled: 1 };
             }
             if (sql.includes("FROM inboxes WHERE address")) {
@@ -2993,7 +2993,7 @@ describe("20. Second-Pass Reliability & UI Fixes (#2..#14)", () => {
                 rlStore.set(k, next);
                 return next;
               }
-              if (sql.includes("ORDER BY CASE WHEN category = 'spam'")) {
+              if (sql.includes("FROM messages") && sql.includes("category = 'spam'")) {
                 return { id: "old-spam-1", raw_key: "raw/a@menyurat.me/old-spam-1.eml" };
               }
               return null;
@@ -3357,5 +3357,272 @@ describe("20. Second-Pass Reliability & UI Fixes (#2..#14)", () => {
       "a@menyurat.me",
     );
     expect(whForbidden.status).toBe(403);
+  });
+});
+
+describe("24. Security Review Batch (Medium #1-#4 & Low #5-#11)", () => {
+  it("Medium #1: prefers envelopeFrom, folds subdomains to eTLD+1, and OTP eviction only deletes spam", async () => {
+    const { ingest, registrableDomain } = await import("../src/email-handler.js");
+    expect(registrableDomain("a.b.attacker.com")).toBe("attacker.com");
+    expect(registrableDomain("mail.sub.victim.co.uk")).toBe("victim.co.uk");
+
+    const rlStore = new Map();
+    let hasSpam = false;
+    const deletedMsgs = [];
+    const env = {
+      MAX_INBOUND_OTP_PER_SENDER_DOMAIN: "2",
+      MAX_INBOUND_OTP_PER_HOUR: "2",
+      DB: {
+        prepare(sql) {
+          return {
+            _args: [],
+            bind(...args) { this._args = args; return this; },
+            async first() {
+              if (sql.includes("FROM inboxes WHERE address")) {
+                return { address: "a@menyurat.me", domain: "menyurat.me", user_id: "u1", created_at: 1, expires_at: Date.now() + 3600_000, pinned: 0 };
+              }
+              if (sql.includes("INSERT INTO rate_limits") && sql.includes("RETURNING")) {
+                const [k, t, w] = this._args;
+                const prev = rlStore.get(k);
+                const next = (!prev || (t - prev.window_start > w)) ? { count: 1, window_start: t } : { count: prev.count + 1, window_start: prev.window_start };
+                rlStore.set(k, next);
+                return next;
+              }
+              if (sql.includes("FROM messages") && sql.includes("category = 'spam'")) {
+                return hasSpam ? { id: "spam-1", raw_key: null } : null;
+              }
+              return null;
+            },
+            async all() { return { results: [] }; },
+            async run() {
+              if (sql.includes("DELETE FROM messages WHERE id = ?1")) deletedMsgs.push(this._args[0]);
+              return { success: true, meta: { changes: 1 } };
+            },
+          };
+        },
+        async batch() {},
+      },
+    };
+
+    const mkRaw = (id, fromHdr) => new TextEncoder().encode(
+      `Message-ID: <${id}@example.com>\r\nFrom: ${fromHdr}\r\nSubject: OTP 654321\r\n\r\nYour code is 654321`
+    );
+    const box = { address: "a@menyurat.me", domain: "menyurat.me", user_id: "u1", created_at: 1, expires_at: Date.now() + 3600_000, pinned: 0 };
+
+    // Rotating MIME From subdomains still hit the same eTLD+1 bucket via envelopeFrom
+    await ingest(env, "a@menyurat.me", mkRaw("1", "s@sub1.spoof.test"), box, { envelopeFrom: "bounce@a.evil.com" });
+    await ingest(env, "a@menyurat.me", mkRaw("2", "s@sub2.spoof.test"), box, { envelopeFrom: "bounce@b.evil.com" });
+    const reasons = [];
+    const r3 = await ingest(env, "a@menyurat.me", mkRaw("3", "s@sub3.spoof.test"), box, {
+      envelopeFrom: "bounce@c.evil.com",
+      onRateLimited: (r) => reasons.push(r),
+    });
+    expect(r3).toBeNull();
+    expect(reasons).toContain("otp_sender_domain_rate_limited");
+
+    // Full OTP inbox quota with NO spam row must NOT evict primary emails
+    const rNoSpam = await ingest(env, "a@menyurat.me", mkRaw("4", "s@other.org"), box, {
+      envelopeFrom: "bounce@other.org",
+      onRateLimited: (r) => reasons.push(r),
+    });
+    expect(rNoSpam).toBeNull();
+    expect(reasons).toContain("otp_inbox_rate_limited");
+    expect(deletedMsgs.length).toBe(0);
+  });
+
+  it("Medium #2: 2FA setup & enable require valid current password", async () => {
+    const { hashPassword } = await import("../src/auth.js");
+    const token = "2fa-stepup-session-token-1234567890";
+    const tokenHash = await sha256Hex(token);
+    const passHash = await hashPassword("SecretPass1!");
+    const db = {
+      prepare(sql) {
+        return {
+          _args: [],
+          bind(...args) { this._args = args; return this; },
+          async first() {
+            if (sql.includes("FROM sessions s") && sql.includes("JOIN users u")) {
+              if (this._args[0] === tokenHash) {
+                return { id: "u1", email: "u1@example.com", name: "U1", role: "member", status: "approved", totp_enabled: 0, expires_at: Date.now() + 60_000 };
+              }
+              return null;
+            }
+            if (sql.includes("SELECT pass_hash, totp_enabled FROM users WHERE id")) {
+              return { pass_hash: passHash, totp_enabled: 0 };
+            }
+            if (sql.includes("SELECT pass_hash, totp_secret, totp_enabled FROM users WHERE id")) {
+              return { pass_hash: passHash, totp_secret: "enc:v1:dummy", totp_enabled: 0 };
+            }
+            if (sql.includes("INSERT INTO rate_limits") && sql.includes("RETURNING")) {
+              return { count: 1, window_start: Date.now() };
+            }
+            return null;
+          },
+          async run() { return { success: true }; },
+          async all() { return { results: [] }; },
+        };
+      },
+      async batch() {},
+    };
+    const env = { DB: db, VAULT_SECRET: "test-vault-secret-32bytes-minimum!!" };
+
+    const badSetup = await worker.fetch(new Request("https://menyurat.me/api/auth/2fa/setup", {
+      method: "POST",
+      headers: { Origin: "https://menyurat.me", Cookie: `__Host-mn_session=${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ password: "WrongPassword!" }),
+    }), env);
+    expect(badSetup.status).toBe(401);
+
+    const goodSetup = await worker.fetch(new Request("https://menyurat.me/api/auth/2fa/setup", {
+      method: "POST",
+      headers: { Origin: "https://menyurat.me", Cookie: `__Host-mn_session=${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ password: "SecretPass1!" }),
+    }), env);
+    expect(goodSetup.status).toBe(200);
+
+    const badEnable = await worker.fetch(new Request("https://menyurat.me/api/auth/2fa/enable", {
+      method: "POST",
+      headers: { Origin: "https://menyurat.me", Cookie: `__Host-mn_session=${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ code: "123456", password: "WrongPassword!" }),
+    }), env);
+    expect(badEnable.status).toBe(401);
+  });
+
+  it("Medium #3 & Low #7/#8: webhook rejects non-443 ports, CNAME to own domain, and enforces atomic PATCH limit", async () => {
+    expect(isSafeWebhookUrl("https://hooks.example.com:8443/hook", "menyurat.me")).toBe(false);
+    expect(isSafeWebhookUrl("https://hooks.example.com:443/hook", "menyurat.me")).toBe(true);
+
+    const cnameFetch = async () => new Response(JSON.stringify({
+      Status: 0,
+      Answer: [
+        { type: 5, data: "mail.menyurat.me." },
+        { type: 1, data: "93.184.216.34" },
+      ],
+    }), { status: 200 });
+    const cnameEnv = {
+      DB: {
+        prepare(sql) {
+          return {
+            _args: [],
+            bind(...args) { this._args = args; return this; },
+            async first() {
+              if (sql.includes("FROM domains WHERE domain")) {
+                return this._args[0].endsWith("menyurat.me") ? { domain: "menyurat.me" } : null;
+              }
+              return null;
+            },
+          };
+        },
+      },
+    };
+    expect(await resolveAndValidateWebhookHost("https://alias.attacker.com/hook", "otherhost.test", cnameFetch, cnameEnv)).toBe(false);
+
+    const { handleWebhookRoutes } = await import("../src/routes/webhooks.js");
+    const patchEnv = {
+      DB: {
+        prepare(sql) {
+          return {
+            _args: [],
+            bind(...args) { this._args = args; return this; },
+            async first() {
+              if (sql.includes("FROM inboxes WHERE address")) return { address: "a@menyurat.me", user_id: "u1" };
+              if (sql.includes("INSERT INTO rate_limits") && sql.includes("RETURNING")) return { count: 1, window_start: Date.now() };
+              if (sql.includes("SELECT id, url, active FROM webhooks")) return { id: "w4", url: "https://8.8.8.8/hook", active: 0 };
+              return null;
+            },
+            async run() {
+              if (sql.includes("UPDATE webhooks SET active = 1")) return { success: true, meta: { changes: 0 } };
+              return { success: true, meta: { changes: 1 } };
+            },
+          };
+        },
+      },
+    };
+    const patchRes = await handleWebhookRoutes(
+      new Request("https://menyurat.me/api/webhook/a%40menyurat.me", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: "w4", active: true }),
+      }),
+      patchEnv,
+      new URL("https://menyurat.me/api/webhook/a%40menyurat.me"),
+      { id: "u1", email: "u1@menyurat.me", role: "vip", authType: "session" },
+      "a@menyurat.me",
+    );
+    expect(patchRes.status).toBe(400);
+    expect((await patchRes.json()).error).toBe("webhook_limit");
+  });
+
+  it("Medium #4 & Low #5/#6: /api/admin/inject enforces body limit, matrix/bulk caps at 90 IDs, and parseEmail bounds parts", async () => {
+    const token = "owner-inject-session-token-123456";
+    const tokenHash = await sha256Hex(token);
+    const injectEnv = {
+      MAX_MESSAGE_BYTES: "1024",
+      DB: {
+        prepare(sql) {
+          return {
+            _args: [],
+            bind(...args) { this._args = args; return this; },
+            async first() {
+              if (sql.includes("FROM sessions s") && sql.includes("JOIN users u")) {
+                if (this._args[0] === tokenHash) {
+                  return { id: "o1", email: "o@menyurat.me", name: "Owner", role: "owner", status: "approved", totp_enabled: 0, expires_at: Date.now() + 60_000 };
+                }
+                return null;
+              }
+              return null;
+            },
+          };
+        },
+      },
+    };
+    const hugeBody = JSON.stringify({ to: "a@menyurat.me", raw: "A".repeat(600 * 1024) });
+    const injectRes = await worker.fetch(new Request("https://menyurat.me/api/admin/inject", {
+      method: "POST",
+      headers: { Origin: "https://menyurat.me", Cookie: `__Host-mn_session=${token}`, "Content-Type": "application/json" },
+      body: hugeBody,
+    }), injectEnv);
+    expect(injectRes.status).toBe(413);
+
+    const { handleInboxRoutes } = await import("../src/routes/inbox.js");
+    let boundCount = 0;
+    const bulkEnv = {
+      DB: {
+        prepare(sql) {
+          return {
+            _args: [],
+            bind(...args) {
+              if (sql.includes("UPDATE matrix_accounts")) boundCount = args.length;
+              return this;
+            },
+            async first() {
+              if (sql.includes("INSERT INTO rate_limits") && sql.includes("RETURNING")) return { count: 1, window_start: Date.now() };
+              return null;
+            },
+            async run() { return { success: true, meta: { changes: 90 } }; },
+          };
+        },
+      },
+    };
+    const ids = Array.from({ length: 120 }, (_, i) => `mx-${i}`);
+    const bulkRes = await handleInboxRoutes(
+      new Request("https://menyurat.me/api/matrix/bulk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids, action: "status", status: "burned" }),
+      }),
+      bulkEnv,
+      new URL("https://menyurat.me/api/matrix/bulk"),
+      { id: "u1", email: "u1@menyurat.me", role: "owner", authType: "session" },
+    );
+    expect(bulkRes.status).toBe(200);
+    expect(boundCount).toBe(93); // 90 ids + nextStatus + t + user.id <= 100 D1 param limit
+
+    const { parseEmail } = await import("../src/mime.js");
+    const manyParts = Array.from({ length: 40 }, (_, i) =>
+      `--B1\r\nContent-Type: application/octet-stream; name="f${i}.bin"\r\nContent-Disposition: attachment; filename="f${i}.bin"\r\n\r\nDATA${i}`
+    ).join("\r\n");
+    const parsed = parseEmail(`From: a@b.com\r\nSubject: Many\r\nContent-Type: multipart/mixed; boundary="B1"\r\n\r\n${manyParts}\r\n--B1--`);
+    expect(parsed.attachments.length).toBeLessThanOrEqual(20);
   });
 });

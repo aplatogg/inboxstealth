@@ -578,7 +578,10 @@ export const APP_SHELL_HTML = `
         <p class="hint" id="totpHint">Opsional. Kalau aktif, login butuh kode 6 digit dari aplikasi authenticator.</p>
 
         <div id="totpOff">
-          <button class="btn" id="totpStart">Aktifkan</button>
+          <div class="row-input">
+            <input id="totpSetupPass" type="password" placeholder="sandi saat ini" autocomplete="current-password">
+            <button class="btn" id="totpStart">Aktifkan</button>
+          </div>
         </div>
 
         <div id="totpSetup" hidden>

@@ -853,7 +853,7 @@ async function handleMatrixApi(request, env, url, user, p, method) {
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const b = await readJsonObject(request);
     const ids = Array.isArray(b.ids)
-      ? Array.from(new Set(b.ids.map((x) => String(x || "").trim()).filter(Boolean))).slice(0, 100)
+      ? Array.from(new Set(b.ids.map((x) => String(x || "").trim()).filter(Boolean))).slice(0, 90)
       : [];
     if (!ids.length) return json({ error: "empty_ids", note: "Pilih minimal satu akun." }, 400);
     const action = String(b.action || "").trim().toLowerCase();

@@ -1285,7 +1285,7 @@ function renderPersonaGrid(p){
     const displayPw = state.personaPwVisible ? state.fixedPassword : "•".repeat(state.fixedPassword.length);
     const eyeLabel = state.personaPwVisible ? "Sembunyikan sandi" : "Tampilkan sandi";
     credBlocks.push(
-      `<div class="persona-item persona-cred persona-pw" role="button" tabindex="0" data-copy="${escAttr(state.fixedPassword)}" data-secret="1">` +
+      `<div class="persona-item persona-cred persona-pw" role="button" tabindex="0" data-copy-fixed-pw="1" data-secret="1">` +
         `<div class="persona-top">` +
           `<span class="persona-k">Password Tetap<span class="persona-badge">Tetap</span></span>` +
           `<button type="button" class="persona-eye" data-action="toggle-pw" aria-label="${eyeLabel}" title="${eyeLabel}">${eyeSvg}</button>` +
@@ -4129,10 +4129,23 @@ function renderTOTP(){
   if (t.enabled) $("totpLeft").textContent = String(t.recovery_left || 0);
 }
 
+let _pendingTotpPass = "";
+
 async function totpStart(){
   const msg = $("totpMsg"); msg.hidden = true;
+  const pw = $("totpSetupPass") ? $("totpSetupPass").value : "";
+  if (!pw) {
+    showMsg(msg, "Masukkan sandi saat ini terlebih dahulu.", "err");
+    if ($("totpSetupPass")) $("totpSetupPass").focus();
+    return;
+  }
   try {
-    const j = await api("/api/auth/2fa/setup", { method: "POST" });
+    const j = await api("/api/auth/2fa/setup", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ password: pw })
+    });
+    _pendingTotpPass = pw;
     $("totpSecret").textContent = j.secret;
     $("totpSecret").onclick = async () => {
       try { await navigator.clipboard.writeText(j.secret); toast("Secret 2FA disalin"); }
@@ -4156,7 +4169,8 @@ async function totpStart(){
     $("totpCode").value = "";
     $("totpCode").focus();
   } catch (e){
-    showMsg(msg, "Gagal menyiapkan 2FA: " + e.message, "err");
+    const map = { invalid_credentials: "Sandi salah." };
+    showMsg(msg, map[e.code] || ("Gagal menyiapkan 2FA: " + e.message), "err");
   }
 }
 
@@ -4164,17 +4178,20 @@ async function totpEnable(){
   const msg = $("totpMsg"); msg.hidden = true;
   const btn = $("totpEnable"); if (btn) btn.disabled = true;
   try {
+    const pw = _pendingTotpPass || ($("totpSetupPass") ? $("totpSetupPass").value : "");
     const j = await api("/api/auth/2fa/enable", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ code: $("totpCode").value })
+      body: JSON.stringify({ code: $("totpCode").value, password: pw })
     });
+    _pendingTotpPass = "";
+    if ($("totpSetupPass")) $("totpSetupPass").value = "";
     $("totpCodesList").textContent = (j.recovery_codes || []).join("\n");
     $("totpCodes").hidden = false;
     $("totpSetup").hidden = true;
     toast("2FA aktif. Simpan kode cadangan.");
     await loadTOTP();
   } catch (e){
-    const map = { invalid_code: "Kode salah, coba lagi.", setup_required: "Mulai ulang proses aktivasi." };
+    const map = { invalid_code: "Kode salah, coba lagi.", setup_required: "Mulai ulang proses aktivasi.", invalid_credentials: "Sandi salah. Mulai ulang proses aktivasi." };
     showMsg(msg, map[e.code] || ("Gagal: " + e.message), "err");
   } finally {
     if (btn) btn.disabled = false;
@@ -4587,7 +4604,8 @@ function resetClientSession(opts = {}){
   if ($("allMsgList")) $("allMsgList").innerHTML = "";
   if ($("banner")) { $("banner").innerHTML = ""; $("banner").hidden = true; }
   if ($("totpQrImg")) $("totpQrImg").removeAttribute("src");
-  for (const id of ["mxePass", "mxeTotp", "mxeApiKey", "mxeRecovery", "tgBotToken", "tgChatId", "cmpTo", "cmpSubject", "cmpBody", "addrSearch", "mxSearch", "searchInput", "mobileSearchInput", "allMobileSearchInput", "pwCurrent", "pwNext", "cuPass", "cuEmail", "cuName", "localInput"]) {
+  _pendingTotpPass = "";
+  for (const id of ["mxePass", "mxeTotp", "mxeApiKey", "mxeRecovery", "tgBotToken", "tgChatId", "cmpTo", "cmpSubject", "cmpBody", "addrSearch", "mxSearch", "searchInput", "mobileSearchInput", "allMobileSearchInput", "pwCurrent", "pwNext", "cuPass", "cuEmail", "cuName", "localInput", "totpSetupPass", "totpPass"]) {
     if ($(id)) $(id).value = "";
   }
   if ($("tgBotToken")) $("tgBotToken").placeholder = "Bot Token (mis. 123456789:AA...)";
@@ -4674,9 +4692,17 @@ function bindAppShellEvents(){
     navigator.clipboard.writeText(text).then(() => toast("Seluruh identitas disalin")).catch(() => toast("Gagal menyalin", true));
   });
   function copyPersonaItem(btn){
-    if (!btn || !btn.dataset.copy) return;
+    if (!btn) return;
+    if (btn.dataset.copyFixedPw === "1") {
+      if (!state.fixedPassword) return;
+      navigator.clipboard.writeText(state.fixedPassword).then(() => {
+        toast("Password tetap disalin ke clipboard");
+      }).catch(() => {});
+      return;
+    }
+    if (!btn.dataset.copy) return;
     navigator.clipboard.writeText(btn.dataset.copy).then(() => {
-      toast(btn.dataset.secret === "1" ? "Password tetap disalin ke clipboard" : ("Disalin: " + btn.dataset.copy));
+      toast("Disalin: " + btn.dataset.copy);
     }).catch(() => {});
   }
   on("personaGrid", "click", (e) => {
@@ -4879,6 +4905,16 @@ function bindAppShellEvents(){
     toast("Password 18-char dibuat & disalin");
   });
   on("mxeCancel", "click", () => { const d = $("matrixEditDlg"); if (d) d.close(); });
+  if ($("matrixEditDlg")) {
+    $("matrixEditDlg").addEventListener("close", () => {
+      const d = $("matrixEditDlg");
+      if (d) d.dataset.mxId = "";
+      for (const id of ["mxePass", "mxeTotp", "mxeApiKey", "mxeRecovery"]) {
+        const el = $(id);
+        if (el) el.value = "";
+      }
+    });
+  }
   on("mxeSave", "click", saveMatrixEdit);
   on("bulkExtend", "click", () => {
     const role = state.me ? state.me.role : "member";
@@ -5872,6 +5908,7 @@ async function sendOutboundEmail(e){
   const rm = location.hash.match(/#\/reset\?token=(.+)$/);
   if (rm){
     $("resetToken").value = decodeURIComponent(rm[1]);
+    try { history.replaceState(null, "", location.pathname + location.search); } catch {}
     authTab("reset");
     return;
   }

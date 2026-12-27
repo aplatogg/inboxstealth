@@ -198,12 +198,16 @@ export async function handleAuth(request, env, url) {
     const me = await currentUser(env, request);
     if (!me) return json({ error: "unauthorized" }, 401);
     if (me.authType !== "session") return json({ error: "session_required" }, 403);
-    const existing2fa = await env.DB.prepare(`SELECT totp_enabled FROM users WHERE id = ?1`).bind(me.id).first();
+    const rl = await hitRate(env, "2fa-set|" + me.id, 10, 15 * 60_000);
+    if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
+    const b = await readJsonObject(request);
+    const existing2fa = await env.DB.prepare(`SELECT pass_hash, totp_enabled FROM users WHERE id = ?1`).bind(me.id).first();
     if (existing2fa && existing2fa.totp_enabled) {
       return json({ error: "totp_already_enabled", note: "Nonaktifkan 2FA dengan password terlebih dahulu." }, 403);
     }
-    const rl = await hitRate(env, "2fa-set|" + me.id, 10, 15 * 60_000);
-    if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
+    if (!existing2fa || !(await verifyPassword(String(b.password || ""), existing2fa.pass_hash))) {
+      return json({ error: "invalid_credentials" }, 401);
+    }
     if (!isVaultConfigured(env)) return json({ error: "vault_unconfigured" }, 503);
     const secret = newSecret();
     const storedSecret = await encryptVaultField(env, secret, `totp:${me.id}`);
@@ -221,9 +225,12 @@ export async function handleAuth(request, env, url) {
     const rl = await hitRate(env, "2fa-en|" + me.id, 10, 15 * 60_000);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const b = await readJsonObject(request);
-    const row = await env.DB.prepare(`SELECT totp_secret, totp_enabled FROM users WHERE id = ?1`).bind(me.id).first();
+    const row = await env.DB.prepare(`SELECT pass_hash, totp_secret, totp_enabled FROM users WHERE id = ?1`).bind(me.id).first();
     if (row && row.totp_enabled) return json({ error: "totp_already_enabled", note: "2FA sudah aktif." }, 403);
-    if (!row || !row.totp_secret) return json({ error: "setup_required" }, 400);
+    if (!row || !(await verifyPassword(String(b.password || ""), row.pass_hash))) {
+      return json({ error: "invalid_credentials" }, 401);
+    }
+    if (!row.totp_secret) return json({ error: "setup_required" }, 400);
     const plainSecret = await decryptVaultField(env, row.totp_secret, `totp:${me.id}`);
     const cleanCode = String(b.code || "").replace(/\D/g, "");
     if (!plainSecret || !(await verifyTotp(plainSecret, cleanCode))) return json({ error: "invalid_code" }, 400);

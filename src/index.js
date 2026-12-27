@@ -12,7 +12,7 @@ import { derToP1363, verifyClientData, verifyAuthenticatorData, verifyAssertionS
 import { generatePersona, localPartFromPersona, generateFixedPassword, getPersonaPoolStats } from "./persona.js";
 import { handleScheduled } from "./cron.js";
 import {
-  now, json, corsFor, isValidCsrfRequest, currentUser,
+  now, json, corsFor, isValidCsrfRequest, currentUser, maxMailBytes,
   cspForHtml, harden, hitRate, hitLogin, failLogin, clearLogin, safeAttachmentMime,
   canSee, isVaultConfigured, encryptVaultField, decryptVaultField,
   ensureInbox, inboxRowOrRestoreFromMatrix
@@ -63,10 +63,13 @@ async function readBodyWithLimit(request, maxBytes = 1048576) {
 async function handleApi(request, env, url, user) {
   const p = url.pathname, method = request.method;
 
-  if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && p !== "/api/admin/inject") {
-    const limited = await readBodyWithLimit(request, 1048576);
+  if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+    const bodyLimit = p === "/api/admin/inject"
+      ? Math.min(maxMailBytes(env) + 524288, 25 * 1024 * 1024)
+      : 1048576;
+    const limited = await readBodyWithLimit(request, bodyLimit);
     if (limited.tooLarge) {
-      return json({ error: "payload_too_large", max_bytes: 1048576 }, 413);
+      return json({ error: "payload_too_large", max_bytes: bodyLimit }, 413);
     }
     request = limited.request;
   }

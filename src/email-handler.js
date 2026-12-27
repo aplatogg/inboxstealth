@@ -42,6 +42,25 @@ export function classifyEmail(parsed, hasOtp = false) {
   return { category: "primary", spam_score: spamScore };
 }
 
+const TWO_LABEL_TLDS = new Set([
+  "co.uk", "org.uk", "ac.uk", "co.id", "or.id", "ac.id", "go.id", "my.id", "web.id",
+  "com.au", "net.au", "org.au", "com.br", "co.jp", "ne.jp", "or.jp", "com.sg",
+  "com.my", "co.kr", "com.tw", "com.hk", "co.in", "co.nz", "co.za",
+  "eu.cc", "loc.cc", "us.to", "uk.to"
+]);
+
+export function registrableDomain(host) {
+  const h = String(host || "").trim().toLowerCase().replace(/\.$/, "");
+  if (!h || h === "unknown") return "unknown";
+  const parts = h.split(".").filter(Boolean);
+  if (parts.length <= 2) return h;
+  const last2 = parts.slice(-2).join(".");
+  if (TWO_LABEL_TLDS.has(last2) && parts.length >= 3) {
+    return parts.slice(-3).join(".");
+  }
+  return last2;
+}
+
 function bytesToBinaryString(bytes) {
   const u = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   const chunks = [];
@@ -79,8 +98,9 @@ export async function ingest(env, to, bytes, preloadedBox = null, options = {}) 
   const { category, spam_score } = classifyEmail(parsed, Boolean(detectedOtp));
 
   if (!options?.injected && !options?.skipRateLimit) {
-    const senderAddr = String(parsed.from?.address || options?.envelopeFrom || "").trim().toLowerCase();
-    const senderDomain = senderAddr.includes("@") ? (senderAddr.split("@")[1] || "unknown") : "unknown";
+    const senderAddr = String(options?.envelopeFrom || parsed.from?.address || "").trim().toLowerCase();
+    const rawSenderDomain = senderAddr.includes("@") ? (senderAddr.split("@")[1] || "unknown") : "unknown";
+    const senderDomain = rawSenderDomain === "unknown" ? "unknown" : registrableDomain(rawSenderDomain);
     if (detectedOtp && category !== "spam") {
       const otpDomRl = await hitRate(env, `inb-otp-dom|${to}|${senderDomain}`, maxInboundOtpPerSenderDomain(env), 3600_000);
       if (!otpDomRl.ok) {
@@ -93,10 +113,15 @@ export async function ingest(env, to, bytes, preloadedBox = null, options = {}) 
           if (typeof options?.onRateLimited === "function") options.onRateLimited("otp_inbox_rate_limited");
           return null;
         }
+        const evictCap = await hitRate(env, `inb-otp-evict|${to}`, 20, 3600_000);
+        if (!evictCap.ok) {
+          if (typeof options?.onRateLimited === "function") options.onRateLimited("otp_inbox_rate_limited");
+          return null;
+        }
         const evict = await env.DB.prepare(
           `SELECT id, raw_key FROM messages
-            WHERE inbox = ?1
-            ORDER BY CASE WHEN category = 'spam' THEN 0 ELSE 1 END, received_at ASC
+            WHERE inbox = ?1 AND category = 'spam'
+            ORDER BY received_at ASC
             LIMIT 1`
         ).bind(to).first();
         if (evict) {

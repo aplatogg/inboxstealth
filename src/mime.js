@@ -251,8 +251,15 @@ export function stripHtmlLinear(input, maxChars = 500000) {
     .trim();
 }
 
+const MAX_MIME_PARTS = 100;
+const MAX_MIME_ATTACHMENTS = 20;
+const MAX_MIME_CIDS = 30;
+
 /* ---------- walk ---------- */
-function walk(headerText, body, out, depth) {
+function walk(headerText, body, out, depth, limits = { parts: 0, cids: 0 }) {
+  limits.parts += 1;
+  if (limits.parts > MAX_MIME_PARTS) return;
+
   const h = parseHeaders(headerText);
   const ct = h["content-type"] || "text/plain; charset=utf-8";
   const type = ct.split(";")[0].trim().toLowerCase();
@@ -260,8 +267,9 @@ function walk(headerText, body, out, depth) {
 
   if (boundary && depth < 5) {
     for (const part of splitParts(body, boundary)) {
+      if (limits.parts >= MAX_MIME_PARTS) break;
       const sp = splitHeaders(part);
-      walk(sp.headerText, sp.body, out, depth + 1);
+      walk(sp.headerText, sp.body, out, depth + 1, limits);
     }
     return;
   }
@@ -270,11 +278,18 @@ function walk(headerText, body, out, depth) {
   const isAttachment = /^\s*attachment\b/i.test(disp);
   const filename = param(disp, "filename") || param(ct, "name") || "";
   const cid = (h["content-id"] || "").trim().replace(/^<|>$/g, "");
+  const isNeededCid = Boolean(cid && SAFE_CID_IMAGE_RE.test(type) && limits.cids < MAX_MIME_CIDS);
+
+  if ((isAttachment || filename) && !isNeededCid && out.attachments.length >= MAX_MIME_ATTACHMENTS) {
+    return;
+  }
+
   const cte = h["content-transfer-encoding"] || "7bit";
   const charset = param(ct, "charset") || "utf-8";
   const bytes = decodeToBytes(body, cte);
 
-  if (cid && SAFE_CID_IMAGE_RE.test(type) && bytes.length > 0 && bytes.length <= 1024 * 1024) {
+  if (isNeededCid && bytes.length > 0 && bytes.length <= 1024 * 1024) {
+    limits.cids += 1;
     const dataUri = `data:${type};base64,${bytesToB64(bytes)}`;
     out.cids[cid] = dataUri;
     const shortCid = cid.split("@")[0];
@@ -291,7 +306,7 @@ function walk(headerText, body, out, depth) {
     return;
   }
   if (isAttachment || filename) {
-    if (bytes.length) {
+    if (bytes.length && out.attachments.length < MAX_MIME_ATTACHMENTS) {
       out.attachments.push({ filename: filename || "lampiran", mime: type || "application/octet-stream", bytes });
     }
     return;
