@@ -13,14 +13,14 @@ import { generatePersona, localPartFromPersona, generateFixedPassword, getPerson
 import { handleScheduled } from "./cron.js";
 import {
   now, json, corsFor, isValidCsrfRequest, currentUser, maxMailBytes,
-  cspForHtml, harden, hitRate, hitLogin, failLogin, clearLogin, safeAttachmentMime,
+  cspForHtml, harden, hitRate, isRateLimitExempt, hitLogin, failLogin, clearLogin, safeAttachmentMime,
   canSee, isVaultConfigured, encryptVaultField, decryptVaultField,
   ensureInbox, inboxRowOrRestoreFromMatrix
 } from "./utils.js";
 
 export {
   isValidCsrfRequest, isSafeWebhookUrl, isSafePublicIpv6, resolveAndValidateWebhookHost, safeAttachmentMime,
-  cspForHtml, hitRate, hitLogin, failLogin, clearLogin, canSee, isVaultConfigured, encryptVaultField, decryptVaultField,
+  cspForHtml, hitRate, isRateLimitExempt, hitLogin, failLogin, clearLogin, canSee, isVaultConfigured, encryptVaultField, decryptVaultField,
   extractOtpServer, extractMagicLinkServer, detectServiceFromEmail, ingest, classifyEmail,
   ensureInbox, inboxRowOrRestoreFromMatrix,
   derToP1363, verifyClientData, verifyAuthenticatorData, verifyAssertionSignature,

@@ -1581,7 +1581,7 @@ describe("12. Post-Audit P0/P1/P2 Regression Suite", () => {
     const whSrc = fs.readFileSync(path.resolve("src/routes/webhooks.js"), "utf8");
 
     expect(inboxSrc).not.toContain("slice(0, 25)");
-    expect(utilsSrc).not.toContain("RATE_LIMIT_EXEMPT");
+    expect(utilsSrc).not.toContain("hermes@");
     expect(outSrc).toContain("WHERE t.user_id = ?1 AND u.status = 'approved'");
     expect(whSrc).toContain("AND (i.user_id IS NULL OR (u.status = 'approved' AND u.role != 'member'))");
 
@@ -3737,5 +3737,26 @@ describe("25. Full Audit Follow-up (High #1-#3, Medium #4-#7, Low #8-#14)", () =
     expect(appJs).toContain('state._lastBatchText = ""');
     expect(appJs).toContain('try { tok = decodeURIComponent(rm[1]); } catch {}');
     expect(appJs).toContain("state.mxPage = 1;");
+  });
+
+  it("RATE_LIMIT_EXEMPT_EMAILS bypasses operational hitRate for exempt accounts while enforcing normal users", async () => {
+    const { hitRate, isRateLimitExempt } = await import("../src/utils.js");
+    const db = {
+      prepare() {
+        return {
+          bind() { return this; },
+          async first() { return { count: 99, window_start: Date.now() }; },
+        };
+      },
+    };
+    const env = { DB: db, RATE_LIMIT_EXEMPT_EMAILS: " other@x.com , Hermes@Hermes.com " };
+    expect(isRateLimitExempt(env, { id: "h1", email: "hermes@hermes.com" })).toBe(true);
+    expect(isRateLimitExempt(env, { id: "u1", email: "normal@x.com" })).toBe(false);
+
+    const okExempt = await hitRate(env, "create|h1", 1, 3600_000, { id: "h1", email: "hermes@hermes.com" });
+    expect(okExempt.ok).toBe(true);
+
+    const blockedNormal = await hitRate(env, "create|u1", 1, 3600_000, { id: "u1", email: "normal@x.com" });
+    expect(blockedNormal.ok).toBe(false);
   });
 });

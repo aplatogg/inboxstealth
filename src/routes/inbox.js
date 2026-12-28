@@ -16,7 +16,7 @@ import {
 
 /* ---------------- SSE ---------------- */
 export async function handleEvents(request, env, url, user) {
-  const rl = await hitRate(env, "sse|" + normalizeClientIpBucket(ipOf(request)), 180, 5 * 60_000);
+  const rl = await hitRate(env, "sse|" + normalizeClientIpBucket(ipOf(request)), 180, 5 * 60_000, user);
   if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
   const address = (url.searchParams.get("address") || "").toLowerCase();
   const isAll = address === "__all__";
@@ -827,7 +827,7 @@ async function handleMatrixApi(request, env, url, user, p, method) {
   const t = now();
 
   if (p === "/api/matrix/export" && method === "GET") {
-    const rl = await hitRate(env, "mx-export|" + user.id, 10, 15 * 60_000);
+    const rl = await hitRate(env, "mx-export|" + user.id, 10, 15 * 60_000, user);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const { results } = await env.DB.prepare(
       `SELECT * FROM matrix_accounts WHERE user_id = ?1 AND status != 'archived' ORDER BY updated_at DESC, created_at DESC LIMIT 2000`
@@ -838,7 +838,7 @@ async function handleMatrixApi(request, env, url, user, p, method) {
   }
 
   if (p === "/api/matrix/sync" && method === "POST") {
-    const rl = await hitRate(env, "mx-sync|" + user.id, 10, 5 * 60_000);
+    const rl = await hitRate(env, "mx-sync|" + user.id, 10, 5 * 60_000, user);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const added = await syncMatrixFromInboxes(env, user.id, t);
     const { results } = await env.DB.prepare(
@@ -849,7 +849,7 @@ async function handleMatrixApi(request, env, url, user, p, method) {
   }
 
   if (p === "/api/matrix/bulk" && method === "POST") {
-    const rl = await hitRate(env, "mx-bulk|" + user.id, 30, 5 * 60_000);
+    const rl = await hitRate(env, "mx-bulk|" + user.id, 30, 5 * 60_000, user);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const b = await readJsonObject(request);
     const ids = Array.isArray(b.ids)
@@ -893,7 +893,7 @@ async function handleMatrixApi(request, env, url, user, p, method) {
 
     if (totalAll === 0 || url.searchParams.get("sync") === "1") {
       if (url.searchParams.get("sync") === "1") {
-        const rl = await hitRate(env, "mx-sync|" + user.id, 10, 5 * 60_000);
+        const rl = await hitRate(env, "mx-sync|" + user.id, 10, 5 * 60_000, user);
         if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
       }
       autoSynced = await syncMatrixFromInboxes(env, user.id, t);
@@ -940,7 +940,7 @@ async function handleMatrixApi(request, env, url, user, p, method) {
     let list = [];
     let total = 0;
     if (statusFilter === "otp") {
-      const otpRl = await hitRate(env, "mx-otp|" + user.id, 30, 5 * 60_000);
+      const otpRl = await hitRate(env, "mx-otp|" + user.id, 30, 5 * 60_000, user);
       if (!otpRl.ok) return json({ error: "too_many_requests", retry_after: otpRl.retry }, 429);
       const { results } = await env.DB.prepare(
         `SELECT * FROM matrix_accounts WHERE ${whereSql} ORDER BY updated_at DESC, created_at DESC LIMIT 500`
@@ -980,7 +980,7 @@ async function handleMatrixApi(request, env, url, user, p, method) {
   }
 
   if (p === "/api/matrix" && method === "POST") {
-    const rl = await hitRate(env, "create|" + user.id, Math.max(1, Number(env.MAX_CREATE_PER_HOUR) || 30), 3600_000);
+    const rl = await hitRate(env, "create|" + user.id, Math.max(1, Number(env.MAX_CREATE_PER_HOUR) || 30), 3600_000, user);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     if (!isVaultConfigured(env)) {
       return json({ error: "vault_unconfigured", note: "VAULT_SECRET belum dikonfigurasi di server." }, 503);
@@ -1344,7 +1344,7 @@ export async function handleInboxRoutes(request, env, url, user) {
   }
   if (p === "/api/keys" && method === "POST") {
     if (user.authType !== "session") return json({ error: "session_required" }, 403);
-    const rl = await hitRate(env, "apikey-create|" + user.id, 10, 15 * 60_000);
+    const rl = await hitRate(env, "apikey-create|" + user.id, 10, 15 * 60_000, user);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429, { "retry-after": String(rl.retry) });
     const b = await readJsonObject(request);
     const t = now();
@@ -1394,7 +1394,7 @@ export async function handleInboxRoutes(request, env, url, user) {
 
   /* --- inbox creation & listing --- */
   if (p === "/api/new" && method === "POST") {
-    const rl = await hitRate(env, "create|" + user.id, Math.max(1, Number(env.MAX_CREATE_PER_HOUR) || 30), 3600_000);
+    const rl = await hitRate(env, "create|" + user.id, Math.max(1, Number(env.MAX_CREATE_PER_HOUR) || 30), 3600_000, user);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const qp = await paramsFor(request, url);
     const r = await resolveDomain(env, qp.get("domain"));
@@ -1425,7 +1425,7 @@ export async function handleInboxRoutes(request, env, url, user) {
   }
 
   if (p === "/api/custom" && method === "POST") {
-    const rl = await hitRate(env, "create|" + user.id, Math.max(1, Number(env.MAX_CREATE_PER_HOUR) || 30), 3600_000);
+    const rl = await hitRate(env, "create|" + user.id, Math.max(1, Number(env.MAX_CREATE_PER_HOUR) || 30), 3600_000, user);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const qp = await paramsFor(request, url);
     const local = normalizeLocal(qp.get("local"));
@@ -1538,7 +1538,7 @@ export async function handleInboxRoutes(request, env, url, user) {
   }
 
   if (p === "/api/my/messages/read-all" && method === "POST") {
-    const rl = await hitRate(env, "read-all|" + user.id, 30, 5 * 60_000);
+    const rl = await hitRate(env, "read-all|" + user.id, 30, 5 * 60_000, user);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const t = now();
     await env.DB.prepare(
@@ -1550,7 +1550,7 @@ export async function handleInboxRoutes(request, env, url, user) {
 
   const mInboxReadAll = p.match(/^\/api\/inbox\/([^/]+)\/read-all$/);
   if (mInboxReadAll && method === "POST") {
-    const rl = await hitRate(env, "read-all|" + user.id, 30, 5 * 60_000);
+    const rl = await hitRate(env, "read-all|" + user.id, 30, 5 * 60_000, user);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const address = decodePathParam(mInboxReadAll[1]).toLowerCase();
     const box = await inboxRowOrRestoreFromMatrix(env, address, user);
@@ -1585,7 +1585,7 @@ export async function handleInboxRoutes(request, env, url, user) {
 
   const mExport = p.match(/^\/api\/inbox\/([^/]+)\/export$/);
   if (mExport && method === "GET") {
-    const rl = await hitRate(env, "export|" + user.id, 10, 15 * 60_000);
+    const rl = await hitRate(env, "export|" + user.id, 10, 15 * 60_000, user);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const address = decodePathParam(mExport[1]).toLowerCase();
     const box = await inboxRowOrRestoreFromMatrix(env, address, user);
@@ -1674,7 +1674,7 @@ export async function handleInboxRoutes(request, env, url, user) {
   const mInboxPersona = p.match(/^\/api\/inbox\/([^/]+)\/persona$/);
   if (mInboxPersona && method === "POST") {
     if (!user) return json({ error: "auth_required" }, 401);
-    const rl = await hitRate(env, "persona|" + user.id, 30, 5 * 60_000);
+    const rl = await hitRate(env, "persona|" + user.id, 30, 5 * 60_000, user);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const address = decodePathParam(mInboxPersona[1]).toLowerCase();
     const box = await inboxRowOrRestoreFromMatrix(env, address, user);

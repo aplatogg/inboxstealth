@@ -251,7 +251,7 @@ export async function handleWebhookRoutes(request, env, url, user, address) {
   }
   if (method === "POST") {
     if (rank(user.role) < 2) return json({ error: "vip_required", note: "webhook hanya untuk VIP ke atas" }, 403);
-    const rl = await hitRate(env, "wh-add|" + user.id, 20, 15 * 60_000);
+    const rl = await hitRate(env, "wh-add|" + user.id, 20, 15 * 60_000, user);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const b = await readJsonObject(request);
     const whUrl = String(b.url || "").trim();
@@ -284,7 +284,7 @@ export async function handleWebhookRoutes(request, env, url, user, address) {
     return json({ ok: true, id, secret, note: "Simpan secret untuk verifikasi signature." }, 201);
   }
   if (method === "PATCH") {
-    const rl = await hitRate(env, "wh-tog|" + user.id, 30, 5 * 60_000);
+    const rl = await hitRate(env, "wh-tog|" + user.id, 30, 5 * 60_000, user);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const b = await readJsonObject(request);
     const whId = String(b.id || "").trim();
@@ -322,7 +322,7 @@ export async function handleWebhookRoutes(request, env, url, user, address) {
   }
   if (method === "PUT") {
     if (rank(user.role) < 2) return json({ error: "vip_required", note: "webhook hanya untuk VIP ke atas" }, 403);
-    const rl = await hitRate(env, "wh-test|" + user.id, 15, 5 * 60_000);
+    const rl = await hitRate(env, "wh-test|" + user.id, 15, 5 * 60_000, user);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const b = await readJsonObject(request);
     const whId = String(b.id || "").trim();

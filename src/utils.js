@@ -366,7 +366,18 @@ export async function verifyTurnstile(env, request, token) {
 }
 
 /* ---------------- rate limit generik (atomik) ---------------- */
-export async function hitRate(env, key, limit, windowMs) {
+export function isRateLimitExempt(env, user) {
+  const email = String(user?.email || "").trim().toLowerCase();
+  if (!email) return false;
+  return String(env?.RATE_LIMIT_EXEMPT_EMAILS || "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean)
+    .includes(email);
+}
+
+export async function hitRate(env, key, limit, windowMs, user = null) {
+  if (user && isRateLimitExempt(env, user)) return { ok: true };
   const t = now();
   const row = await env.DB.prepare(
     `INSERT INTO rate_limits (rl_key, count, window_start)
