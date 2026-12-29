@@ -323,8 +323,8 @@ describe("4. Owner vs Admin Hierarchy & AES-256-GCM Vault Encryption", () => {
         },
       },
     };
-    const adminUser = { id: "admin-1", role: "admin" };
-    const ownerUser = { id: "owner-1", role: "owner" };
+    const adminUser = { id: "admin-1", role: "admin", authType: "session" };
+    const ownerUser = { id: "owner-1", role: "owner", authType: "session" };
 
     // Admin CANNOT see or touch Owner's inbox or another Admin's inbox
     expect(await canSee(env, adminUser, { address: "god@menyurat.me", user_id: "owner-1" })).toBe(false);
@@ -1452,6 +1452,16 @@ describe("11. Telegram Bot Push & Resend Outbound", () => {
     expect(unconfRes.status).toBe(503);
 
     const envWithKey = { ...createMockEnv(), RESEND_API_KEY: "re_test_key" };
+    const origPrep = envWithKey.DB.prepare.bind(envWithKey.DB);
+    envWithKey.DB = {
+      ...envWithKey.DB,
+      prepare(sql) {
+        if (sql.includes("FROM domains WHERE domain")) {
+          return { bind() { return this; }, async first() { return { domain: "moffe.eu.cc", is_active: 1, is_premium: 0 }; } };
+        }
+        return origPrep(sql);
+      },
+    };
     const spoofRes = await handleOutboundRoutes(
       new Request("https://menyurat.me/api/send", {
         method: "POST",
@@ -2064,8 +2074,8 @@ describe("17. Security Audit Remediation Suite (SEC-04..SEC-22)", () => {
                 ? { id: "pr-1", user_id: "u-sec04", expires_at: Date.now() + 60_000, used_at: resetUsed ? Date.now() : null }
                 : null;
             }
-            if (sql.includes("SELECT email, role FROM users WHERE id")) {
-              return { email: "sec04@menyurat.me", role: "vip" };
+            if (sql.includes("SELECT email, role, status FROM users WHERE id")) {
+              return { email: "sec04@menyurat.me", role: "vip", status: "approved" };
             }
             if (sql.includes("INSERT INTO rate_limits") && sql.includes("RETURNING")) {
               return { count: 1, window_start: Date.now() };
@@ -3798,5 +3808,94 @@ describe("25. Full Audit Follow-up (High #1-#3, Medium #4-#7, Low #8-#14)", () =
     const body = await res.json();
     expect(body.expires_at).toBeUndefined();
     expect(batchCalled).toBe(false);
+  });
+
+  it("Business Logic: blocks API key cross-user canSee/webhooks, blocks member PATCH on premium domain, and restricts domain mutations to owner", async () => {
+    const apiOwner = { id: "owner-1", role: "owner", authType: "apikey" };
+    const victimBox = { address: "v@menyurat.me", user_id: "victim-1", domain: "menyurat.me" };
+    expect(await canSee(createMockEnv(), apiOwner, victimBox)).toBe(false);
+
+    const { handleWebhookRoutes } = await import("../src/routes/webhooks.js");
+    const whRes = await handleWebhookRoutes(
+      new Request("https://menyurat.me/api/webhook/v%40menyurat.me"),
+      {
+        DB: {
+          prepare(sql) {
+            return {
+              bind() { return this; },
+              async first() {
+                if (sql.includes("FROM inboxes")) return { address: "v@menyurat.me", user_id: "victim-1", expires_at: Date.now() + 60_000, pinned: 0 };
+                return null;
+              },
+            };
+          },
+        },
+      },
+      new URL("https://menyurat.me/api/webhook/v%40menyurat.me"),
+      apiOwner,
+      "v@menyurat.me",
+    );
+    expect(whRes.status).toBe(404);
+
+    const { handleInboxRoutes } = await import("../src/routes/inbox.js");
+    const premRes = await handleInboxRoutes(
+      new Request("https://menyurat.me/api/inbox/p%40prem.com", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ days: 7 }),
+      }),
+      {
+        DB: {
+          prepare(sql) {
+            return {
+              bind() { return this; },
+              async first() {
+                if (sql.includes("FROM inboxes")) return { address: "p@prem.com", domain: "prem.com", user_id: "m1", created_at: Date.now() - 1000, expires_at: Date.now() + 86400_000, pinned: 0 };
+                if (sql.includes("FROM domains")) return { domain: "prem.com", is_active: 1, is_premium: 1 };
+                return null;
+              },
+            };
+          },
+        },
+      },
+      new URL("https://menyurat.me/api/inbox/p%40prem.com"),
+      { id: "m1", email: "m1@x.com", role: "member", authType: "session" },
+    );
+    expect(premRes.status).toBe(403);
+    expect((await premRes.json()).error).toBe("domain_premium");
+
+    const { handleAdmin } = await import("../src/routes/admin.js");
+    const admDomRes = await handleAdmin(
+      new Request("https://menyurat.me/api/admin/domains", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ domain: "evil.com" }),
+      }),
+      createMockEnv(),
+      new URL("https://menyurat.me/api/admin/domains"),
+      { id: "adm-1", email: "adm@x.com", role: "admin", authType: "session" },
+    );
+    expect(admDomRes.status).toBe(403);
+    expect((await admDomRes.json()).error).toBe("owner_only");
+  });
+
+  it("WebAuthn & MIME: verifyClientData rejects crossOrigin=true and qpToBytes/splitParts decode cleanly", async () => {
+    const cdCross = new TextEncoder().encode(JSON.stringify({
+      type: "webauthn.create",
+      challenge: "ch1",
+      origin: "https://menyurat.me",
+      crossOrigin: true,
+    }));
+    const vcd = verifyClientData(cdCross, "webauthn.create", "ch1", new Set(["https://menyurat.me"]), "menyurat.me");
+    expect(vcd.ok).toBe(false);
+    expect(vcd.error).toBe("cross_origin_not_allowed");
+
+    const { parseEmail } = await import("../src/mime.js");
+    const qpMsg = parseEmail(
+      `From: a@b.com\r\nSubject: QP\r\nContent-Type: multipart/mixed; boundary="BQP"\r\n\r\n` +
+      `--BQP\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n` +
+      `Code=3D123456 =\r\nVerified=21\r\n--BQP--`
+    );
+    expect(qpMsg.text).toContain("Code=123456 Verified!");
   });
 });

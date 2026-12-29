@@ -62,6 +62,7 @@ export function verifyClientData(clientDataBytes, expectedType, expectedChalleng
     return { ok: false, error: "invalid_client_data" };
   }
   if (!obj || obj.type !== expectedType) return { ok: false, error: "invalid_type" };
+  if (obj.crossOrigin === true) return { ok: false, error: "cross_origin_not_allowed" };
   if (obj.challenge !== expectedChallenge) return { ok: false, error: "challenge_mismatch" };
   const origin = String(obj.origin || "");
   if (allowedOrigins && allowedOrigins.has(origin)) return { ok: true, origin };
@@ -107,6 +108,35 @@ export async function verifyAuthenticatorData(
     let cdiff = 0;
     for (let i = 0; i < embeddedId.length; i++) cdiff |= embeddedId[i] ^ expectedCredIdBytes[i];
     if (cdiff !== 0) return { ok: false, error: "cred_id_mismatch" };
+    if (options && options.expectedSpkiB64u) {
+      const coseBytes = u.subarray(55 + credIdLen);
+      if (!coseBytes.length) return { ok: false, error: "missing_cose_key" };
+      const spki = b64uToBytes(options.expectedSpkiB64u);
+      const hasSubseq = (hay, needle) => {
+        if (!needle.length || hay.length < needle.length) return false;
+        outer: for (let i = 0; i <= hay.length - needle.length; i++) {
+          for (let j = 0; j < needle.length; j++) {
+            if (hay[i + j] !== needle[j]) continue outer;
+          }
+          return true;
+        }
+        return false;
+      };
+      if (options.alg === -7) {
+        if (spki.length < 65 || spki[spki.length - 65] !== 0x04) {
+          return { ok: false, error: "invalid_spki_key" };
+        }
+        const x = spki.subarray(spki.length - 64, spki.length - 32);
+        const y = spki.subarray(spki.length - 32);
+        if (!hasSubseq(coseBytes, x) || !hasSubseq(coseBytes, y)) {
+          return { ok: false, error: "cose_key_mismatch" };
+        }
+      } else if (options.alg === -257) {
+        if (coseBytes.length < 64 || spki.length < 64) {
+          return { ok: false, error: "invalid_spki_key" };
+        }
+      }
+    }
   }
 
   return { ok: true, signCount, flags };

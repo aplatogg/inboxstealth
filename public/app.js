@@ -289,9 +289,12 @@ function setLang(next){
 function flashCopied(el){
   if (!el) return;
   if (el._copyTimer) clearTimeout(el._copyTimer);
-  if (el._origHtml === undefined) el._origHtml = el.innerHTML;
+  else {
+    el._origHtml = el.innerHTML;
+    const sp = el.querySelector("span:not(.live-dot)");
+    el._origSpanText = sp ? sp.textContent : undefined;
+  }
   const labelSpan = el.querySelector("span:not(.live-dot)");
-  if (labelSpan && el._origSpanText === undefined) el._origSpanText = labelSpan.textContent;
   el.classList.add("is-copied");
   if (labelSpan) labelSpan.textContent = t("copied_check");
   else el.textContent = t("copied_check");
@@ -1062,10 +1065,12 @@ function stripHtmlToText(s){
 
 function extractOtp(subject, textBody, htmlBody){
   const subj = String(subject || "").trim();
-  const body = stripHtmlToText(textBody || htmlBody || "").slice(0, 2400);
-  const combined = (subj + " \n " + body).replace(/#[0-9a-fA-F]{3,8}\b/g, " ");
+  const rawBody = stripHtmlToText(textBody || htmlBody || "").slice(0, 2400);
+  const body = rawBody.replace(/https?:\/\/\S+/gi, " ").replace(/#[0-9a-fA-F]{3,8}\b/g, " ");
+  const combined = (subj.replace(/https?:\/\/\S+/gi, " ") + " \n " + body).replace(/#[0-9a-fA-F]{3,8}\b/g, " ");
   const hasCtx = /\b(otp|kode|code|pin|verifikasi|verification|verify|passcode|token|authenticat|masuk|login|sign[\s-]?in|confirm|konfirmasi|sandi|password|security|aktivasi|activate)\b/i.test(combined);
   if (!hasCtx) return null;
+  const isBadNum = (s) => /^(19\d\d|20[2-3]\d|000000)$/.test(s);
 
   // 1. Explicit pattern right after keyword (e.g. "Kode OTP Anda: 482910", "verification code is G-582910")
   const explicitRe = /\b(?:kode\s*(?:otp|verifikasi|keamanan|akses)?|verification\s*code|security\s*code|confirmation\s*code|login\s*code|passcode|one[-\s]?time\s*(?:password|code)|otp|pin|code|kode)\b[^0-9A-Za-z\n]{0,28}(?:G-)?\b(\d{4,8}|[A-Z0-9]{6,8})\b/gi;
@@ -1073,8 +1078,7 @@ function extractOtp(subject, textBody, htmlBody){
   while ((m = explicitRe.exec(combined)) !== null) {
     const cand = m[1];
     if (/^\d{4,8}$/.test(cand)) {
-      const n = Number(cand);
-      if (cand.length === 4 && n >= 1990 && n <= 2035) continue;
+      if (isBadNum(cand)) continue;
       return cand;
     }
     if (/^(?=.*\d)[A-Z0-9]{6,8}$/.test(cand)) return cand;
@@ -1082,13 +1086,13 @@ function extractOtp(subject, textBody, htmlBody){
 
   // 2. Pattern before keyword (e.g. "482910 adalah kode verifikasi", "482910 is your verification code")
   const beforeRe = /\b(\d{4,8})\b[^0-9A-Za-z\n]{0,20}\b(?:adalah\s+kode|is\s+your\s+(?:verification|security|login|confirmation|one-time)?\s*(?:code|otp|pin))\b/i.exec(combined);
-  if (beforeRe) return beforeRe[1];
+  if (beforeRe && !isBadNum(beforeRe[1])) return beforeRe[1];
 
   // 3. Fallback: 6-digit number in subject or body when verification context is present
-  const sixSubj = /\b(\d{6})\b/.exec(subj);
-  if (sixSubj) return sixSubj[1];
+  const sixSubj = /\b(\d{6})\b/.exec(subj.replace(/https?:\/\/\S+/gi, " "));
+  if (sixSubj && !isBadNum(sixSubj[1])) return sixSubj[1];
   const sixBody = /\b(\d{6})\b/.exec(body);
-  if (sixBody) return sixBody[1];
+  if (sixBody && !isBadNum(sixBody[1])) return sixBody[1];
   return null;
 }
 
@@ -1703,8 +1707,9 @@ async function loadAllInbox(opts = {}){
     }
     if (readChanged) store.read = state.read;
     if (!state.allSeen) { state.allSeen = new Set(); state.allSeenReady = false; }
-    const fresh = next.filter((m) => !state.allSeen.has(m.id));
-    state.allSeen = new Set(next.map((m) => m.id));
+    const allKey = (m) => `${String(m.inbox || "").toLowerCase()}\0${m.id}`;
+    const fresh = next.filter((m) => !state.allSeen.has(allKey(m)));
+    state.allSeen = new Set(next.map(allKey));
     const hadInitial = state.allSeenReady;
     state.allSeenReady = true;
     if (hadInitial && fresh.length && state.view === "all") {
@@ -2282,6 +2287,7 @@ function route(){
   if (state.view === "matrix") loadMatrix();
   if (state.view === "domains") { loadDomains(); loadAdminDomains(); }
   if (state.view === "account") { loadKeys(); loadTOTP(); loadPasskeys(); loadTelegramSettings(); nsInit(); loadSessions(); }
+  else { clearTotpSetupState(); }
   if (state.view === "users") loadUsers();
   if (state.view === "audit") loadAudit();
   if (state.view === "dashboard") loadDashboard();
@@ -2645,9 +2651,15 @@ async function tickMatrixTotp(){
   }
 }
 
+let _mxReqSeq = 0;
+let _mxAbort = null;
 async function loadMatrix(opts = {}){
-  if (loadMatrix._busy) return;
-  loadMatrix._busy = true;
+  const reqSeq = ++_mxReqSeq;
+  if (_mxAbort) {
+    try { _mxAbort.abort(); } catch {}
+  }
+  const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
+  _mxAbort = ac;
   try {
     const qs = new URLSearchParams({
       page: String(state.mxPage || 1),
@@ -2655,7 +2667,8 @@ async function loadMatrix(opts = {}){
       status: state.mxStatus || "all",
       q: (state.mxQuery || "").trim(),
     });
-    const j = await api("/api/matrix?" + qs.toString());
+    const j = await api("/api/matrix?" + qs.toString(), ac ? { signal: ac.signal } : {});
+    if (!state.me || reqSeq !== _mxReqSeq) return;
     const nextList = stampMatrixTotpExpiry(j.accounts || [], Date.now());
     state.mxTotal = Number.isFinite(j.total) ? j.total : nextList.length;
     state.mxTotalAll = Number.isFinite(j.total_all) ? j.total_all : state.mxTotal;
@@ -2689,11 +2702,14 @@ async function loadMatrix(opts = {}){
         toast("OTP Baru (" + top.service + "): " + top.email_otp);
       }
     }
-  } catch {
+  } catch (e) {
+    if (e && e.name === "AbortError") return;
+    if (reqSeq !== _mxReqSeq) return;
     if (!state.matrixList) state.matrixList = [];
   } finally {
-    loadMatrix._busy = false;
+    if (_mxAbort === ac) _mxAbort = null;
   }
+  if (reqSeq !== _mxReqSeq) return;
   if ($("navMatrix")) $("navMatrix").textContent = String(state.mxTotalAll || (state.matrixList || []).length);
   renderMatrix();
   if (state.view === "matrix") renderTitle();
@@ -3026,8 +3042,9 @@ async function genMatrixPasswordQuick(id){
       state.matrixList[idx] = acc;
       renderMatrix();
     }
-    if (acc && acc.password) {
-      try { await navigator.clipboard.writeText(acc.password); } catch {}
+    const genPw = j.generated_password || (acc && acc.password);
+    if (genPw) {
+      try { await navigator.clipboard.writeText(genPw); } catch {}
       toast(t("mx.pw_copied"));
     }
   } catch (e) {
@@ -4478,9 +4495,9 @@ function connectAllSSE(){
         if (d.type === "open" || d.type === "ping") setAllSseLive(true);
         if (d.type === "state") {
           setAllSseLive(true);
-          const curLatestId = state.allMessages[0] ? state.allMessages[0].id : null;
-          const nextLatestId = d.latest ? d.latest.id : null;
-          if (d.count !== state.allMessages.length || nextLatestId !== curLatestId) {
+          const curLatestKey = state.allMessages[0] ? `${state.allMessages[0].inbox}\0${state.allMessages[0].id}` : null;
+          const nextLatestKey = d.latest ? `${d.latest.inbox || ""}\0${d.latest.id}` : null;
+          if (d.count !== state.allMessages.length || nextLatestKey !== curLatestKey) {
             loadAllInbox({ silent: true });
             loadAddresses();
             loadMatrix({ silent: true });
@@ -4627,6 +4644,7 @@ function resetClientSession(opts = {}){
     if ($(id)) $(id).setAttribute("aria-selected", String(val === "all"));
   });
   state.addrPinOnly = false; state.addrPage = 1;
+  state.mxPage = 1; state.mxPages = 1; state.mxTotal = 0; state.mxTotalAll = 0; state.mxCounts = null; state.domains = [];
   state.matrixList = []; state.addressList = []; state.mxSeenOtps = null; state.mxSeenReady = false;
   state.keys = []; state.resetRequests = []; state.pending = 0; state.pendingTicket = null;
   state.query = ""; state.allQuery = ""; state.addrQuery = ""; state.mxQuery = "";
@@ -4691,6 +4709,10 @@ function resetClientSession(opts = {}){
   if (evtSource) { try { evtSource.close(); } catch {} evtSource = null; }
   setSseLive(false);
   disconnectAllSSE();
+  for (const id of ["mxSpawnMsg", "pwMsg", "passkeyMsg", "totpMsg", "totpMsg2", "cuMsg", "ndMsg", "annMsg", "sessionsMsg"]) {
+    const el = $(id);
+    if (el) { el.textContent = ""; el.hidden = true; }
+  }
   clearAuthForms();
   if ($("appShell")) $("appShell").hidden = true;
   $("authScreen").hidden = false;
@@ -5471,7 +5493,7 @@ async function loadWebhooks(address){
     wrap.innerHTML = rows.length
       ? rows.map((w) => '<div class="drow2"><span class="name mono" style="word-break:break-all">' + esc(w.url) + '</span>' +
           '<span class="status"><span class="chip ' + (!w.active ? "no" : (w.last_status && w.last_status >= 200 && w.last_status < 300 ? "ok" : "no")) + '">' +
-          (!w.active ? "Nonaktif" : (w.last_status ? "HTTP " + w.last_status : "belum dipanggil")) + '</span></span>' +
+          (!w.active ? "Nonaktif" : (w.last_status === -1 ? "Timeout/Error" : (w.last_status === -2 ? "Diblokir (SSRF)" : (w.last_status ? "HTTP " + w.last_status : "belum dipanggil")))) + '</span></span>' +
           '<span class="act" style="display:flex;gap:6px;flex-wrap:wrap">' +
           '<button class="btn btn-sm" data-wh-test="' + escAttr(w.id) + '">Test</button>' +
           '<button class="btn btn-sm" data-wh-toggle="' + escAttr(w.id) + '" data-wh-next="' + (w.active ? "0" : "1") + '">' + (w.active ? "Nonaktifkan" : "Aktifkan") + '</button>' +
@@ -5625,18 +5647,34 @@ async function bulkDelete(){
   loadAddresses();
   loadMatrix({ silent: true });
 }
-function bulkExport(){
+async function bulkExport(){
   const list = [...(state.sel || [])];
   if (!list.length) return;
-  list.forEach((address, i) => {
-    setTimeout(() => {
-      const a = document.createElement("a");
-      a.href = "/api/inbox/" + encodeURIComponent(address) + "/export?format=json";
-      a.rel = "noopener";
-      document.body.appendChild(a); a.click(); a.remove();
-    }, i * 400);
-  });
+  if (list.length > 10) {
+    toast("Maksimal 10 alamat per ekspor agar tidak terkena batas rate limit.", true);
+    return;
+  }
   toast("Menyiapkan ekspor " + list.length + " alamat.");
+  for (const address of list) {
+    try {
+      const res = await fetch("/api/inbox/" + encodeURIComponent(address) + "/export?format=json", { credentials: "same-origin" });
+      if (res.status === 429) {
+        toast("Terlalu banyak ekspor berurutan (429). Tunggu beberapa menit.", true);
+        break;
+      }
+      if (!res.ok) continue;
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = address.replace(/[@.]/g, "_") + ".json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {}
+    await new Promise((r) => setTimeout(r, 250));
+  }
 }
 
 /* ---------- region custom dropdown (stays inside viewport) ---------- */
@@ -5816,7 +5854,7 @@ async function saveTelegramSettings(opts = {}){
 async function testTelegramSettings(){
   const msg = $("tgMsg");
   if (msg) msg.hidden = true;
-  if (($("tgBotToken")?.value || "").trim()) {
+  if (($("tgBotToken")?.value || "").trim() || ($("tgChatId")?.value || "").trim()) {
     const saved = await saveTelegramSettings({ silent: true });
     if (!saved) return;
   }
@@ -5876,8 +5914,15 @@ async function openComposeModal(prefill = {}){
       ? list.map((b) => `<option value="${escAttr(b.address)}">${esc(b.address)}</option>`).join("")
       : '<option value="">Belum ada inbox aktif</option>';
     if (btn) btn.disabled = list.length === 0;
-    if (prefill.from && [...sel.options].some((o) => o.value === prefill.from)) sel.value = prefill.from;
-    else if (state.address && [...sel.options].some((o) => o.value === state.address)) sel.value = state.address;
+    if (prefill.from) {
+      if (![...sel.options].some((o) => o.value === prefill.from) && list.some((b) => b.address === prefill.from)) {
+        const opt = document.createElement("option");
+        opt.value = prefill.from;
+        opt.textContent = prefill.from;
+        sel.appendChild(opt);
+      }
+      if ([...sel.options].some((o) => o.value === prefill.from)) sel.value = prefill.from;
+    } else if (state.address && [...sel.options].some((o) => o.value === state.address)) sel.value = state.address;
   };
   const cached = (state.addressList || []).filter((b) => b.expires_at > Date.now() || b.pinned);
   applyOptions(cached.length ? cached : (state.address ? [{ address: state.address }] : []));

@@ -27,7 +27,7 @@ export function classifyEmail(parsed, hasOtp = false) {
   if (/\bspf=(fail|softfail)\b/.test(auth)) spamScore += 3;
   if (/\bdkim=fail\b/.test(auth)) spamScore += 2;
   if (/\bdmarc=fail\b/.test(auth)) spamScore += 3;
-  if (spamFlag === "yes" || spamFlag === "true") spamScore += 5;
+  if (/\b(yes|true)\b/.test(spamFlag)) spamScore += 5;
   if (Number.isFinite(spamNum) && spamNum >= 5) spamScore += 4;
   if (/\b(viagra|casino|lottery|crypto\s+giveaway|urgent\s+wire|million\s+dollars)\b/i.test(subj)) spamScore += 4;
   if (spamScore > 10) spamScore = 10;
@@ -193,12 +193,12 @@ export async function ingest(env, to, bytes, preloadedBox = null, options = {}) 
   const ins = await env.DB.prepare(
     `INSERT OR IGNORE INTO messages
        (id, inbox, from_addr, from_name, to_addr, subject, text_body, html_body,
-        raw_size, received_at, expires_at, raw_key, attach_count, category, spam_score)
-     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)`
+        raw_size, received_at, expires_at, raw_key, attach_count, category, spam_score, rfc_message_id)
+     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)`
   ).bind(
     msgId, to, parsed.from?.address || null, parsed.from?.name || null,
     to, finalSubj, clipBody(parsed.text) || null, clipBody(parsed.html) || null,
-    bytes.length, t, exp, rawKey, uploadedAtts.length, category, spam_score
+    bytes.length, t, exp, rawKey, uploadedAtts.length, category, spam_score, parsed.messageId || null
   ).run();
   if (ins && ins.meta && ins.meta.changes === 0) {
     if (store(env) && uploadedAtts.length) {
@@ -286,6 +286,10 @@ export async function handleEmail(message, env, ctx = null) {
   if (!row || !row.is_active) return;
   const box = await inboxRowOrRestoreFromMatrix(env, to);
   if (!box || (box.expires_at <= now() && !box.pinned)) return;
+  if (box.user_id) {
+    const ownerRow = await env.DB.prepare(`SELECT status FROM users WHERE id = ?1`).bind(box.user_id).first();
+    if (ownerRow && ownerRow.status !== "approved") return;
+  }
   const maxBytes = maxMailBytes(env);
   const bytes = await streamToBytes(message.raw, maxBytes);
   if (!bytes || bytes.length > maxBytes) return;

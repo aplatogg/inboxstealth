@@ -556,13 +556,6 @@ export async function ensureInbox(env, address, domain, userId = null, ttlSec = 
   const origCreated = (tomb && tomb.user_id && tomb.user_id === userId && Number(tomb.created_at) > 0)
     ? Math.min(t, Number(tomb.created_at))
     : t;
-  if (maxTotalSec && tomb && tomb.user_id && tomb.user_id === userId && Number(tomb.created_at) > 0) {
-    const capExp = origCreated + maxTotalSec * 1000;
-    if (capExp <= t) {
-      return { conflict: true, expired_cap: true, address, domain };
-    }
-    exp = Math.min(exp, capExp);
-  }
   const existing = await inboxRow(env, address);
   if (existing) {
     if (existing.user_id && existing.user_id !== userId) {
@@ -570,27 +563,49 @@ export async function ensureInbox(env, address, domain, userId = null, ttlSec = 
     }
     if (existing.user_id && existing.user_id === userId) {
       const baseCreated = Number(existing.created_at) > 0 ? Math.min(Number(existing.created_at), origCreated) : origCreated;
+      const wasActive = Number(existing.expires_at) > t || existing.pinned === 1;
       let safeExp = Math.max(Number(existing.expires_at) || 0, exp);
       if (maxTotalSec && baseCreated > 0) {
         const capExp = baseCreated + maxTotalSec * 1000;
-        if (capExp <= t && Number(existing.expires_at) <= t) {
+        if (capExp <= t && !wasActive) {
           return { conflict: true, expired_cap: true, address, domain };
         }
         safeExp = Math.min(safeExp, Math.max(Number(existing.expires_at) || 0, capExp));
       }
       const nextNote = cleanNote !== null ? cleanNote : existing.note || null;
       const nextPersona = existing.persona_json || personaJson || null;
-      const stmts = [
-        env.DB.prepare(`UPDATE inboxes SET last_seen = ?2, expires_at = ?3, note = ?4, persona_json = ?5 WHERE address = ?1`).bind(address, t, safeExp, nextNote, nextPersona),
-        env.DB.prepare(`INSERT OR IGNORE INTO address_tombstones (address, user_id, created_at) VALUES (?1, ?2, ?3)`).bind(address, userId, baseCreated),
-      ];
-      if (safeExp > Number(existing.expires_at || 0)) {
-        stmts.push(
-          env.DB.prepare(`UPDATE messages SET expires_at = ?2 WHERE inbox = ?1 AND expires_at < ?2`).bind(address, safeExp),
-          env.DB.prepare(`UPDATE attachments SET expires_at = ?2 WHERE inbox = ?1 AND expires_at < ?2`).bind(address, safeExp),
-        );
+      if (maxTotalSec && userId && !wasActive) {
+        const revRes = await env.DB.prepare(
+          `UPDATE inboxes SET last_seen = ?2, expires_at = ?3, note = ?4, persona_json = ?5
+            WHERE address = ?1
+              AND (expires_at > ?2 OR pinned = 1 OR (SELECT COUNT(*) FROM inboxes WHERE user_id = ?6 AND domain = ?7 AND (expires_at > ?2 OR pinned = 1)) < ?8)`
+        ).bind(address, t, safeExp, nextNote, nextPersona, userId, domain, MEMBER_QUOTA_PER_DOMAIN).run();
+        if (revRes && revRes.meta && revRes.meta.changes === 0) {
+          return { conflict: true, quota_exceeded: true, address, domain };
+        }
+        const stmts = [
+          env.DB.prepare(`INSERT OR IGNORE INTO address_tombstones (address, user_id, created_at) VALUES (?1, ?2, ?3)`).bind(address, userId, baseCreated),
+        ];
+        if (safeExp > Number(existing.expires_at || 0)) {
+          stmts.push(
+            env.DB.prepare(`UPDATE messages SET expires_at = ?2 WHERE inbox = ?1 AND expires_at < ?2`).bind(address, safeExp),
+            env.DB.prepare(`UPDATE attachments SET expires_at = ?2 WHERE inbox = ?1 AND expires_at < ?2`).bind(address, safeExp),
+          );
+        }
+        await env.DB.batch(stmts);
+      } else {
+        const stmts = [
+          env.DB.prepare(`UPDATE inboxes SET last_seen = ?2, expires_at = ?3, note = ?4, persona_json = ?5 WHERE address = ?1`).bind(address, t, safeExp, nextNote, nextPersona),
+          env.DB.prepare(`INSERT OR IGNORE INTO address_tombstones (address, user_id, created_at) VALUES (?1, ?2, ?3)`).bind(address, userId, baseCreated),
+        ];
+        if (safeExp > Number(existing.expires_at || 0)) {
+          stmts.push(
+            env.DB.prepare(`UPDATE messages SET expires_at = ?2 WHERE inbox = ?1 AND expires_at < ?2`).bind(address, safeExp),
+            env.DB.prepare(`UPDATE attachments SET expires_at = ?2 WHERE inbox = ?1 AND expires_at < ?2`).bind(address, safeExp),
+          );
+        }
+        await env.DB.batch(stmts);
       }
-      await env.DB.batch(stmts);
       return { address, domain, created_at: existing.created_at, expires_at: safeExp, note: nextNote, persona_json: nextPersona, fixed_password: existing.fixed_password || null };
     }
     const enforceMemberQuotaOnClaim = Boolean(maxTotalSec && userId);
@@ -623,6 +638,13 @@ export async function ensureInbox(env, address, domain, userId = null, ttlSec = 
     if (userId) stmts.push(env.DB.prepare(`INSERT OR IGNORE INTO address_tombstones (address, user_id, created_at) VALUES (?1, ?2, ?3)`).bind(address, userId, origCreated));
     await env.DB.batch(stmts);
     return { address, domain, created_at: origCreated, expires_at: exp, note: cleanNote, persona_json: personaJson, fixed_password: null };
+  }
+  if (!existing && maxTotalSec && tomb && tomb.user_id && tomb.user_id === userId && Number(tomb.created_at) > 0) {
+    const capExp = origCreated + maxTotalSec * 1000;
+    if (capExp <= t) {
+      return { conflict: true, expired_cap: true, address, domain };
+    }
+    exp = Math.min(exp, capExp);
   }
   const enforceMemberQuota = Boolean(maxTotalSec && userId);
   try {
@@ -674,9 +696,11 @@ export async function inboxRowOrRestoreFromMatrix(env, address, actingUser = nul
     const u = await env.DB.prepare(`SELECT role, status, email FROM users WHERE id = ?1`).bind(mx.user_id).first();
     if (!u || u.status !== "approved") return box;
     const role = u ? (u.role || "member") : "member";
+    const dom = await getDomain(env, domain);
+    if (!dom || !dom.is_active || (dom.is_premium && role === "member")) return box;
     const isAutoTag = mx.tag === "#Auto" || mx.tag === "#Inbox" || /^#Alt-\d+$/i.test(String(mx.tag || ""));
+    if (isAutoTag) return box;
     if (role === "member") {
-      if (isAutoTag) return box;
       if (box && Number(box.created_at) + TTL_ROLE.member * 2 * 1000 <= t) {
         return box;
       }
@@ -684,12 +708,12 @@ export async function inboxRowOrRestoreFromMatrix(env, address, actingUser = nul
       if (qErr) return box;
     }
     const ttl = TTL_ROLE[role] || 14 * 86400;
-    const note = (mx.tag && !isAutoTag) ? `${mx.service} (${mx.tag})` : mx.service;
+    const note = mx.tag ? `${mx.service} (${mx.tag})` : mx.service;
     const memberCap = role === "member" ? TTL_ROLE.member * 2 : null;
     const ensured = await ensureInbox(env, address, domain, mx.user_id, ttl, note, null, memberCap);
     if (ensured && ensured.conflict) return box;
     const newExp = ensured && ensured.expires_at ? Number(ensured.expires_at) : (t + ttl * 1000);
-    if (role !== "member") {
+    if (role !== "member" && !box) {
       await env.DB.prepare(`UPDATE inboxes SET pinned = 1 WHERE address = ?1`).bind(address).run();
     } else {
       await env.DB.batch([
@@ -706,6 +730,7 @@ export async function inboxRowOrRestoreFromMatrix(env, address, actingUser = nul
 export async function canSee(env, user, box) {
   if (!box) return false;
   if (box.user_id && box.user_id === user.id) return true;
+  if (user.authType !== "session") return false;
   if (user.role === "owner") return true;
   if (user.role === "admin") {
     if (!box.user_id) return true;

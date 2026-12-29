@@ -84,7 +84,7 @@ export async function handleEvents(request, env, url, user) {
           const { results } = await stmt.all();
           const rows = results || [];
           const latest = rows[0] || null;
-          const sig = `${rows.length}:${rows.slice(0, 5).map((r) => r.id).join(",")}`;
+          const sig = `${rows.length}:${rows.slice(0, 5).map((r) => `${r.inbox || address}\0${r.id}`).join(",")}`;
           if (sig !== prevSig) {
             prevSig = sig;
             send({ type: "state", count: rows.length, latest });
@@ -832,7 +832,7 @@ async function handleMatrixApi(request, env, url, user, p, method) {
     const { results } = await env.DB.prepare(
       `SELECT * FROM matrix_accounts WHERE user_id = ?1 AND status != 'archived' ORDER BY updated_at DESC, created_at DESC LIMIT 2000`
     ).bind(user.id).all();
-    const list = await enrichMatrixAccountList(env, results || [], t, { includeSecrets: true });
+    const list = await Promise.all((results || []).map((row) => enrichMatrixAccount(env, row, t, null, null, { includeSecrets: true })));
     await audit(env, user, "matrix.export", user.email, { count: list.length }, request);
     return json({ ok: true, exported_at: new Date(t).toISOString(), total_accounts: list.length, accounts: list });
   }
@@ -841,11 +841,7 @@ async function handleMatrixApi(request, env, url, user, p, method) {
     const rl = await hitRate(env, "mx-sync|" + user.id, 10, 5 * 60_000, user);
     if (!rl.ok) return json({ error: "too_many_requests", retry_after: rl.retry }, 429);
     const added = await syncMatrixFromInboxes(env, user.id, t);
-    const { results } = await env.DB.prepare(
-      `SELECT * FROM matrix_accounts WHERE user_id = ?1 AND status != 'archived' ORDER BY updated_at DESC, created_at DESC LIMIT 500`
-    ).bind(user.id).all();
-    const list = await enrichMatrixAccountList(env, results || [], t);
-    return json({ ok: true, added, accounts: list });
+    return json({ ok: true, added });
   }
 
   if (p === "/api/matrix/bulk" && method === "POST") {
@@ -1300,8 +1296,8 @@ async function handleMatrixApi(request, env, url, user, p, method) {
 
       const updated = await env.DB.prepare(`SELECT * FROM matrix_accounts WHERE id = ?1`).bind(id).first();
       const wantGenerated = b.password === "__GENERATE__";
-      const enriched = await enrichMatrixAccount(env, updated, t, null, null, { includeSecrets: wantGenerated });
-      return json({ ok: true, account: enriched });
+      const enriched = await enrichMatrixAccount(env, updated, t, null, null, { includeSecrets: false });
+      return json(wantGenerated ? { ok: true, account: enriched, generated_password: password } : { ok: true, account: enriched });
     }
 
     if (method === "DELETE") {
@@ -1336,6 +1332,7 @@ export async function handleInboxRoutes(request, env, url, user) {
 
   /* --- api keys --- */
   if (p === "/api/keys" && method === "GET") {
+    if (user.authType !== "session") return json({ error: "session_required" }, 403);
     const { results } = await env.DB.prepare(
       `SELECT id, name, prefix, created_at, last_used, revoked_at, expires_at FROM api_keys
         WHERE user_id = ?1 ORDER BY created_at DESC`
@@ -1470,7 +1467,7 @@ export async function handleInboxRoutes(request, env, url, user) {
       `SELECT i.address, i.domain, i.created_at, i.expires_at, i.pinned, i.favorite, i.note,
               (SELECT COUNT(*) FROM messages m WHERE m.inbox = i.address AND (m.expires_at > ?2 OR i.pinned = 1)) AS messages
          FROM inboxes i WHERE i.user_id = ?1 AND (i.expires_at > ?2 OR i.pinned = 1)
-        ORDER BY i.favorite DESC, i.last_seen DESC LIMIT 100`
+        ORDER BY i.favorite DESC, i.last_seen DESC LIMIT 300`
     ).bind(user.id, now()).all();
     return json({ inboxes: results || [] });
   }
@@ -1713,12 +1710,15 @@ export async function handleInboxRoutes(request, env, url, user) {
     if (!box) return json({ error: "not_found" }, 404);
 
     const own = box.user_id && box.user_id === user.id;
-    let allowed = !!own || user.role === "owner";
-    if (!allowed && user.role === "admin") {
-      if (!box.user_id) allowed = true;
-      else {
-        const o = await env.DB.prepare(`SELECT role FROM users WHERE id = ?1`).bind(box.user_id).first();
-        allowed = !!o && rank(o.role) < rank("admin");
+    let allowed = !!own;
+    if (!allowed && user.authType === "session") {
+      if (user.role === "owner") allowed = true;
+      else if (user.role === "admin") {
+        if (!box.user_id) allowed = true;
+        else {
+          const o = await env.DB.prepare(`SELECT role FROM users WHERE id = ?1`).bind(box.user_id).first();
+          allowed = !!o && rank(o.role) < rank("admin");
+        }
       }
     }
     if (!allowed) return json({ error: "not_found" }, 404);
@@ -1756,22 +1756,40 @@ export async function handleInboxRoutes(request, env, url, user) {
       return json({ error: "nothing_to_update" }, 400);
     }
 
+    let targetRole = user.role;
+    if (user.role === "admin" && box.user_id && box.user_id !== user.id) {
+      const targetUser = await env.DB.prepare(`SELECT role FROM users WHERE id = ?1`).bind(box.user_id).first();
+      if (targetUser && targetUser.role) targetRole = targetUser.role;
+    }
+
     const wantPinTrue = hasPinned && (body.pinned === true || body.pinned === 1 || body.pinned === "1");
-    if (wantPinTrue && user.role === "member") {
+    if (wantPinTrue && targetRole === "member") {
       return json({ error: "pin_requires_vip", note: "Fitur simpan permanen khusus untuk VIP ke atas." }, 403);
     }
     const wasActive = box.expires_at > now() || box.pinned === 1;
     if (!wasActive && !hasTtl && !wantPinTrue) {
       return json({ error: "not_found" }, 404);
     }
+    if (hasTtl || wantPinTrue) {
+      const dom = await getDomain(env, box.domain);
+      if (!dom || !dom.is_active) {
+        return json({ error: "domain_not_available", note: "Domain ini sedang tidak aktif." }, 403);
+      }
+      if (dom.is_premium && targetRole === "member") {
+        return json({ error: "domain_premium", note: "Domain ini khusus untuk pengguna VIP ke atas." }, 403);
+      }
+    }
     if (!wasActive && (hasTtl || wantPinTrue)) {
-      const q = await quotaCheck(env, user, box.domain);
+      const quotaUser = box.user_id && box.user_id !== user.id
+        ? { id: box.user_id, role: targetRole }
+        : user;
+      const q = await quotaCheck(env, quotaUser, box.domain);
       if (q) return json(q, 429);
     }
 
     let ttlPlan = null;
     if (hasTtl) {
-      const role = user.role;
+      const role = targetRole;
       const requested = body.days !== undefined ? Number(body.days) * 86400 : Number(body.ttl);
       let ttl;
       if (role === "member") ttl = TTL_ROLE.member;
@@ -1789,12 +1807,13 @@ export async function handleInboxRoutes(request, env, url, user) {
       ttlPlan = { ttl, newExp, t };
     }
 
-    if (!wasActive && user.role === "member" && hasTtl && ttlPlan) {
+    if (!wasActive && targetRole === "member" && hasTtl && ttlPlan) {
+      const quotaUid = box.user_id || user.id;
       const revRes = await env.DB.prepare(
         `UPDATE inboxes SET expires_at = ?2
           WHERE address = ?1
             AND (SELECT COUNT(*) FROM inboxes WHERE user_id = ?3 AND domain = ?4 AND (expires_at > ?5 OR pinned = 1)) < ?6`
-      ).bind(address, ttlPlan.newExp, user.id, box.domain, ttlPlan.t, MEMBER_QUOTA_PER_DOMAIN).run();
+      ).bind(address, ttlPlan.newExp, quotaUid, box.domain, ttlPlan.t, MEMBER_QUOTA_PER_DOMAIN).run();
       if (revRes && revRes.meta && revRes.meta.changes === 0) {
         return json({ error: "inbox_quota_reached", scope: "domain", domain: box.domain, max: MEMBER_QUOTA_PER_DOMAIN }, 429);
       }
@@ -1838,9 +1857,9 @@ export async function handleInboxRoutes(request, env, url, user) {
       let extendedOnUnpin = false;
       if (!pinned && Number(box.pinned) === 1 && !ttlPlan) {
         const t = now();
-        const freshTtl = ttlFor(user, null);
+        const freshTtl = ttlFor({ role: targetRole }, null);
         let minExp = t + freshTtl * 1000;
-        if (user.role === "member") {
+        if (targetRole === "member") {
           const maxMemberExp = Number(box.created_at || t) + TTL_ROLE.member * 2 * 1000;
           minExp = Math.min(minExp, maxMemberExp);
         }
@@ -1898,9 +1917,9 @@ export async function handleInboxRoutes(request, env, url, user) {
       const { results: atts } = await env.DB.prepare(
         `SELECT id, filename, mime, size FROM attachments WHERE message_id = ?1 AND inbox = ?2`
       ).bind(id, address).all();
-      const { raw_key, ...pub } = msg;
-      let rfcMessageId = null;
-      if (raw_key && store(env)) {
+      const { raw_key, rfc_message_id, ...pub } = msg;
+      let rfcMessageId = rfc_message_id || null;
+      if (!rfcMessageId && raw_key && store(env)) {
         try {
           const emlObj = await fileGet(env, raw_key);
           if (emlObj && emlObj.body) {

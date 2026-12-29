@@ -74,20 +74,33 @@ function bytesToB64(bytes) {
 
 function qpToBytes(input) {
   const s = String(input).replace(/=\r?\n/g, "");
-  const tmp = [];
+  let buf = new Uint8Array(s.length);
+  let w = 0;
+  const ensure = (need) => {
+    if (w + need <= buf.length) return;
+    const next = new Uint8Array(Math.max(buf.length * 2, w + need + 64));
+    next.set(buf.subarray(0, w));
+    buf = next;
+  };
   for (let i = 0; i < s.length; i++) {
     if (s[i] === "=" && /^[0-9A-Fa-f]{2}$/.test(s.slice(i + 1, i + 3))) {
-      tmp.push(parseInt(s.slice(i + 1, i + 3), 16));
+      ensure(1);
+      buf[w++] = parseInt(s.slice(i + 1, i + 3), 16);
       i += 2;
     } else {
       const code = s.charCodeAt(i);
-      if (code <= 0xff) tmp.push(code);
-      else {
-        for (const b of new TextEncoder().encode(s[i])) tmp.push(b);
+      if (code <= 0xff) {
+        ensure(1);
+        buf[w++] = code;
+      } else {
+        const enc = new TextEncoder().encode(s[i]);
+        ensure(enc.length);
+        buf.set(enc, w);
+        w += enc.length;
       }
     }
   }
-  return new Uint8Array(tmp);
+  return buf.subarray(0, w);
 }
 
 const SAFE_CID_IMAGE_RE = /^image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon)$/i;
@@ -148,19 +161,37 @@ function splitParts(body, boundary, maxParts = MAX_MIME_PARTS) {
   const delim = "--" + boundary;
   const endDelim = delim + "--";
   const parts = [];
-  let cur = null;
-  for (const line of body.split(/\r?\n/)) {
-    const trimmed = line.trim();
+  let partStart = -1;
+  let pos = 0;
+  const len = body.length;
+  while (pos <= len) {
+    let nl = body.indexOf("\n", pos);
+    if (nl === -1) nl = len;
+    const lineEnd = (nl > pos && body.charCodeAt(nl - 1) === 13) ? nl - 1 : nl;
+    const trimmed = body.slice(pos, lineEnd).trim();
     if (trimmed === delim || trimmed === endDelim) {
-      if (trimmed === endDelim) { if (cur) parts.push(cur.join("\n")); cur = null; break; }
-      if (cur) {
-        parts.push(cur.join("\n"));
-        if (parts.length >= maxParts) { cur = null; break; }
+      if (partStart !== -1) {
+        const sliceEnd = pos > partStart && body.charCodeAt(pos - 1) === 10
+          ? (pos - 1 > partStart && body.charCodeAt(pos - 2) === 13 ? pos - 2 : pos - 1)
+          : pos;
+        parts.push(body.slice(partStart, Math.max(partStart, sliceEnd)));
+        if (parts.length >= maxParts || trimmed === endDelim) {
+          partStart = -1;
+          break;
+        }
       }
-      cur = [];
-    } else if (cur) cur.push(line);
+      if (trimmed === endDelim) {
+        partStart = -1;
+        break;
+      }
+      partStart = nl + 1;
+    }
+    if (nl === len) break;
+    pos = nl + 1;
   }
-  if (cur && parts.length < maxParts) parts.push(cur.join("\n"));
+  if (partStart !== -1 && partStart <= len && parts.length < maxParts) {
+    parts.push(body.slice(partStart));
+  }
   return parts;
 }
 

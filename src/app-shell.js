@@ -452,7 +452,7 @@ export const APP_SHELL_HTML = `
             <option value="90">Trial 90 hari</option>
           </select>
           <input id="mxService" placeholder="Nama layanan (opsional)" data-i18n-placeholder="mx.service_ph" maxlength="60" autocomplete="off" aria-label="Layanan">
-          <div style="display:flex;gap:6px;align-items:stretch">
+          <div class="mx-spawn-act" style="display:flex;gap:6px;align-items:stretch">
             <select id="mxCount" aria-label="Jumlah akun" title="Jumlah akun dibuat sekaligus" style="width:68px;flex:none">
               <option value="1" selected>1x</option>
               <option value="3">3x</option>

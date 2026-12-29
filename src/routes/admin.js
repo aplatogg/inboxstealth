@@ -93,7 +93,10 @@ export async function handleAdmin(request, env, url, user) {
         env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?1`).bind(id),
         env.DB.prepare(`DELETE FROM login_tickets WHERE user_id = ?1`).bind(id),
         env.DB.prepare(`DELETE FROM webauthn_challenges WHERE user_id = ?1`).bind(id),
+        env.DB.prepare(`DELETE FROM password_resets WHERE user_id = ?1 AND used_at IS NULL`).bind(id),
         env.DB.prepare(`UPDATE api_keys SET revoked_at = ?2 WHERE user_id = ?1 AND revoked_at IS NULL`).bind(id, now()),
+        env.DB.prepare(`UPDATE webhooks SET active = 0 WHERE address IN (SELECT address FROM inboxes WHERE user_id = ?1) AND active = 1`).bind(id),
+        env.DB.prepare(`UPDATE telegram_settings SET enabled = 0, updated_at = ?2 WHERE user_id = ?1 AND enabled = 1`).bind(id, now()),
       );
     }
     if (role === "member") {
@@ -225,7 +228,7 @@ export async function handleAdmin(request, env, url, user) {
     if (existingBox) {
       // Admin tidak boleh menyuntikkan email ke inbox milik Owner atau sesama Admin
       if (!(await canSee(env, user, existingBox))) {
-        return json({ error: "forbidden", reason: "target_rank_higher_or_equal" }, 403);
+        return json({ error: "inbox_conflict" }, 409);
       }
     } else {
       // Cek juga apakah alamat ini terdaftar di AccountMatrix milik user dengan rank >= admin
@@ -235,12 +238,12 @@ export async function handleAdmin(request, env, url, user) {
             WHERE mx.address = ?1 AND mx.user_id != ?2 LIMIT 1`
         ).bind(to, user.id).first();
         if (mxOwner && rank(mxOwner.role) >= rank(user.role)) {
-          return json({ error: "forbidden", reason: "target_rank_higher_or_equal" }, 403);
+          return json({ error: "inbox_conflict" }, 409);
         }
       }
       const ensured = await ensureInbox(env, to, domain, user.id);
       if (ensured && ensured.conflict) {
-        return json({ error: "inbox_conflict", note: "Alamat inbox dimiliki atau ditombstone oleh akun lain." }, 409);
+        return json({ error: "inbox_conflict" }, 409);
       }
     }
     const rawStr = String(b.raw);
@@ -304,9 +307,10 @@ export async function handleAdmin(request, env, url, user) {
 
   if (p === "/api/admin/domains" && method === "POST") {
     if (!hasSession) return json({ error: "session_required" }, 403);
+    if (user.role !== "owner") return json({ error: "owner_only" }, 403);
     const b = await readJsonObject(request);
     const domain = normalizeDomain(b.domain);
-    if (!domain || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) return json({ error: "invalid_domain" }, 400);
+    if (!domain || !/^(?!-)(?:[a-z0-9-]{1,63}(?<!-)\.)+[a-z]{2,63}$/.test(domain)) return json({ error: "invalid_domain" }, 400);
     const exp = parseDomainExpiry(b.expires_at);
     if (exp.invalid) return json({ error: "invalid_expires_at" }, 400);
     if (b.is_default) await env.DB.prepare(`UPDATE domains SET is_default = 0`).run();
@@ -323,19 +327,22 @@ export async function handleAdmin(request, env, url, user) {
   const mDom = p.match(/^\/api\/admin\/domains\/([^/]+)$/);
   if (mDom && method === "PATCH") {
     if (!hasSession) return json({ error: "session_required" }, 403);
+    if (user.role !== "owner") return json({ error: "owner_only" }, 403);
     const domain = normalizeDomain(decodePathParam(mDom[1]));
     const b = await readJsonObject(request);
     if (!(await getDomain(env, domain))) return json({ error: "domain_not_found" }, 404);
     const exp = parseDomainExpiry(b.expires_at);
     if (exp.invalid) return json({ error: "invalid_expires_at" }, 400);
-    if (b.is_default) await env.DB.prepare(`UPDATE domains SET is_default = 0`).run();
+    const nextActive = b.is_active === undefined ? null : (b.is_active ? 1 : 0);
+    const nextDefault = nextActive === 0 ? 0 : (b.is_default === undefined ? null : (b.is_default ? 1 : 0));
+    if (nextDefault === 1) await env.DB.prepare(`UPDATE domains SET is_default = 0`).run();
     await env.DB.prepare(
       `UPDATE domains SET is_active = COALESCE(?2,is_active), is_default = COALESCE(?3,is_default),
          label = COALESCE(?4,label), is_premium = COALESCE(?5,is_premium),
          expires_at = CASE WHEN ?6 = 1 THEN ?7 ELSE expires_at END WHERE domain = ?1`
     ).bind(domain,
-      b.is_active === undefined ? null : b.is_active ? 1 : 0,
-      b.is_default === undefined ? null : b.is_default ? 1 : 0,
+      nextActive,
+      nextDefault,
       b.label ?? null,
       b.is_premium === undefined ? null : b.is_premium ? 1 : 0,
       exp.provided ? 1 : 0,
@@ -346,6 +353,7 @@ export async function handleAdmin(request, env, url, user) {
 
   if (mDom && method === "DELETE") {
     if (!hasSession) return json({ error: "session_required" }, 403);
+    if (user.role !== "owner") return json({ error: "owner_only" }, 403);
     const domain = normalizeDomain(decodePathParam(mDom[1]));
     await env.DB.prepare(`UPDATE domains SET is_active = 0, is_default = 0 WHERE domain = ?1`).bind(domain).run();
     await audit(env, user, "domain.disable", domain, null, request);
@@ -496,7 +504,17 @@ export async function handleAdmin(request, env, url, user) {
     const message = String(b.message || "").trim().slice(0, 300);
     if (!message) return json({ error: "message_required" }, 400);
     const level = ["info", "warning", "critical"].includes(b.level) ? b.level : "info";
-    if (b.active !== false) await env.DB.prepare(`UPDATE announcements SET active = 0`).run();
+    if (b.active !== false) {
+      if (user.role === "owner") {
+        await env.DB.prepare(`UPDATE announcements SET active = 0`).run();
+      } else {
+        const ownerAnn = await env.DB.prepare(
+          `SELECT a.id FROM announcements a JOIN users u ON u.id = a.created_by WHERE a.active = 1 AND u.role = 'owner' LIMIT 1`
+        ).first();
+        if (ownerAnn) return json({ error: "not_permitted", reason: "owner_announcement_active" }, 403);
+        await env.DB.prepare(`UPDATE announcements SET active = 0`).run();
+      }
+    }
     const id = crypto.randomUUID();
     await env.DB.prepare(
       `INSERT INTO announcements (id,message,level,active,created_by,created_at) VALUES (?1,?2,?3,?4,?5,?6)`
@@ -508,6 +526,9 @@ export async function handleAdmin(request, env, url, user) {
   if (mAnn && method === "PATCH") {
     if (!hasSession) return json({ error: "session_required" }, 403);
     const id = decodePathParam(mAnn[1]);
+    const existing = await env.DB.prepare(`SELECT a.id, u.role AS author_role FROM announcements a LEFT JOIN users u ON u.id = a.created_by WHERE a.id = ?1`).bind(id).first();
+    if (!existing) return json({ error: "not_found" }, 404);
+    if (user.role !== "owner" && existing.author_role === "owner") return json({ error: "not_permitted" }, 403);
     const b = await readJsonObject(request);
     if (b.active === true) await env.DB.prepare(`UPDATE announcements SET active = 0`).run();
     await env.DB.prepare(`UPDATE announcements SET active = COALESCE(?2,active) WHERE id = ?1`)
@@ -518,6 +539,9 @@ export async function handleAdmin(request, env, url, user) {
   if (mAnn && method === "DELETE") {
     if (!hasSession) return json({ error: "session_required" }, 403);
     const id = decodePathParam(mAnn[1]);
+    const existing = await env.DB.prepare(`SELECT a.id, u.role AS author_role FROM announcements a LEFT JOIN users u ON u.id = a.created_by WHERE a.id = ?1`).bind(id).first();
+    if (!existing) return json({ error: "not_found" }, 404);
+    if (user.role !== "owner" && existing.author_role === "owner") return json({ error: "not_permitted" }, 403);
     await env.DB.prepare(`DELETE FROM announcements WHERE id = ?1`).bind(id).run();
     await audit(env, user, "announcement.delete", id, null, request);
     return json({ ok: true });

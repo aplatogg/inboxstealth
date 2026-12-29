@@ -45,15 +45,20 @@ CREATE TABLE IF NOT EXISTS messages (
   category    TEXT NOT NULL DEFAULT 'primary',
   spam_score  INTEGER NOT NULL DEFAULT 0,
   read_at     INTEGER,
+  rfc_message_id TEXT,
   PRIMARY KEY (inbox, id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_messages_inbox
   ON messages(inbox, received_at DESC);
+CREATE INDEX IF NOT EXISTS idx_messages_received
+  ON messages(received_at DESC);
 CREATE INDEX IF NOT EXISTS idx_messages_expiry
   ON messages(expires_at);
 CREATE INDEX IF NOT EXISTS idx_inboxes_expiry
   ON inboxes(expires_at);
+CREATE INDEX IF NOT EXISTS idx_inboxes_pinned
+  ON inboxes(address) WHERE pinned = 1;
 CREATE INDEX IF NOT EXISTS idx_inboxes_domain
   ON inboxes(domain);
 CREATE INDEX IF NOT EXISTS idx_inboxes_user
@@ -168,6 +173,7 @@ CREATE TABLE IF NOT EXISTS inbox_log (
   UNIQUE(inbox, message_id)
 );
 CREATE INDEX IF NOT EXISTS idx_inbox_log_inbox ON inbox_log(inbox, first_at DESC);
+CREATE INDEX IF NOT EXISTS idx_inbox_log_time ON inbox_log(first_at DESC);
 CREATE INDEX IF NOT EXISTS idx_inbox_log_peer ON inbox_log(peer);
 
 -- ---------- rate limit generik (per IP) ----------
@@ -197,7 +203,9 @@ CREATE TABLE IF NOT EXISTS matrix_accounts (
   updated_at     INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_matrix_user ON matrix_accounts(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_matrix_user_status_upd ON matrix_accounts(user_id, status, updated_at DESC, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_matrix_address ON matrix_accounts(address);
+CREATE INDEX IF NOT EXISTS idx_matrix_status_addr ON matrix_accounts(status, address);
 
 -- ---------- 2FA recovery codes & login tickets ----------
 CREATE TABLE IF NOT EXISTS recovery_codes (

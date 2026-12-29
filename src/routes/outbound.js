@@ -225,17 +225,17 @@ export async function handleOutboundRoutes(request, env, url, user) {
       return json({ error: "subject_and_body_required", note: "Subjek dan isi pesan wajib diisi." }, 400);
     }
 
-    const box = await inboxRowOrRestoreFromMatrix(env, from, user);
-    if (!box || box.user_id !== user.id || (box.expires_at <= now() && !box.pinned)) {
-      return json({ error: "from_not_owned", note: "Alamat pengirim harus milik Anda dan masih aktif." }, 403);
-    }
-
-    const dom = await getDomain(env, box.domain);
+    const dom = await getDomain(env, from.split("@")[1] || "");
     if (!dom || !dom.is_active) {
       return json({ error: "domain_not_available", note: "Domain pengirim sedang tidak aktif." }, 403);
     }
     if (dom.is_premium && user.role === "member") {
       return json({ error: "domain_premium", note: "Domain pengirim khusus untuk pengguna VIP ke atas." }, 403);
+    }
+
+    const box = await inboxRowOrRestoreFromMatrix(env, from, user);
+    if (!box || box.user_id !== user.id || (box.expires_at <= now() && !box.pinned)) {
+      return json({ error: "from_not_owned", note: "Alamat pengirim harus milik Anda dan masih aktif." }, 403);
     }
 
     const toDomain = to.split("@")[1] || "";

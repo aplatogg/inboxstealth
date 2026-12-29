@@ -187,6 +187,7 @@ export async function handleAuth(request, env, url) {
   if (p === "/api/auth/2fa" && method === "GET") {
     const me = await currentUser(env, request);
     if (!me) return json({ error: "unauthorized" }, 401);
+    if (me.authType !== "session") return json({ error: "session_required" }, 403);
     const row = await env.DB.prepare(`SELECT totp_enabled FROM users WHERE id = ?1`).bind(me.id).first();
     const left = await env.DB.prepare(
       `SELECT COUNT(*) AS n FROM recovery_codes WHERE user_id = ?1 AND used_at IS NULL`
@@ -238,13 +239,24 @@ export async function handleAuth(request, env, url) {
     if (!once.ok) return json({ error: "invalid_code" }, 400);
 
     const codes = recoveryCodes(8);
-    await env.DB.prepare(`DELETE FROM recovery_codes WHERE user_id = ?1`).bind(me.id).run();
+    const curHash = await getCurrentSessionHash(request);
+    const stmts = [
+      env.DB.prepare(`DELETE FROM recovery_codes WHERE user_id = ?1`).bind(me.id),
+    ];
     for (const c of codes) {
-      await env.DB.prepare(
-        `INSERT INTO recovery_codes (id,user_id,code_hash) VALUES (?1,?2,?3)`
-      ).bind(crypto.randomUUID(), me.id, await sha256Hex(me.id + "|" + c.replace(/-/g, "").toLowerCase())).run();
+      stmts.push(
+        env.DB.prepare(`INSERT INTO recovery_codes (id,user_id,code_hash) VALUES (?1,?2,?3)`)
+          .bind(crypto.randomUUID(), me.id, await sha256Hex(me.id + "|" + c.replace(/-/g, "").toLowerCase())),
+      );
     }
-    await env.DB.prepare(`UPDATE users SET totp_enabled = 1 WHERE id = ?1`).bind(me.id).run();
+    stmts.push(
+      env.DB.prepare(`UPDATE users SET totp_enabled = 1 WHERE id = ?1`).bind(me.id),
+      env.DB.prepare(`DELETE FROM login_tickets WHERE user_id = ?1`).bind(me.id),
+      curHash
+        ? env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?1 AND token_hash != ?2`).bind(me.id, curHash)
+        : env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?1`).bind(me.id),
+    );
+    await env.DB.batch(stmts);
     await audit(env, me, "2fa.enable", me.email, null, request);
     return json({ ok: true, recovery_codes: codes, note: "Simpan kode cadangan; hanya tampil sekali." });
   }
@@ -393,8 +405,11 @@ export async function handleAuth(request, env, url) {
     if (row.used_at) return json({ error: "token_used" }, 400);
     if (row.expires_at <= now()) return json({ error: "token_expired" }, 400);
 
-    const uRow = await env.DB.prepare(`SELECT email, role FROM users WHERE id = ?1`).bind(row.user_id).first();
-    const minLen = minPasswordLengthForRole(uRow ? uRow.role : "member");
+    const uRow = await env.DB.prepare(`SELECT email, role, status FROM users WHERE id = ?1`).bind(row.user_id).first();
+    if (!uRow || uRow.status !== "approved") {
+      return json({ error: "account_unavailable" }, 403);
+    }
+    const minLen = minPasswordLengthForRole(uRow.role || "member");
     if (next.length < minLen) return json({ error: "password_too_short", min: minLen }, 400);
 
     const t = now();
@@ -449,6 +464,7 @@ export async function handleAuth(request, env, url) {
       env.DB.prepare(`UPDATE api_keys SET revoked_at = ?2 WHERE user_id = ?1 AND revoked_at IS NULL`).bind(me.id, t),
       env.DB.prepare(`UPDATE webhooks SET active = 0 WHERE address IN (SELECT address FROM inboxes WHERE user_id = ?1) AND active = 1`).bind(me.id),
       env.DB.prepare(`UPDATE telegram_settings SET enabled = 0, updated_at = ?2 WHERE user_id = ?1 AND enabled = 1`).bind(me.id, t),
+      env.DB.prepare(`DELETE FROM password_resets WHERE user_id = ?1 AND used_at IS NULL`).bind(me.id),
     ]);
     await audit(env, me, "password.change", me.email, null, request);
     const nextTok = await createSession(env, me.id, request, ipOf(request));
@@ -549,7 +565,7 @@ export async function handleAuth(request, env, url) {
       ],
       timeout: 60000,
       attestation: "none",
-      authenticatorSelection: { residentKey: "preferred", userVerification: "preferred" },
+      authenticatorSelection: { residentKey: "required", requireResidentKey: true, userVerification: "required" },
       excludeCredentials: (existing || []).map((x) => {
         let tr = [];
         try { if (x.transports) tr = JSON.parse(x.transports); } catch {}
@@ -601,7 +617,11 @@ export async function handleAuth(request, env, url) {
     const cd = verifyClientData(clientDataBytes, "webauthn.create", chFromClient, allowedOriginsFor(request), rpId);
     if (!cd.ok) return json({ error: cd.error }, 400);
 
-    const ad = await verifyAuthenticatorData(authDataBytes, rpId, credIdBytes);
+    const ad = await verifyAuthenticatorData(authDataBytes, rpId, credIdBytes, {
+      requireUV: true,
+      expectedSpkiB64u: pubKeyB64,
+      alg,
+    });
     if (!ad.ok) return json({ error: ad.error }, 400);
 
     try { await importSpkiKey(pubKeyB64, alg); }
