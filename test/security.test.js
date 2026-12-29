@@ -3898,4 +3898,127 @@ describe("25. Full Audit Follow-up (High #1-#3, Medium #4-#7, Low #8-#14)", () =
     );
     expect(qpMsg.text).toContain("Code=123456 Verified!");
   });
+
+  it("Admin cannot deactivate an active owner announcement via PATCH active:true", async () => {
+    const { handleAdmin } = await import("../src/routes/admin.js");
+    const env = {
+      DB: {
+        prepare(sql) {
+          return {
+            bind() { return this; },
+            async first() {
+              if (sql.includes("FROM announcements a LEFT JOIN users")) {
+                return { id: "ann-adm", author_role: "admin" };
+              }
+              if (sql.includes("FROM announcements a JOIN users")) {
+                return { id: "ann-owner" };
+              }
+              return null;
+            },
+            async run() { return { success: true }; },
+          };
+        },
+      },
+    };
+    const res = await handleAdmin(
+      new Request("https://menyurat.me/api/admin/announcements/ann-adm", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ active: true }),
+      }),
+      env,
+      new URL("https://menyurat.me/api/admin/announcements/ann-adm"),
+      { id: "adm-1", email: "adm@x.com", role: "admin", authType: "session" },
+    );
+    expect(res.status).toBe(403);
+    expect((await res.json()).reason).toBe("owner_announcement_active");
+  });
+
+  it("GET /api/matrix/export decrypts secrets in batches without querying messages", async () => {
+    const { handleInboxRoutes } = await import("../src/routes/inbox.js");
+    const { encryptVaultField } = await import("../src/utils.js");
+    let msgQueries = 0;
+    const baseEnv = { VAULT_SECRET: "0123456789abcdef0123456789abcdef" };
+    const encPw = await encryptVaultField(baseEnv, "SecretPass!99", "matrix:u1:password");
+    const env = {
+      ...baseEnv,
+      DB: {
+        prepare(sql) {
+          return {
+            bind() { return this; },
+            async first() { return null; },
+            async all() {
+              if (sql.includes("FROM messages")) { msgQueries++; return { results: [] }; }
+              if (sql.includes("FROM matrix_accounts")) {
+                return {
+                  results: [{
+                    id: "mx-1", user_id: "u1", service: "GitHub", tag: null,
+                    address: "a@menyurat.me", username: "octo", password: encPw,
+                    totp_secret: null, api_key: null, recovery_codes: null,
+                    opsec_note: null, status: "active", expires_at: null, created_at: 1, updated_at: 1,
+                  }],
+                };
+              }
+              return { results: [] };
+            },
+            async run() { return { success: true }; },
+          };
+        },
+      },
+    };
+    const res = await handleInboxRoutes(
+      new Request("https://menyurat.me/api/matrix/export"),
+      env,
+      new URL("https://menyurat.me/api/matrix/export"),
+      { id: "u1", email: "u1@x.com", role: "member", authType: "session" },
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(msgQueries).toBe(0);
+    expect(body.accounts[0].password).toBe("SecretPass!99");
+  });
+
+  it("verifyAuthenticatorData checks RS256 (alg -257) SPKI modulus against COSE key", async () => {
+    const { verifyAuthenticatorData } = await import("../src/webauthn.js");
+    const kp1 = await crypto.subtle.generateKey(
+      { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+      true,
+      ["sign", "verify"],
+    );
+    const kp2 = await crypto.subtle.generateKey(
+      { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+      true,
+      ["sign", "verify"],
+    );
+    const spki1 = new Uint8Array(await crypto.subtle.exportKey("spki", kp1.publicKey));
+    const spki2 = new Uint8Array(await crypto.subtle.exportKey("spki", kp2.publicKey));
+    const jwk1 = await crypto.subtle.exportKey("jwk", kp1.publicKey);
+    const n1Bytes = Buffer.from(jwk1.n, "base64url");
+    const spki1B64u = Buffer.from(spki1).toString("base64url");
+    const spki2B64u = Buffer.from(spki2).toString("base64url");
+
+    const rpHash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("menyurat.me")));
+    const credId = new Uint8Array(16).fill(7);
+    const coseMock = new Uint8Array(12 + n1Bytes.length);
+    coseMock.set([0xa4, 0x01, 0x03, 0x03, 0x39, 0x01, 0x00, 0x20, 0x59, 0x01, 0x00], 0);
+    coseMock.set(n1Bytes, 11);
+
+    const authData = new Uint8Array(37 + 16 + 2 + credId.length + coseMock.length);
+    authData.set(rpHash, 0);
+    authData[32] = 0x45; // UP | UV | AT
+    authData[53] = 0; authData[54] = credId.length;
+    authData.set(credId, 55);
+    authData.set(coseMock, 55 + credId.length);
+
+    const okRes = await verifyAuthenticatorData(authData, "menyurat.me", credId, {
+      requireUV: true, expectedSpkiB64u: spki1B64u, alg: -257,
+    });
+    expect(okRes.ok).toBe(true);
+
+    const badRes = await verifyAuthenticatorData(authData, "menyurat.me", credId, {
+      requireUV: true, expectedSpkiB64u: spki2B64u, alg: -257,
+    });
+    expect(badRes.ok).toBe(false);
+    expect(badRes.error).toBe("cose_key_mismatch");
+  });
 });

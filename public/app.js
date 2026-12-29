@@ -67,7 +67,8 @@ const I18N = {
     "nav.privacy": "Privasi",
     "nav.terms": "Ketentuan",
     "top.search": "Cari pengirim atau subjek",
-    "top.compose": "Tulis<span class=\"btn-lbl-extra\"> Email</span>",
+    "top.compose_short": "Tulis",
+    "top.compose_extra": " Email",
     "top.refresh": "Muat ulang",
     "top.export": "Ekspor",
     "top.copy_addr": "Salin alamat",
@@ -179,7 +180,8 @@ const I18N = {
     "nav.privacy": "Privacy",
     "nav.terms": "Terms",
     "top.search": "Search sender or subject",
-    "top.compose": "Compose<span class=\"btn-lbl-extra\"> Email</span>",
+    "top.compose_short": "Compose",
+    "top.compose_extra": " Email",
     "top.refresh": "Refresh",
     "top.export": "Export",
     "top.copy_addr": "Copy address",
@@ -261,9 +263,7 @@ function applyI18n(root = document){
   const lang = getLang();
   document.documentElement.lang = lang;
   root.querySelectorAll("[data-i18n]").forEach((el) => {
-    const val = t(el.getAttribute("data-i18n"));
-    if (val.includes("<")) el.innerHTML = val;
-    else el.textContent = val;
+    el.textContent = t(el.getAttribute("data-i18n"));
   });
   root.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
     el.setAttribute("placeholder", t(el.getAttribute("data-i18n-placeholder")));
@@ -2646,7 +2646,8 @@ async function tickMatrixTotp(){
     if (rEl) rEl.textContent = rem + "s";
     p.classList.toggle("low", rem <= 6);
   }
-  if (needRefresh && state.view === "matrix" && !loadMatrix._busy) {
+  if (needRefresh && state.view === "matrix" && !_mxAbort && Date.now() - (tickMatrixTotp._last || 0) >= 3000) {
+    tickMatrixTotp._last = Date.now();
     loadMatrix({ silent: true });
   }
 }
@@ -4182,6 +4183,11 @@ function clearTotpSetupState(){
   if ($("totpQrImg")) $("totpQrImg").removeAttribute("src");
   if ($("totpQrWrap")) $("totpQrWrap").hidden = true;
   if ($("totpCode")) $("totpCode").value = "";
+  if ($("totpSetupPass")) $("totpSetupPass").value = "";
+  if ($("totpPass")) $("totpPass").value = "";
+  if ($("totpCodesList")) $("totpCodesList").textContent = "";
+  if ($("totpCodes")) $("totpCodes").hidden = true;
+  if ($("keyMsg")) { $("keyMsg").textContent = ""; $("keyMsg").hidden = true; }
   if ($("totpSetup")) $("totpSetup").hidden = true;
   if ($("totpOff")) $("totpOff").hidden = !!(state.totp && state.totp.enabled);
 }
@@ -4621,6 +4627,9 @@ function closeNav(){
 }
 
 function resetClientSession(opts = {}){
+  _mxReqSeq++; _allInboxReqSeq++; _addrReqSeq++;
+  if (_mxAbort) { try { _mxAbort.abort(); } catch {} _mxAbort = null; }
+  try { localStorage.removeItem("menyurat.favDomains"); } catch {}
   state.me = null; state.address = ""; state.expires = 0; state.pinned = false; state.note = null; state.persona = null; state.fixedPassword = null; state.personaPwVisible = false;
   state.messages = []; state.selected = null; state.seen = null; state.seenReady = false; state.read = new Set();
   try { localStorage.removeItem("menyurat.read"); } catch {}
@@ -4692,6 +4701,11 @@ function resetClientSession(opts = {}){
   if ($("totpCodesList")) $("totpCodesList").innerHTML = "";
   if ($("totpSecret")) $("totpSecret").textContent = "";
   if ($("totpCodes")) $("totpCodes").hidden = true;
+  if ($("totpSetupPass")) $("totpSetupPass").value = "";
+  if ($("totpPass")) $("totpPass").value = "";
+  if ($("totpCodesList")) $("totpCodesList").textContent = "";
+  if ($("totpCodes")) $("totpCodes").hidden = true;
+  if ($("keyMsg")) { $("keyMsg").textContent = ""; $("keyMsg").hidden = true; }
   if ($("totpSetup")) $("totpSetup").hidden = true;
   if ($("resetQueue")) $("resetQueue").innerHTML = "";
   if ($("statGrid")) $("statGrid").innerHTML = "";
@@ -5649,31 +5663,44 @@ async function bulkDelete(){
 }
 async function bulkExport(){
   const list = [...(state.sel || [])];
-  if (!list.length) return;
+  if (!list.length || bulkExport._busy) return;
   if (list.length > 10) {
     toast("Maksimal 10 alamat per ekspor agar tidak terkena batas rate limit.", true);
     return;
   }
+  bulkExport._busy = true;
+  const btn = $("bulkExport");
+  if (btn) btn.disabled = true;
   toast("Menyiapkan ekspor " + list.length + " alamat.");
-  for (const address of list) {
-    try {
-      const res = await fetch("/api/inbox/" + encodeURIComponent(address) + "/export?format=json", { credentials: "same-origin" });
-      if (res.status === 429) {
-        toast("Terlalu banyak ekspor berurutan (429). Tunggu beberapa menit.", true);
-        break;
-      }
-      if (!res.ok) continue;
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = address.replace(/[@.]/g, "_") + ".json";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch {}
-    await new Promise((r) => setTimeout(r, 250));
+  try {
+    for (const address of list) {
+      if (!state.me) break;
+      try {
+        const res = await fetch("/api/inbox/" + encodeURIComponent(address) + "/export?format=json", { credentials: "same-origin" });
+        if (res.status === 401) {
+          resetClientSession({ expired: true });
+          break;
+        }
+        if (res.status === 429) {
+          toast("Terlalu banyak ekspor berurutan (429). Tunggu beberapa menit.", true);
+          break;
+        }
+        if (!res.ok || !state.me) continue;
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = address.replace(/[@.]/g, "_") + ".json";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch {}
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  } finally {
+    bulkExport._busy = false;
+    if (btn) btn.disabled = false;
   }
 }
 

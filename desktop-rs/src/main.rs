@@ -120,8 +120,11 @@ fn suggest_download_path(url_str: &str, default_path: &std::path::Path) -> PathB
 
     let mut safe_name = sanitize_filename(&filename);
     const DANGEROUS_EXTS: &[&str] = &[
-        ".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".jse",
-        ".scr", ".com", ".pif", ".lnk", ".hta", ".cpl", ".reg", ".msc",
+        ".exe", ".msi", ".msp", ".mst", ".bat", ".cmd", ".ps1", ".ps2", ".psm1", ".psd1",
+        ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".scr", ".com", ".pif", ".lnk",
+        ".url", ".hta", ".cpl", ".reg", ".msc", ".chm", ".iso", ".img", ".vhd", ".vhdx",
+        ".msix", ".appx", ".jar", ".dll", ".xll", ".scf", ".inf", ".svg", ".htm", ".html",
+        ".mht", ".mhtml",
     ];
     let lower_name = safe_name.to_ascii_lowercase();
     if DANGEROUS_EXTS.iter().any(|ext| lower_name.ends_with(ext)) {
@@ -239,8 +242,9 @@ fn main() -> wry::Result<()> {
             let effective = req_url.strip_prefix("blob:").unwrap_or(&req_url);
             if let Ok(parsed) = Url::parse(effective) {
                 let is_cf_challenge = parsed.host_str().is_some_and(|h| h.eq_ignore_ascii_case("challenges.cloudflare.com"));
-                let is_api_path = parsed.path().starts_with("/api/");
-                if !is_cf_challenge && !is_api_path && is_internal_url(&parsed, win_custom_origin.as_ref()) {
+                let norm_path = parsed.path().to_ascii_lowercase();
+                let is_api_path = norm_path.starts_with("/api/") || norm_path.contains("//api/");
+                if !req_url.starts_with("blob:") && !is_cf_challenge && !is_api_path && is_internal_url(&parsed, win_custom_origin.as_ref()) {
                     let _ = proxy.send_event(req_url);
                     return false;
                 }

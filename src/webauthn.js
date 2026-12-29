@@ -132,8 +132,38 @@ export async function verifyAuthenticatorData(
           return { ok: false, error: "cose_key_mismatch" };
         }
       } else if (options.alg === -257) {
-        if (coseBytes.length < 64 || spki.length < 64) {
+        const readDerTlv = (buf, off) => {
+          if (off >= buf.length) return null;
+          const tag = buf[off++];
+          if (off >= buf.length) return null;
+          let len = buf[off++];
+          if (len & 0x80) {
+            const numBytes = len & 0x7f;
+            if (numBytes === 0 || numBytes > 4 || off + numBytes > buf.length) return null;
+            len = 0;
+            for (let i = 0; i < numBytes; i++) len = (len << 8) | buf[off++];
+          }
+          if (off + len > buf.length) return null;
+          return { tag, start: off, end: off + len, value: buf.subarray(off, off + len) };
+        };
+        const spkiSeq = readDerTlv(spki, 0);
+        const algSeq = spkiSeq && spkiSeq.tag === 0x30 ? readDerTlv(spkiSeq.value, 0) : null;
+        const bitStr = algSeq && algSeq.tag === 0x30 ? readDerTlv(spkiSeq.value, algSeq.end) : null;
+        if (!bitStr || bitStr.tag !== 0x03 || bitStr.value.length < 2 || bitStr.value[0] !== 0x00) {
           return { ok: false, error: "invalid_spki_key" };
+        }
+        const rsaSeq = readDerTlv(bitStr.value.subarray(1), 0);
+        const modInt = rsaSeq && rsaSeq.tag === 0x30 ? readDerTlv(rsaSeq.value, 0) : null;
+        if (!modInt || modInt.tag !== 0x02) {
+          return { ok: false, error: "invalid_spki_key" };
+        }
+        let modulus = modInt.value;
+        while (modulus.length > 1 && modulus[0] === 0x00) modulus = modulus.subarray(1);
+        if (modulus.length < 128) {
+          return { ok: false, error: "invalid_spki_key" };
+        }
+        if (!hasSubseq(coseBytes, modulus)) {
+          return { ok: false, error: "cose_key_mismatch" };
         }
       }
     }

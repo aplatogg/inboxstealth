@@ -832,7 +832,14 @@ async function handleMatrixApi(request, env, url, user, p, method) {
     const { results } = await env.DB.prepare(
       `SELECT * FROM matrix_accounts WHERE user_id = ?1 AND status != 'archived' ORDER BY updated_at DESC, created_at DESC LIMIT 2000`
     ).bind(user.id).all();
-    const list = await Promise.all((results || []).map((row) => enrichMatrixAccount(env, row, t, null, null, { includeSecrets: true })));
+    const rows = results || [];
+    const list = [];
+    for (let i = 0; i < rows.length; i += 25) {
+      const chunk = await Promise.all(
+        rows.slice(i, i + 25).map((row) => enrichMatrixAccount(env, row, t, [], [], { includeSecrets: true })),
+      );
+      list.push(...chunk);
+    }
     await audit(env, user, "matrix.export", user.email, { count: list.length }, request);
     return json({ ok: true, exported_at: new Date(t).toISOString(), total_accounts: list.length, accounts: list });
   }

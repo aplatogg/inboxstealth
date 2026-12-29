@@ -530,7 +530,15 @@ export async function handleAdmin(request, env, url, user) {
     if (!existing) return json({ error: "not_found" }, 404);
     if (user.role !== "owner" && existing.author_role === "owner") return json({ error: "not_permitted" }, 403);
     const b = await readJsonObject(request);
-    if (b.active === true) await env.DB.prepare(`UPDATE announcements SET active = 0`).run();
+    if (b.active === true) {
+      if (user.role !== "owner") {
+        const ownerAnn = await env.DB.prepare(
+          `SELECT a.id FROM announcements a JOIN users u ON u.id = a.created_by WHERE a.active = 1 AND u.role = 'owner' LIMIT 1`
+        ).first();
+        if (ownerAnn) return json({ error: "not_permitted", reason: "owner_announcement_active" }, 403);
+      }
+      await env.DB.prepare(`UPDATE announcements SET active = 0`).run();
+    }
     await env.DB.prepare(`UPDATE announcements SET active = COALESCE(?2,active) WHERE id = ?1`)
       .bind(id, b.active === undefined ? null : (b.active ? 1 : 0)).run();
     await audit(env, user, "announcement.update", id, { active: b.active }, request);

@@ -82,7 +82,7 @@ export const APP_SHELL_HTML = `
     </div>
     <button class="btn btn-primary" id="composeOpenBtn" type="button" aria-label="Tulis Email">
       <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M11.8 2.2a1.5 1.5 0 0 1 2.1 2.1L5.6 12.6l-3 .7.7-3 8.5-8.1Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>
-      <span class="btn-lbl" data-i18n="top.compose">Tulis<span class="btn-lbl-extra"> Email</span></span>
+      <span class="btn-lbl"><span data-i18n="top.compose_short">Tulis</span><span class="btn-lbl-extra" data-i18n="top.compose_extra"> Email</span></span>
     </button>
     <button class="btn btn-quiet" id="refreshBtn" type="button" title="Muat ulang" aria-label="Muat ulang">
       <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13.2 8a5.2 5.2 0 1 1-1.4-3.6M13.2 2.6v2.6h-2.6" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>
