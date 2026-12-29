@@ -3190,6 +3190,8 @@ async function spawnMatrixAccount(presetService, presetDays){
       try { await navigator.clipboard.writeText(batchLines); } catch {}
       toast(`Batch ${created.length} akun ${acc.service} dibuat & disalin (email:password)`);
     } else {
+      state._lastBatchText = "";
+      if ($("mxBatchPre")) $("mxBatchPre").textContent = "";
       if ($("mxBatchOut")) $("mxBatchOut").hidden = true;
       try { await navigator.clipboard.writeText(acc.address); } catch {}
       toast("Spawn " + acc.service + " sukses! Email disalin: " + acc.address);
@@ -4252,6 +4254,7 @@ async function totpDisable(){
       body: JSON.stringify({ password: $("totpPass").value, code: code.trim() })
     });
     $("totpPass").value = "";
+    if ($("totpCodesList")) $("totpCodesList").textContent = "";
     $("totpCodes").hidden = true;
     $("totpSetup").hidden = true;
     toast("2FA dinonaktifkan");

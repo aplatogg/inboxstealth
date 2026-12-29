@@ -3759,4 +3759,44 @@ describe("25. Full Audit Follow-up (High #1-#3, Medium #4-#7, Low #8-#14)", () =
     const blockedNormal = await hitRate(env, "create|u1", 1, 3600_000, { id: "u1", email: "normal@x.com" });
     expect(blockedNormal.ok).toBe(false);
   });
+
+  it("Member cannot extend an already-unpinned inbox by sending PATCH { pinned: false }", async () => {
+    const { handleInboxRoutes } = await import("../src/routes/inbox.js");
+    const nowMs = Date.now();
+    const box = {
+      address: "m@menyurat.me",
+      domain: "menyurat.me",
+      user_id: "m1",
+      created_at: nowMs - 6 * 86400_000,
+      expires_at: nowMs + 86400_000,
+      pinned: 0,
+    };
+    let batchCalled = false;
+    const env = {
+      DB: {
+        prepare() {
+          return {
+            bind() { return this; },
+            async first() { return box; },
+            async run() { return { success: true }; },
+          };
+        },
+        async batch() { batchCalled = true; },
+      },
+    };
+    const res = await handleInboxRoutes(
+      new Request("https://menyurat.me/api/inbox/m%40menyurat.me", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ pinned: false }),
+      }),
+      env,
+      new URL("https://menyurat.me/api/inbox/m%40menyurat.me"),
+      { id: "m1", email: "m1@x.com", role: "member", authType: "session" },
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.expires_at).toBeUndefined();
+    expect(batchCalled).toBe(false);
+  });
 });

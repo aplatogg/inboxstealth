@@ -1836,10 +1836,14 @@ export async function handleInboxRoutes(request, env, url, user) {
     if (hasPinned) {
       const pinned = wantPinTrue ? 1 : 0;
       let extendedOnUnpin = false;
-      if (!pinned && !ttlPlan) {
+      if (!pinned && Number(box.pinned) === 1 && !ttlPlan) {
         const t = now();
         const freshTtl = ttlFor(user, null);
-        const minExp = t + freshTtl * 1000;
+        let minExp = t + freshTtl * 1000;
+        if (user.role === "member") {
+          const maxMemberExp = Number(box.created_at || t) + TTL_ROLE.member * 2 * 1000;
+          minExp = Math.min(minExp, maxMemberExp);
+        }
         if (Number(box.expires_at || 0) < minExp) {
           extendedOnUnpin = true;
           await env.DB.batch([
