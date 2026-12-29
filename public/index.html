@@ -89,14 +89,21 @@
   /* ---------------- auth screen ---------------- */
   .auth-wrap{
     min-height:100vh;display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);
-    gap:0;max-width:none;margin:0;padding:0;background:var(--surface);
+    grid-template-rows:auto 1fr auto;gap:0;max-width:none;margin:0;padding:0;background:var(--surface);
+  }
+  .auth-head{
+    grid-column:1;grid-row:1;background:var(--raised);border-right:1px solid var(--border);
+    padding:clamp(24px,3.5vw,44px) clamp(28px,4vw,56px) 0;
+  }
+  .auth-head-inner{
+    width:100%;max-width:520px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:12px;
   }
   .auth-intro{
-    background:var(--raised);border-right:1px solid var(--border);
-    padding:clamp(28px,4vw,56px);display:flex;flex-direction:column;max-width:none;
+    grid-column:1;grid-row:2;background:var(--raised);border-right:1px solid var(--border);
+    padding:18px clamp(28px,4vw,56px) 24px;display:flex;flex-direction:column;justify-content:center;max-width:none;
   }
   .auth-intro-inner{
-    width:100%;max-width:520px;margin:0 auto;display:flex;flex-direction:column;gap:18px;flex:1;justify-content:center;
+    width:100%;max-width:520px;margin:0 auto;display:flex;flex-direction:column;gap:18px;
   }
   .auth-brand{display:flex;align-items:center;gap:10px}
   .auth-brand svg{color:var(--accent)}
@@ -138,12 +145,19 @@
     display:inline-flex;align-items:center;padding:1px 6px;border-radius:4px;
     background:var(--accent-tint);color:var(--accent);font-family:var(--mono);font-size:11px;font-weight:600;flex:none;
   }
-  .auth-footer{margin-top:auto;padding-top:12px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
-  .auth-footer a{color:var(--muted);text-decoration:none}
-  .auth-footer a:hover{color:var(--text);text-decoration:underline}
+  .auth-footer{
+    grid-column:1;grid-row:3;background:var(--raised);border-right:1px solid var(--border);
+    padding:0 clamp(28px,4vw,56px) clamp(22px,3vw,36px);margin-top:0;border-top:0;
+  }
+  .auth-footer-inner{
+    width:100%;max-width:520px;margin:0 auto;padding-top:16px;border-top:1px solid var(--border);
+    display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:space-between;font-size:12px;color:var(--muted);
+  }
+  .auth-footer a{color:var(--accent);text-decoration:none}
+  .auth-footer a:hover{text-decoration:underline}
 
   .auth-main{
-    display:flex;align-items:center;justify-content:center;padding:clamp(20px,4vw,48px);
+    grid-column:2;grid-row:1 / span 3;display:flex;align-items:center;justify-content:center;padding:clamp(20px,4vw,48px);
   }
   .auth-card{
     width:100%;max-width:440px;background:var(--surface);
@@ -186,7 +200,8 @@
     outline:2px solid var(--accent);outline-offset:1px;border-color:var(--accent);
   }
   #setupTtlWrap{margin:12px 0 0}
-  .ts{margin:0 0 12px;display:block;min-height:0}
+  .ts{margin:0 0 12px;display:block;min-height:0;max-width:100%;overflow:hidden;border-radius:var(--radius-control)}
+  .ts iframe{max-width:100%!important}
   .ts[hidden]{display:none!important}
   .input-group{position:relative;display:flex}
   .input-group input{padding-right:46px}
@@ -787,14 +802,21 @@
   @media (max-width:1100px){.inbox{grid-template-columns:minmax(270px,330px) minmax(0,1fr)}}
   @media (max-width:820px){
     button,a,.tab,.switch,summary{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
-    .auth-wrap{grid-template-columns:1fr;gap:0;padding:0;min-height:100dvh}
-    .auth-intro{padding:calc(22px + env(safe-area-inset-top,0px)) max(18px,env(safe-area-inset-right,0px)) 24px max(18px,env(safe-area-inset-left,0px));border-right:0;border-bottom:1px solid var(--border)}
+    .auth-wrap{display:flex;flex-direction:column;gap:0;padding:0;min-height:100dvh}
+    .auth-head{order:1;border-right:0;border-bottom:1px solid var(--border);padding:calc(12px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 12px max(16px,env(safe-area-inset-left,0px))}
+    .auth-jump-btn{display:none!important}
+    .auth-main{order:2;padding:16px max(12px,env(safe-area-inset-right,0px)) 18px max(12px,env(safe-area-inset-left,0px))}
+    .auth-intro{order:3;border-right:0;border-top:1px solid var(--border);border-bottom:0;padding:20px max(16px,env(safe-area-inset-right,0px)) 20px max(16px,env(safe-area-inset-left,0px))}
     .auth-intro-inner{gap:12px}
     .auth-intro h1{font-size:24px;line-height:1.2;margin-top:4px}
     .auth-intro p{font-size:13.5px;line-height:1.55}
     .perks{gap:4px}
-    .auth-main{padding:18px 12px calc(24px + env(safe-area-inset-bottom,0px))}
+    .auth-footer{order:4;border-right:0;padding:0 max(16px,env(safe-area-inset-right,0px)) calc(20px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
+    .auth-footer a{display:inline-flex;align-items:center;min-height:44px;padding:8px 6px}
     .auth-card{max-width:none;width:100%;margin:0;border-radius:12px;padding:18px}
+    .lang-pill{height:40px;padding:0 14px}
+    .input-group .peek{width:44px;height:44px;right:1px;top:1px}
+    .linkbtn{display:inline-flex;align-items:center;min-height:44px;padding:8px 2px}
     .fld input,
     .field input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
     .field select,
@@ -816,12 +838,12 @@
     .mx-search{max-width:none;width:100%;flex:1 1 100%;height:40px}
     .mx-toolbar-acts{margin-left:0;width:100%}
     .mx-toolbar-acts .btn{min-height:40px}
-    .mx-fpill{height:34px;padding:0 11px}
-    .mx-preset-btn{height:34px;padding:0 12px}
-    .chart-tab{height:34px;padding:0 12px}
-    .theme-icon-btn{width:38px;height:38px}
-    #refreshBtn,#composeOpenBtn{min-height:38px}
-    .list-toolbar .list-ic-btn{width:36px;height:36px}
+    .mx-fpill{height:40px;padding:0 12px}
+    .mx-preset-btn{height:40px;padding:0 12px}
+    .chart-tab{height:40px;padding:0 12px}
+    .theme-icon-btn{width:44px;height:44px}
+    #refreshBtn,#composeOpenBtn{min-height:40px}
+    .list-toolbar .list-ic-btn{width:40px;height:40px}
     .urow .acts .btn-sm{min-height:36px;padding:0 12px}
     .card .btn{min-height:38px}
     .mx-row{grid-template-columns:minmax(0,1fr) auto;gap:8px 10px;padding:12px 14px}
@@ -836,7 +858,7 @@
     .all-bar-right select{width:100%;max-width:none;height:40px;font-size:16px!important}
     .fld input{height:46px}
     .auth-card .btn-block{height:46px;font-size:15px}
-    .seg button{height:40px}
+    .seg button{height:44px}
     .app{grid-template-columns:minmax(0,1fr);grid-template-rows:calc(58px + env(safe-area-inset-top,0px)) 1fr}
     .sidebar{display:none}
     .topbar{grid-column:1;min-width:0;padding:calc(6px + env(safe-area-inset-top,0px)) max(14px,env(safe-area-inset-right,0px)) 6px max(14px,env(safe-area-inset-left,0px));gap:8px}
@@ -915,6 +937,10 @@
     .dlg{padding:18px 16px;width:min(460px,94vw);max-height:calc(100dvh - 24px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));margin-top:max(12px,env(safe-area-inset-top,0px));overflow:auto}
     .read-foot{flex-direction:column;align-items:stretch}
     .read-foot .kv{margin-left:0!important;padding-top:6px;border-top:1px solid var(--rule)}
+  }
+  @media (max-width:400px){
+    .auth-main{padding:12px 10px 16px}
+    .auth-card{padding:16px 14px}
   }
   .navsheet{
     position:fixed;inset:0;background:var(--ground);z-index:20;display:none;flex-direction:column;
@@ -1064,18 +1090,11 @@
   }
   .list-toolbar .btn-sm{height:24px;padding:0 8px;font-size:11.5px}
 
-  .auth-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
   .auth-jump-btn{display:none}
-  .auth-footer{margin-top:auto;padding-top:16px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:space-between;font-size:12px;color:var(--muted)}
-  .auth-footer a{color:var(--accent);text-decoration:none}
-  .auth-footer a:hover{text-decoration:underline}
   @media (max-width:768px){
-    .auth-footer a{display:inline-flex;align-items:center;min-height:44px;padding:8px 6px}
-    .auth-jump-btn{display:inline-flex}
     .art{max-height:150px}
   }
   @media (max-width:820px){
-    .auth-jump-btn{display:inline-flex}
     .art{max-height:156px}
   }
   .persona-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px}
@@ -1140,35 +1159,37 @@
   .mx-st-chip.is-expiring{background:var(--pill-warning-bg);color:var(--pill-warning-ink);border-color:transparent}
   .dom-exp-banner{margin-bottom:10px;padding:10px 12px;border-radius:8px;background:var(--pill-warning-bg);color:var(--pill-warning-ink);font-size:12.5px;line-height:1.45;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   .lang-pill{height:28px;padding:0 10px;font-size:11.5px;font-weight:600;letter-spacing:.03em;margin-left:auto;border-radius:999px}
-  .auth-head{display:flex;align-items:center;gap:10px;justify-content:space-between}
   .auth-head-right{display:flex;align-items:center;gap:8px;margin-left:auto}
 </style>
 </head>
 <body>
 
 <div class="auth-wrap" id="authScreen">
-  <div class="auth-intro">
-    <div class="auth-intro-inner">
-      <div class="auth-head">
-        <div class="auth-brand">
-          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-            <path d="M2.5 5.5h15v9h-15z" stroke="currentColor" stroke-width="1.4"/>
-            <path d="M2.5 6.2 10 11l7.5-4.8" stroke="currentColor" stroke-width="1.4"/>
-          </svg>
-          <div>
-            <div class="n">menyurat</div>
-            <div class="s" data-i18n="brand.sub">inbox sementara</div>
-          </div>
-        </div>
-        <div class="auth-head-right">
-          <button type="button" class="btn btn-sm theme-icon-btn" id="authThemeBtn" aria-label="Ganti tema" title="Ganti tema">
-            <svg class="ic-sun" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
-            <svg class="ic-moon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13 9.7A5.3 5.3 0 0 1 6.3 3a5.3 5.3 0 1 0 6.7 6.7Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
-          </button>
-          <button type="button" class="btn btn-sm lang-pill" id="authLangBtn" aria-label="Switch language">ID · EN</button>
-          <a class="btn btn-sm auth-jump-btn" href="#authCard" id="mobileLoginJump" data-i18n="auth.jump">Masuk ↓</a>
+  <header class="auth-head">
+    <div class="auth-head-inner">
+      <div class="auth-brand">
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <path d="M2.5 5.5h15v9h-15z" stroke="currentColor" stroke-width="1.4"/>
+          <path d="M2.5 6.2 10 11l7.5-4.8" stroke="currentColor" stroke-width="1.4"/>
+        </svg>
+        <div>
+          <div class="n">menyurat</div>
+          <div class="s" data-i18n="brand.sub">inbox sementara</div>
         </div>
       </div>
+      <div class="auth-head-right">
+        <button type="button" class="btn btn-sm theme-icon-btn" id="authThemeBtn" aria-label="Ganti tema" title="Ganti tema">
+          <svg class="ic-sun" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
+          <svg class="ic-moon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13 9.7A5.3 5.3 0 0 1 6.3 3a5.3 5.3 0 1 0 6.7 6.7Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+        </button>
+        <button type="button" class="btn btn-sm lang-pill" id="authLangBtn" aria-label="Switch language">ID · EN</button>
+        <a class="btn btn-sm auth-jump-btn" href="#authCard" id="mobileLoginJump" data-i18n="auth.jump">Masuk ↓</a>
+      </div>
+    </div>
+  </header>
+
+  <div class="auth-intro">
+    <div class="auth-intro-inner">
       <h1 data-i18n="auth.hero_title">Inbox sementara, di domain sendiri</h1>
       <p data-i18n="auth.hero_sub">Buat alamat, terima email verifikasi, lalu biarkan hilang. Tidak ada kotak masuk yang menumpuk dan tidak perlu layanan pihak ketiga.</p>
 
@@ -1195,15 +1216,6 @@
           <span>Confirm your email address</span>
         </div>
       </div>
-
-      <footer class="auth-footer">
-        <span>&copy; 2026 menyurat</span>
-        <div>
-          <a href="/privacy" data-i18n="footer.privacy">Kebijakan Privasi</a> &middot;
-          <a href="/terms" data-i18n="footer.terms">Ketentuan Layanan</a> &middot;
-          <a href="mailto:abuse@menyurat.me" data-i18n="footer.contact">Kontak</a>
-        </div>
-      </footer>
     </div>
   </div>
 
@@ -1303,6 +1315,17 @@
     </form>
   </div>
   </div>
+
+  <footer class="auth-footer">
+    <div class="auth-footer-inner">
+      <span>&copy; 2026 menyurat</span>
+      <div class="auth-footer-links">
+        <a href="/privacy" data-i18n="footer.privacy">Kebijakan Privasi</a> &middot;
+        <a href="/terms" data-i18n="footer.terms">Ketentuan Layanan</a> &middot;
+        <a href="mailto:abuse@menyurat.me" data-i18n="footer.contact">Kontak</a>
+      </div>
+    </div>
+  </footer>
 </div>
 
 <div id="appMount"></div>
