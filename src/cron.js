@@ -51,7 +51,7 @@ export async function handleScheduled(event, env) {
         failedKv = res?.failed || new Set();
         totalKvDeleted += kvKeys.length;
       }
-      const delStmts = [];
+      const deletable = [];
       let skippedInRound = 0;
       for (const m of chosenRows) {
         const extra = attsByMsg.get(`${m.inbox}\0${m.id}`) || [];
@@ -59,10 +59,16 @@ export async function handleScheduled(event, env) {
           skippedInRound++;
           continue;
         }
-        delStmts.push(env.DB.prepare(`DELETE FROM attachments WHERE message_id = ?1 AND inbox = ?2`).bind(m.id, m.inbox));
-        delStmts.push(env.DB.prepare(`DELETE FROM messages WHERE id = ?1 AND inbox = ?2`).bind(m.id, m.inbox));
+        deletable.push(m);
       }
-      if (delStmts.length) await env.DB.batch(delStmts);
+      if (deletable.length) {
+        const tuples = deletable.map((_, idx) => `(?${idx * 2 + 1},?${idx * 2 + 2})`).join(",");
+        const params = deletable.flatMap((m) => [m.inbox, m.id]);
+        await env.DB.batch([
+          env.DB.prepare(`DELETE FROM attachments WHERE (inbox, message_id) IN (${tuples})`).bind(...params),
+          env.DB.prepare(`DELETE FROM messages WHERE (inbox, id) IN (${tuples})`).bind(...params),
+        ]);
+      }
       offset += skippedInRound;
       if (deadRows.length < 25) break;
     }
@@ -86,10 +92,13 @@ export async function handleScheduled(event, env) {
           failedAttKv = res?.failed || new Set();
         }
       }
-      const delAtts = orphanList
+      const delIds = orphanList
         .filter((a) => !a.r2_key || !failedAttKv.has(a.r2_key))
-        .map((a) => env.DB.prepare(`DELETE FROM attachments WHERE id = ?1`).bind(a.id));
-      if (delAtts.length) await env.DB.batch(delAtts);
+        .map((a) => a.id);
+      if (delIds.length) {
+        const ph = delIds.map((_, idx) => `?${idx + 1}`).join(",");
+        await env.DB.prepare(`DELETE FROM attachments WHERE id IN (${ph})`).bind(...delIds).run();
+      }
     }
   } catch {}
 

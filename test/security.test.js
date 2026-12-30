@@ -2747,6 +2747,7 @@ describe("18. Reliability & Edge-Case Remediation Suite (#1..#8)", () => {
     const { handleScheduled } = await import("../src/cron.js");
     const expiredIds = Array.from({ length: 45 }, (_, i) => ({ id: `m-${i}`, inbox: "a@menyurat.me", raw_key: null }));
     const deletedIds = new Set();
+    let d1Queries = 0;
     const env = {
       DB: {
         prepare(sql) {
@@ -2755,6 +2756,7 @@ describe("18. Reliability & Edge-Case Remediation Suite (#1..#8)", () => {
             _args: [],
             bind(...args) { this._args = args; return this; },
             async all() {
+              d1Queries++;
               if (sql.includes("SELECT id, inbox, raw_key FROM messages")) {
                 const rem = expiredIds.filter((m) => !deletedIds.has(m.id)).slice(0, 25);
                 return { results: rem };
@@ -2762,10 +2764,13 @@ describe("18. Reliability & Edge-Case Remediation Suite (#1..#8)", () => {
               return { results: [] };
             },
             async run() {
-              if (sql.includes("DELETE FROM messages WHERE id = ?1")) deletedIds.add(this._args[0]);
+              d1Queries++;
+              if (sql.includes("DELETE FROM messages WHERE (inbox, id) IN")) {
+                for (let i = 1; i < this._args.length; i += 2) deletedIds.add(this._args[i]);
+              }
               return { success: true, meta: { changes: 1 } };
             },
-            async first() { return null; },
+            async first() { d1Queries++; return null; },
           };
         },
         async batch(stmts) {
@@ -2775,6 +2780,7 @@ describe("18. Reliability & Edge-Case Remediation Suite (#1..#8)", () => {
     };
     await handleScheduled({}, env);
     expect(deletedIds.size).toBe(45);
+    expect(d1Queries).toBeLessThanOrEqual(40);
   });
 });
 
@@ -2940,7 +2946,9 @@ describe("19. Edge-Case Follow-up Fixes (B..E)", () => {
               return { results: [] };
             },
             async run() {
-              if (sql.includes("DELETE FROM messages WHERE id = ?1")) deletedIds.add(this._args[0]);
+              if (sql.includes("DELETE FROM messages WHERE (inbox, id) IN")) {
+                for (let i = 1; i < this._args.length; i += 2) deletedIds.add(this._args[i]);
+              }
               return { success: true, meta: { changes: 1 } };
             },
             async first() { return null; },
