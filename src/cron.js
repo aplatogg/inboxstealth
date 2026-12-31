@@ -1,11 +1,22 @@
 // src/cron.js — Scheduled 10-minute cleanup for expired messages, attachments, inboxes, and sessions
 import { purgeExpiredSessions } from "./auth.js";
-import { now, store, deleteFilesBatched } from "./utils.js";
+import { now, num, store, deleteFilesBatched } from "./utils.js";
 
 export async function handleScheduled(event, env) {
   const t = now();
+  const hasStore = Boolean(store(env));
+  const dailyCap = num(env, "MAX_CRON_KV_DELETES_PER_DAY", 700);
+  const utcDay = new Date(t).toISOString().slice(0, 10);
+  const dailyKey = `cron-kv-del|${utcDay}`;
+  let usedToday = 0;
+  if (hasStore) {
+    try {
+      const row = await env.DB.prepare(`SELECT count FROM rate_limits WHERE rl_key = ?1`).bind(dailyKey).first();
+      if (row && Number.isFinite(Number(row.count))) usedToday = Number(row.count);
+    } catch {}
+  }
   let totalKvDeleted = 0;
-  const MAX_KV_DELETES = 120;
+  const MAX_KV_DELETES = hasStore ? Math.min(120, Math.max(0, dailyCap - usedToday)) : 120;
   let offset = 0;
   try {
     for (let round = 0; round < 5 && totalKvDeleted < MAX_KV_DELETES; round++) {
@@ -74,33 +85,45 @@ export async function handleScheduled(event, env) {
     }
   } catch {}
 
-  try {
-    const budgetLeft = Math.max(0, MAX_KV_DELETES - totalKvDeleted);
-    const { results: orphanAtts } = await env.DB.prepare(
-      `SELECT id, r2_key FROM attachments
-        WHERE expires_at <= ?1
-          AND inbox NOT IN (SELECT address FROM inboxes WHERE pinned = 1)
-        LIMIT 50`
-    ).bind(t).all();
-    const orphanList = (orphanAtts || []).slice(0, budgetLeft);
-    if (orphanList.length) {
-      let failedAttKv = new Set();
-      if (store(env)) {
-        const keys = orphanList.map((a) => a.r2_key).filter(Boolean);
-        if (keys.length) {
-          const res = await deleteFilesBatched(env, keys);
-          failedAttKv = res?.failed || new Set();
+  if (!hasStore || totalKvDeleted < MAX_KV_DELETES) {
+    try {
+      const budgetLeft = Math.max(0, MAX_KV_DELETES - totalKvDeleted);
+      const { results: orphanAtts } = await env.DB.prepare(
+        `SELECT id, r2_key FROM attachments
+          WHERE expires_at <= ?1
+            AND inbox NOT IN (SELECT address FROM inboxes WHERE pinned = 1)
+          LIMIT 50`
+      ).bind(t).all();
+      const orphanList = hasStore ? (orphanAtts || []).slice(0, budgetLeft) : (orphanAtts || []);
+      if (orphanList.length) {
+        let failedAttKv = new Set();
+        if (hasStore) {
+          const keys = orphanList.map((a) => a.r2_key).filter(Boolean);
+          if (keys.length) {
+            const res = await deleteFilesBatched(env, keys);
+            failedAttKv = res?.failed || new Set();
+            totalKvDeleted += keys.length;
+          }
+        }
+        const delIds = orphanList
+          .filter((a) => !a.r2_key || !failedAttKv.has(a.r2_key))
+          .map((a) => a.id);
+        if (delIds.length) {
+          const ph = delIds.map((_, idx) => `?${idx + 1}`).join(",");
+          await env.DB.prepare(`DELETE FROM attachments WHERE id IN (${ph})`).bind(...delIds).run();
         }
       }
-      const delIds = orphanList
-        .filter((a) => !a.r2_key || !failedAttKv.has(a.r2_key))
-        .map((a) => a.id);
-      if (delIds.length) {
-        const ph = delIds.map((_, idx) => `?${idx + 1}`).join(",");
-        await env.DB.prepare(`DELETE FROM attachments WHERE id IN (${ph})`).bind(...delIds).run();
-      }
-    }
-  } catch {}
+    } catch {}
+  }
+
+  if (hasStore && totalKvDeleted > 0) {
+    try {
+      await env.DB.prepare(
+        `INSERT INTO rate_limits (rl_key, count, window_start) VALUES (?1, ?2, ?3)
+         ON CONFLICT(rl_key) DO UPDATE SET count = count + excluded.count`
+      ).bind(dailyKey, totalKvDeleted, t).run();
+    } catch {}
+  }
 
   const cleanups = [
     env.DB.prepare(

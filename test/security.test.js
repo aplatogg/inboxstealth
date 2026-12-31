@@ -4029,4 +4029,46 @@ describe("25. Full Audit Follow-up (High #1-#3, Medium #4-#7, Low #8-#14)", () =
     expect(badRes.ok).toBe(false);
     expect(badRes.error).toBe("cose_key_mismatch");
   });
+
+  it("Cron daily KV-delete cap stops KV/D1 message deletes once daily budget is reached", async () => {
+    const { handleScheduled } = await import("../src/cron.js");
+    const utcDay = new Date().toISOString().slice(0, 10);
+    let kvDeletes = 0;
+    let msgDeletes = 0;
+    const env = {
+      FILE_KV: {
+        async delete() { kvDeletes++; },
+      },
+      DB: {
+        prepare(sql) {
+          return {
+            _args: [],
+            bind(...args) { this._args = args; return this; },
+            async first() {
+              if (sql.includes("FROM rate_limits WHERE rl_key") && this._args[0] === `cron-kv-del|${utcDay}`) {
+                return { count: 700 };
+              }
+              return null;
+            },
+            async all() {
+              if (sql.includes("SELECT id, inbox, raw_key FROM messages")) {
+                return { results: [{ id: "m-exp", inbox: "a@menyurat.me", raw_key: "raw/a@menyurat.me/m-exp.eml" }] };
+              }
+              return { results: [] };
+            },
+            async run() {
+              if (sql.includes("DELETE FROM messages")) msgDeletes++;
+              return { success: true };
+            },
+          };
+        },
+        async batch(stmts) {
+          for (const s of stmts) await s.run();
+        },
+      },
+    };
+    await handleScheduled({}, env);
+    expect(kvDeletes).toBe(0);
+    expect(msgDeletes).toBe(0);
+  });
 });
