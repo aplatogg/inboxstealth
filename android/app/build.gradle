@@ -1,0 +1,53 @@
+apply plugin: 'com.android.application'
+
+android {
+    namespace = "me.menyurat.app"
+    compileSdk = 37
+
+    defaultConfig {
+        applicationId "me.menyurat.app"
+        minSdk 26
+        targetSdk 37
+        versionCode 1
+        versionName "1.1.1"
+    }
+
+    signingConfigs {
+        releaseKey {
+            def ksPath = System.getenv("ANDROID_KEYSTORE_PATH")
+            if (ksPath && file(ksPath).exists()) {
+                storeFile file(ksPath)
+                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: ""
+                keyAlias System.getenv("ANDROID_KEY_ALIAS") ?: "menyurat"
+                keyPassword System.getenv("ANDROID_KEY_PASSWORD") ?: ""
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            debuggable false
+            minifyEnabled true
+            def hasReleaseKeystore = System.getenv("ANDROID_KEYSTORE_PATH") && file(System.getenv("ANDROID_KEYSTORE_PATH")).exists()
+            if (!hasReleaseKeystore && System.getenv("CI") == "true") {
+                throw new GradleException("Release keystore is required in CI builds.")
+            }
+            signingConfig(
+                hasReleaseKeystore
+                    ? signingConfigs.releaseKey
+                    : signingConfigs.debug
+            )
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.8.0'
+    implementation 'androidx.core:core:1.19.1'
+}

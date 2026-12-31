@@ -67,6 +67,10 @@ export const APP_SHELL_HTML = `
         <a href="/privacy" style="color:var(--muted);text-decoration:none" data-i18n="nav.privacy">Privasi</a>
         <span>·</span>
         <a href="/terms" style="color:var(--muted);text-decoration:none" data-i18n="nav.terms">Ketentuan</a>
+        <span>·</span>
+        <a href="https://github.com/aplatogg/inboxstealth/releases/latest/download/Menyurat.exe" target="_blank" rel="noopener noreferrer" style="color:var(--muted);text-decoration:none">Windows</a>
+        <span>·</span>
+        <a href="https://github.com/aplatogg/inboxstealth/releases/latest/download/Menyurat-android.apk" target="_blank" rel="noopener noreferrer" style="color:var(--muted);text-decoration:none">Android</a>
       </div>
     </div>
   </aside>

@@ -145,6 +145,9 @@
     display:inline-flex;align-items:center;padding:1px 6px;border-radius:4px;
     background:var(--accent-tint);color:var(--accent);font-family:var(--mono);font-size:11px;font-weight:600;flex:none;
   }
+  .auth-apps{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+  .auth-apps a{display:inline-flex;align-items:center;gap:5px;min-height:32px;padding:0 10px;border:1px solid var(--border);border-radius:var(--radius-control);background:var(--surface);color:var(--text);text-decoration:none;font-weight:500}
+  .auth-apps a:hover{border-color:var(--accent);color:var(--accent)}
   .auth-footer{
     grid-column:1;grid-row:3;background:var(--raised);border-right:1px solid var(--border);
     padding:0 clamp(28px,4vw,56px) clamp(22px,3vw,36px);margin-top:0;border-top:0;
@@ -813,8 +816,12 @@
     .auth-intro h1{font-size:24px;line-height:1.2;margin-top:4px}
     .auth-intro p{font-size:13.5px;line-height:1.55}
     .perks{gap:4px}
-    .auth-footer{order:4;border-right:0;padding:0 max(16px,env(safe-area-inset-right,0px)) calc(20px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
+    .auth-apps{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+  .auth-apps a{display:inline-flex;align-items:center;gap:5px;min-height:32px;padding:0 10px;border:1px solid var(--border);border-radius:var(--radius-control);background:var(--surface);color:var(--text);text-decoration:none;font-weight:500}
+  .auth-apps a:hover{border-color:var(--accent);color:var(--accent)}
+  .auth-footer{order:4;border-right:0;padding:0 max(16px,env(safe-area-inset-right,0px)) calc(20px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
     .auth-footer a{display:inline-flex;align-items:center;min-height:44px;padding:8px 6px}
+    .auth-apps a{min-height:40px;padding:0 12px}
     .auth-card{max-width:100%;width:100%;min-width:0;margin:0;border-radius:12px;padding:18px;overflow-x:hidden}
     .ts{width:100%;min-width:0}
     .lang-pill{height:40px;padding:0 14px}
@@ -1216,6 +1223,12 @@
           <time>04:32</time>
           <span>Confirm your email address</span>
         </div>
+      </div>
+
+      <div class="auth-apps">
+        <span data-i18n="auth.apps_label">Unduh aplikasi:</span>
+        <a href="https://github.com/aplatogg/inboxstealth/releases/latest/download/Menyurat.exe" target="_blank" rel="noopener noreferrer">Windows (.exe)</a>
+        <a href="https://github.com/aplatogg/inboxstealth/releases/latest/download/Menyurat-android.apk" target="_blank" rel="noopener noreferrer">Android (.apk)</a>
       </div>
     </div>
   </div>
